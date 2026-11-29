@@ -29,6 +29,7 @@ import { resolveFramework } from "../../sources/frameworks.mjs"
 import { readDesignSnapshot } from "../design-snapshot.mjs"
 import { parseFlags } from "../flags.mjs"
 
+/** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = { boolean: ["--json"], value: [] }
 
 /**

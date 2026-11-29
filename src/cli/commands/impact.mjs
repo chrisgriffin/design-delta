@@ -40,6 +40,7 @@ import { parseFlags } from "../flags.mjs"
 import { matchComponentFiles, TITLE_PATTERN } from "./scaffold.mjs"
 import { toPosixRelative } from "../../core/paths.mjs"
 
+/** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = { boolean: ["--json"], value: [], positional: true }
 
 function componentImpact(entity, config, root, bus) {

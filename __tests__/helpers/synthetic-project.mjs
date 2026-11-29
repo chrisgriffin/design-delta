@@ -77,7 +77,7 @@ export const SYNTHETIC_CONVENTIONS = {
 }
 
 /** @type {typeof import("../../src/core/config.mjs").DEFAULT_REPORT} */
-export const SYNTHETIC_REPORT = {
+const SYNTHETIC_REPORT = {
   timeZone: "Australia/Sydney",
 }
 

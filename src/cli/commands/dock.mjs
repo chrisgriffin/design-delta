@@ -61,6 +61,7 @@ import { fileURLToPath } from "node:url"
 
 import { parseFlags } from "../flags.mjs"
 
+/** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = { boolean: ["--json", "--check"], value: ["--dir"] }
 
 export const DEFAULT_DIR = ".claude"
@@ -71,7 +72,7 @@ const SKILL_RELATIVE_PATH = "skills/design-delta-verify/SKILL.md"
 // that one teaches an agent to run `verify`/`lint`, this one just points at
 // the packaged canonical skill (`skills/design-delta/SKILL.md` in this
 // package) so its name matches the canonical skill's own.
-export const SKILL_STUB_RELATIVE_PATH = "skills/design-delta/SKILL.md"
+const SKILL_STUB_RELATIVE_PATH = "skills/design-delta/SKILL.md"
 // The other linked stubs: one per packaged procedure skill
 // (`skills/<name>/SKILL.md` in this package), in the order `dock` writes
 // them. Same shape and same guard as the stub above — a pointer, never a
@@ -344,7 +345,7 @@ export function writeTemplateFile(fs, root, dir, relative, content, options) {
  *
  * @returns {{path: string, action: "up-to-date" | "stale" | "missing" | "skipped" | "absent"}}
  */
-export function checkTemplateFile(fs, root, dir, relative, content, options) {
+function checkTemplateFile(fs, root, dir, relative, content, options) {
   const dirAbs = isAbsolute(dir) ? dir : join(root, dir)
   const existing = readIfExists(fs, join(dirAbs, relative))
   const path = join(dir, relative)

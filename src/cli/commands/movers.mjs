@@ -20,6 +20,7 @@ import {
 } from "./snapshot.mjs"
 import { parseFlags } from "../flags.mjs"
 
+/** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = { boolean: ["--json"], value: [] }
 
 // `"component:button"` -> `{kind: "component", id: "button"}`. `split` (not

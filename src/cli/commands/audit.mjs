@@ -216,6 +216,7 @@ import {
 import { parseFlags } from "../flags.mjs"
 import { stagedFileScope } from "../staged.mjs"
 
+/** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = {
   boolean: [
     "--components",

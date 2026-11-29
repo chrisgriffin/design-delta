@@ -73,7 +73,7 @@ export const validateDecisionsFile = doc =>
   schemaErrors(runDecisionsSchema, doc)
 
 /** @param {unknown} doc @returns {string[]} */
-export const validateAnswers = doc => schemaErrors(runAnswersSchema, doc)
+const validateAnswers = doc => schemaErrors(runAnswersSchema, doc)
 
 /** An empty decisions file, the shape a project starts from. */
 export const EMPTY_DECISIONS_FILE = { version: 1, entries: [] }
