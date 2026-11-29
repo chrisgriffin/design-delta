@@ -43,6 +43,7 @@ jobs:
     with:
       node_version: "22"
       claude_md_budget: "9500"
+      knip: true
       docs_owed: ""
       run: npm run checks
   test_22:
