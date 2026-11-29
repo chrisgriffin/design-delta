@@ -58,6 +58,7 @@ import { loadProvider } from "../../providers/index.mjs"
 import { parseFlags } from "../flags.mjs"
 import { compareStrings } from "../../core/text.mjs"
 
+/** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = {
   boolean: ["--json", "--tokens", "--bindings"],
   value: [],

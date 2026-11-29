@@ -61,6 +61,7 @@ import { fileURLToPath } from "node:url"
 
 import { parseFlags } from "../flags.mjs"
 
+/** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = { boolean: ["--json", "--check"], value: ["--dir"] }
 
 export const DEFAULT_DIR = ".claude"

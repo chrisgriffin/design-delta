@@ -60,6 +60,7 @@ import { sink } from "../gather-health-score.mjs"
 import { runAudit } from "./audit.mjs"
 import { runLint } from "./lint.mjs"
 
+/** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = {
   boolean: ["--json", "--no-serve", "--no-timestamp"],
   value: ["--port", "--out", "--apply"],

@@ -30,6 +30,7 @@ import { resolvePaths, resolveRunConfig } from "../../core/config.mjs"
 import { loadContracts } from "../../spec/contracts.mjs"
 import { parseFlags } from "../flags.mjs"
 
+/** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = {
   boolean: ["--json"],
   value: ["--dir"],
