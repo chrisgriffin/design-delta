@@ -144,8 +144,8 @@ adapter implements against — is updated in the same change.
   existing contract stays valid, since `$variants` is optional and no current
   contract can contain a `$`-prefixed node name. It is still a published-surface
   change and needs a schema version note.
-- **`0.x` stays `0.x`.** No `BREAKING CHANGE:` marker, per `CLAUDE.md` → _Git &
-  release_ — the automation computes 1.0.0 from one, and this package stays
+- **`0.x` stays `0.x`.** No `BREAKING CHANGE:` marker, per `CLAUDE.md` →
+  _Integration branch_ — the automation computes 1.0.0 from one, and this package stays
   pre-1.0 until stable.
 - **Coverage:** 5 of 99 components on the first consumer become describable, and
   anatomy declines drop 10 → 5. The remaining 5 are genuinely unresolvable

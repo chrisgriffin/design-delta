@@ -1,7 +1,6 @@
 # CI
 
-The job layout behind `CLAUDE.md` § Verify gate, which states only what a session runs
-and the traps it can hit.
+The job layout behind `CLAUDE.md` § Verify gate, which states only what a session runs.
 
 ## Jobs
 
