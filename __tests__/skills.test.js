@@ -21,6 +21,7 @@ import { join } from "node:path"
 import yaml from "js-yaml"
 
 import { GLOBAL_FLAGS_HELP, SUBCOMMANDS, run } from "../src/cli/main.mjs"
+import { matchesEntity } from "../src/core/exemptions.mjs"
 import { SEVERITIES } from "../src/core/findings.mjs"
 import { buildFullRuleRegistry } from "../src/cli/rule-registry.mjs"
 import { matchComponentFiles } from "../src/cli/commands/scaffold.mjs"
@@ -773,5 +774,54 @@ describe("the token skill hands on every config entry step 3 found", () => {
     expect(configBullet).toMatch(/every entry step 3 found/)
     expect(configBullet).toMatch(/custom-property name/)
     expect(configBullet).toMatch(/ancestor prefix/)
+  })
+
+  // Step 3 must find what step 7 hands on: an `ignorePrefixes` value is a
+  // plain startsWith, at any character, and an exemption entity holding a `*`
+  // is a glob over the id and the var names. A text search for the id, its
+  // vars and its segment-boundary prefixes finds neither (#83).
+  const configRow = token.text.match(/^\| config\s+\|.*$/m)?.[0] ?? ""
+
+  it("#83 step 3 tests each ignorePrefixes value the way the engine matches it", () => {
+    expect(configRow).toMatch(
+      /`ignorePrefixes`\s+value\s+covers\s+the\s+token\s+when\s+the\s+id\s+starts\s+with\s+it/,
+    )
+    expect(configRow).toMatch(
+      /at\s+any\s+character\s+\(`col`\s+covers\s+`color\.bg\.primary`\)/,
+    )
+    expect("color.bg.primary".startsWith("col")).toBe(true)
+  })
+
+  it("#83 step 3 tests each exemption glob against the id and the var names", () => {
+    expect(configRow).toMatch(
+      /`exemptions`\s+entity\s+holding\s+a\s+`\*`\s+is\s+a\s+glob/,
+    )
+    expect(configRow).toMatch(
+      /matches\s+the\s+id\s+or\s+any\s+of\s+its\s+custom-property\s+names\s+\(`--cg-color-\*`\)/,
+    )
+    expect(matchesEntity("--cg-color-*", "--cg-color-bg-primary")).toBe(true)
+  })
+
+  it("#83 step 3's ancestor example leaves out the id itself", () => {
+    expect(configRow).toMatch(
+      /ancestor\s+prefix\s+of\s+the\s+id\s+\(`color\.bg`,\s+`color`\)/,
+    )
+    expect(configRow).not.toMatch(
+      /\(`color\.bg\.primary`,\s+`color\.bg`,\s+`color`\)/,
+    )
+  })
+
+  it("#83 the Config bullet hands on prefix and glob entries", () => {
+    expect(configBullet).toMatch(
+      /`ignorePrefixes`\s+value\s+or\s+an\s+exemption\s+glob/,
+    )
+  })
+
+  it("#83 the Config bullet says what each entry should name now", () => {
+    expect(configBullet).toMatch(/what\s+it\s+should\s+name\s+now/)
+    expect(configBullet).toMatch(/should\s+name\s+the\s+new\s+one/)
+    expect(configBullet).toMatch(/still\s+fall\s+under\s+it/)
+    expect(configBullet).toMatch(/no\s+longer\s+covered/)
+    expect(configBullet).toMatch(/`tokens\/token-unreferenced`/)
   })
 })
