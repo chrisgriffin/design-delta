@@ -752,3 +752,26 @@ describe("the adopt skill's component names", () => {
     expect(matchComponentFiles([file], "ButtonGroup")).toEqual([])
   })
 })
+
+// Step 3 searches the config for the token's id, its custom-property names
+// and every ancestor prefix of the id. Step 7 hands on what step 3 found, so
+// a narrower Config bullet drops entries step 3 found and their owner is
+// never told (#83).
+describe("the token skill hands on every config entry step 3 found", () => {
+  const token = SKILLS.find(skill => skill.name === "design-delta-token")
+  const configBullet =
+    token.text.match(/^- \*\*Config\*\*:[\s\S]*?(?=\n- \*\*)/m)?.[0] ?? ""
+
+  it("#83 has a Config bullet in step 7", () => {
+    expect(configBullet).not.toBe("")
+  })
+
+  it("#83 hands on entries found by custom-property name and ancestor prefix, not only the old id", () => {
+    expect(token.text).not.toContain(
+      "each entry step 3 found that names the old id",
+    )
+    expect(configBullet).toMatch(/every entry step 3 found/)
+    expect(configBullet).toMatch(/custom-property name/)
+    expect(configBullet).toMatch(/ancestor prefix/)
+  })
+})

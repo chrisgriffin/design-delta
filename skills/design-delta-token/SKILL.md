@@ -283,8 +283,10 @@ owners. This procedure does none of it.
   step 6 ran rewrites it, and that output is never edited by hand. A
   declaration step 3 found in a hand-written stylesheet is listed here, for
   that stylesheet's owner.
-- **Config**: each entry step 3 found that names the old id. It is the config
-  owner's to update or remove; never edited here.
+- **Config**: every entry step 3 found, whether it names the old id, a
+  custom-property name or an ancestor prefix of the id, each with what it
+  matched. It is the config owner's to update, keep or remove; never edited
+  here.
 - **Design side**: when a design variable was paired with the token, that the
   pairing now needs the design file's owner, or a `design.options.tokenMap`
   entry, and that a refresh is
