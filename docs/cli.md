@@ -784,7 +784,7 @@ sends the session to the procedure skill for the task. Re-running `dock` adds
 that skill's own stub. `dock --check` (below) catches a project that needs
 one.
 
-Writes nine generic templates under `--dir` (default `.claude`, resolved
+Writes these generic templates under `--dir` (default `.claude`, resolved
 against the current working directory): a `hooks/design-delta-verify.mjs`
 PostToolUse hook that shells out to `design-delta verify --json` and turns a
 failing gate into stderr feedback + a non-zero exit, a
@@ -798,11 +798,10 @@ component from its contract), `skills/design-delta-author/SKILL.md`
 (writing a component's contract), `skills/design-delta-refresh/SKILL.md`
 (refreshing the design snapshot), `skills/design-delta-resolve/SKILL.md`
 (working a project's findings down), `skills/design-delta-docs/SKILL.md`
-(writing a component's documentation page from its contract) and
+(writing a component's documentation page from its contract),
 `skills/design-delta-token/SKILL.md` (adding, renaming, deprecating or
-removing a token) and
-`skills/design-delta-adopt/SKILL.md` (adopting design-delta in a codebase
-that has never used it) and
+removing a token), `skills/design-delta-adopt/SKILL.md` (adopting
+design-delta in a codebase that has never used it) and
 `skills/design-delta-build-design/SKILL.md` (building a component in the
 design tool from its contract). Each of those stubs reads its
 frontmatter description from the packaged skill, so the two cannot
@@ -826,8 +825,8 @@ template changes.
 `skills/design-delta-author/SKILL.md`,
 `skills/design-delta-refresh/SKILL.md`,
 `skills/design-delta-resolve/SKILL.md`,
-`skills/design-delta-docs/SKILL.md` and
-`skills/design-delta-token/SKILL.md` and
+`skills/design-delta-docs/SKILL.md`,
+`skills/design-delta-token/SKILL.md`,
 `skills/design-delta-adopt/SKILL.md` and
 `skills/design-delta-build-design/SKILL.md`, are the exception** — each is a name a
 project may already use for its own hand-maintained skill, which this
