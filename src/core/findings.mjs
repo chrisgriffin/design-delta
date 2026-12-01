@@ -52,10 +52,10 @@ export const SEVERITY_RANK = Object.fromEntries(
 // exhaustiveness test then fails on.
 export const SEVERITY_DESCRIPTIONS = Object.freeze({
   error:
-    "A definite contradiction: both sides were read successfully and they disagree. The only severity that fails a gated command's exit code (`lint`, `verify`, `audit --check`).",
-  warn: "Real drift the engine is confident about, which is not on its own a defect — an undeclared prop, a hardcoded value, a custom property outside the token system. Reported, never gating.",
+    "A definite contradiction: both sides were read successfully and they disagree. By default the only severity that fails a gated command's exit code (`verify`, `audit --check`); `lint` reports and never gates.",
+  warn: "Real drift the engine is confident about, which is not on its own a defect — an undeclared prop, a hardcoded value, a custom property outside the token system. Reported; does not gate by default, but `verify --fail-on warn` (or `review`) makes it gate.",
   review:
-    "The engine could not reach a verdict, or the answer is a human's to give. Reported so an unanswered question is never mistaken for a clean result. Never gating.",
+    "The engine could not reach a verdict, or the answer is a human's to give. Reported so an unanswered question is never mistaken for a clean result. Does not gate by default; `verify --fail-on review` makes it gate.",
 })
 
 // ADR-001 D5 named "tokens | components | lint | coverage" up front, before

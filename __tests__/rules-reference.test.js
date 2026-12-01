@@ -91,6 +91,27 @@ describe("the rule vocabulary is fully described", () => {
     )
   })
 
+  it("#74 the severity descriptions say warn and review gate only under verify --fail-on", () => {
+    // `verify --fail-on warn|review` lowers the threshold, so neither is
+    // "never gating"; `lint` never gates at all, so `error` must not claim it.
+    for (const severity of SEVERITIES) {
+      expect(SEVERITY_DESCRIPTIONS[severity]).not.toMatch(/never gating/i)
+    }
+    expect(SEVERITY_DESCRIPTIONS.error).toMatch(/by default/i)
+    expect(SEVERITY_DESCRIPTIONS.error).not.toMatch(/\(`lint`/)
+    expect(SEVERITY_DESCRIPTIONS.warn).toContain("`verify --fail-on warn`")
+    expect(SEVERITY_DESCRIPTIONS.review).toContain("`verify --fail-on review`")
+    // docs/report-structure.md's § Severities table restates these by hand;
+    // hold it to the same words so it cannot keep the old claim.
+    const reportDoc = readFileSync(
+      join(ROOT, "docs", "report-structure.md"),
+      "utf8",
+    )
+    for (const severity of SEVERITIES) {
+      expect(reportDoc).toContain(SEVERITY_DESCRIPTIONS[severity])
+    }
+  })
+
   it("describes exactly the declared surfaces", () => {
     expect(Object.keys(SURFACE_DESCRIPTIONS).sort()).toEqual(
       [...SURFACES].sort(),
