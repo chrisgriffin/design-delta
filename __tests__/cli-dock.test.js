@@ -671,3 +671,168 @@ describe("#55 every generated stub's frontmatter is valid YAML", () => {
     expect(parsed.description).toBe(block.match(/^description: (.+)$/m)[1])
   })
 })
+
+// A packaged skill may write its description as a YAML block scalar, or
+// leave it out; dock reads the frontmatter, not the first matching line
+// (#73). Each test points dock at a fixture package through
+// `ctx.packageRoot`.
+describe("#73 a packaged skill's description, however it is written", () => {
+  let pkg
+
+  const ONE_LINE = "---\nname: x\ndescription: One line.\n---\n\n# x\n"
+
+  /** A fixture package: every stub's skill one-line, `overrides` aside. */
+  function writePackage(overrides = {}) {
+    pkg = mkdtempSync(join(tmpdir(), "design-delta-dock-pkg-"))
+    for (const name of ["design-delta", ...LINKED_SKILLS]) {
+      const file = join(pkg, "skills", name, "SKILL.md")
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, overrides[name] ?? ONE_LINE)
+    }
+  }
+
+  afterEach(() => rmSync(pkg, { recursive: true, force: true }))
+
+  function stubDescription(name) {
+    const text = readFileSync(
+      join(root, ".claude", "skills", name, "SKILL.md"),
+      "utf8",
+    )
+    return yaml.load(text.match(/^---\n([\s\S]*?)\n---\n/)[1]).description
+  }
+
+  it("#73 a folded description reaches the stub as its text, not the indicator", () => {
+    writePackage({
+      "design-delta-build":
+        "---\nname: design-delta-build\ndescription: >-\n  Build a component\n  from its contract.\nmetadata: x\n---\n",
+    })
+    const code = runDock([], ctx({ packageRoot: pkg }))
+    expect(code).toBe(0)
+    expect(stubDescription("design-delta-build")).toBe(
+      "Build a component from its contract.",
+    )
+  })
+
+  it("#73 a block description with chomping and indentation indicators reaches the stub on one line", () => {
+    writePackage({
+      "design-delta-token":
+        "---\nname: design-delta-token\ndescription: |2+\n    Change a token.\n\n    Then rebuild.\n---\n",
+    })
+    expect(runDock([], ctx({ packageRoot: pkg }))).toBe(0)
+    expect(stubDescription("design-delta-token")).toBe(
+      "Change a token. Then rebuild.",
+    )
+  })
+
+  it("#73 a folded description holding `: `, ` #` or a leading indicator reaches the stub as valid YAML", () => {
+    writePackage({
+      "design-delta-build":
+        "---\nname: design-delta-build\ndescription: >-\n  Run an audit.\n  Triggers on: 'design drift'.\n---\n",
+      "design-delta-docs":
+        "---\nname: design-delta-docs\ndescription: >-\n  Use it #1 first.\n---\n",
+      "design-delta-token":
+        '---\nname: design-delta-token\ndescription: >\n  *Star* and "quotes" and a \\ backslash.\n---\n',
+    })
+    expect(runDock([], ctx({ packageRoot: pkg }))).toBe(0)
+    expect(stubDescription("design-delta-build")).toBe(
+      "Run an audit. Triggers on: 'design drift'.",
+    )
+    expect(stubDescription("design-delta-docs")).toBe("Use it #1 first.")
+    expect(stubDescription("design-delta-token")).toBe(
+      '*Star* and "quotes" and a \\ backslash.',
+    )
+  })
+
+  it("#73 a block header with a trailing comment is read as a block, not copied through", () => {
+    writePackage({
+      "design-delta-build":
+        "---\nname: design-delta-build\ndescription: >- # folded\n  Build a component.\n---\n",
+    })
+    expect(runDock([], ctx({ packageRoot: pkg }))).toBe(0)
+    expect(stubDescription("design-delta-build")).toBe("Build a component.")
+  })
+
+  it("#73 a plain description with indented continuation lines is read whole, not truncated", () => {
+    writePackage({
+      "design-delta-build":
+        "---\nname: design-delta-build\ndescription: Build a component\n  from its contract.\nmetadata: x\n---\n",
+    })
+    expect(runDock([], ctx({ packageRoot: pkg }))).toBe(0)
+    expect(stubDescription("design-delta-build")).toBe(
+      "Build a component from its contract.",
+    )
+  })
+
+  it("#73 a plain description starting on the next line is read", () => {
+    writePackage({
+      "design-delta-build":
+        "---\nname: design-delta-build\ndescription:\n  Build a component.\n---\n",
+    })
+    expect(runDock([], ctx({ packageRoot: pkg }))).toBe(0)
+    expect(stubDescription("design-delta-build")).toBe("Build a component.")
+  })
+
+  it("#73 a quoted description spanning lines reaches the stub joined and terminated", () => {
+    writePackage({
+      "design-delta-build":
+        '---\nname: design-delta-build\ndescription: "Build a: component\n  from its \\"contract\\"."\n---\n',
+      "design-delta-docs":
+        "---\nname: design-delta-docs\ndescription: 'Write it''s\n  docs.'\n---\n",
+      "design-delta-token":
+        '---\nname: design-delta-token\ndescription: "Change a to\\\n  ken."\n---\n',
+    })
+    expect(runDock([], ctx({ packageRoot: pkg }))).toBe(0)
+    expect(stubDescription("design-delta-build")).toBe(
+      'Build a: component from its "contract".',
+    )
+    expect(stubDescription("design-delta-docs")).toBe("Write it's docs.")
+    expect(stubDescription("design-delta-token")).toBe("Change a token.")
+  })
+
+  it("#73 a SKILL.md with a BOM or trailing spaces on its fences is read as before", () => {
+    writePackage({
+      "design-delta-build":
+        "\uFEFF---\nname: design-delta-build\ndescription: Build it.\n---\n",
+      "design-delta-docs":
+        "--- \nname: design-delta-docs\ndescription: Document it.\n---\t\n\n# docs\n",
+    })
+    expect(runDock([], ctx({ packageRoot: pkg }))).toBe(0)
+    expect(stubDescription("design-delta-build")).toBe("Build it.")
+    expect(stubDescription("design-delta-docs")).toBe("Document it.")
+  })
+
+  it("#73 a one-line description is copied exactly as before", () => {
+    writePackage()
+    expect(runDock([], ctx({ packageRoot: pkg }))).toBe(0)
+    expect(stubDescription("design-delta-docs")).toBe("One line.")
+    expect(
+      readFileSync(
+        join(root, ".claude", "skills", "design-delta-docs", "SKILL.md"),
+        "utf8",
+      ),
+    ).toContain("\ndescription: One line.\n")
+  })
+
+  it("#73 a description: line in the body, past the frontmatter, is not read", () => {
+    writePackage({
+      "design-delta-docs":
+        "---\nname: design-delta-docs\n---\n\ndescription: not this\n",
+    })
+    const { io, err } = fakeIo()
+    expect(runDock([], ctx({ io, packageRoot: pkg }))).toBe(1)
+    expect(err()).toContain("skills/design-delta-docs/SKILL.md")
+  })
+
+  it("#73 a skill with no description fails dock naming the skill, not a TypeError", () => {
+    writePackage({
+      "design-delta-adopt": "---\nname: design-delta-adopt\n---\n\n# adopt\n",
+    })
+    const { io, err } = fakeIo()
+    const code = runDock([], ctx({ io, packageRoot: pkg }))
+    expect(code).toBe(1)
+    expect(err()).toContain("skills/design-delta-adopt/SKILL.md")
+    expect(err()).toContain("description")
+    expect(err()).not.toContain("TypeError")
+    expect(existsSync(join(root, ".claude"))).toBe(false)
+  })
+})
