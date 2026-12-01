@@ -36,7 +36,8 @@ inputs:
     description: >-
       When `"true"`, also runs `design-delta dock --check` before `verify`,
       failing the run when a Claude Code skill stub `dock`/`init` generated
-      is missing or out of date with the installed design-delta.
+      is missing or out of date with the installed design-delta. `verify`
+      still runs when it fails, so one run shows both verdicts.
     required: false
     default: "false"
   dock-dir:
@@ -74,6 +75,7 @@ runs:
         sarif_file: ${{ inputs.sarif-path }}
 
     - name: design-delta dock --check
+      id: dock-check
       if: inputs.check-skills == 'true'
       shell: bash
       env:
@@ -85,7 +87,11 @@ runs:
         fi
         npx --yes design-delta "${args[@]}"
 
+    # Runs after a failed `dock --check` too (#75): both are gates, so one run
+    # shows both verdicts, and the failed dock step still fails the action.
+    # Any earlier failure (the SARIF report or upload) still skips it.
     - name: design-delta verify
+      if: ${{ !cancelled() && (success() || steps.dock-check.outcome == 'failure') }}
       shell: bash
       env:
         FAIL_ON: ${{ inputs.fail-on }}
