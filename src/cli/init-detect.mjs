@@ -248,6 +248,43 @@ function prefixOf(name) {
   return segments.length > 1 ? `--${segments[0]}-` : null
 }
 
+// First segments that name a token CATEGORY, not a namespace: a project whose
+// variables carry no shared prefix (`--color-bg`, `--space-1`) starts every
+// name with one of these, and a color majority must not read as `--color-`
+// (#57). The DTCG `$type` names as a var's first kebab segment, plus the
+// category words token stylesheets commonly use — ecosystem vocabulary, never
+// one project's naming, the same class of knowledge as `tokens.mjs`'s
+// `COMPOSITE_TYPES`.
+const TOKEN_CATEGORY_SEGMENTS = new Set([
+  // DTCG `$type`s (`fontFamily` -> `font`, `cubicBezier` -> `cubic`, ...)
+  "border",
+  "color",
+  "cubic",
+  "dimension",
+  "duration",
+  "font",
+  "gradient",
+  "number",
+  "shadow",
+  "stroke",
+  "transition",
+  "typography",
+  // common category words
+  "breakpoint",
+  "easing",
+  "elevation",
+  "letter",
+  "line",
+  "motion",
+  "opacity",
+  "radius",
+  "size",
+  "sizing",
+  "space",
+  "spacing",
+  "z",
+])
+
 // The MAJORITY prefix among every declared custom property, not a unanimous
 // one — measured against a real design system and corrected because of what
 // that measurement found: a component tree legitimately mixes design-token
@@ -261,6 +298,8 @@ function prefixOf(name) {
 // than half) of every sampled declaration — conservative enough that a
 // genuinely mixed-vocabulary project (no dominant namespace) still offers
 // nothing rather than guess.
+// A majority first segment that is a token category is no namespace either
+// (`TOKEN_CATEGORY_SEGMENTS`, #57), and offers nothing too.
 export function detectCssVarPrefix(root, componentsDirRel, fs = defaultFs) {
   const roots = [
     ...(componentsDirRel ? [componentsDirRel] : []),
@@ -294,7 +333,10 @@ export function detectCssVarPrefix(root, componentsDirRel, fs = defaultFs) {
   const [topPrefix, topCount] = [...counts.entries()].sort(
     (a, b) => b[1] - a[1],
   )[0]
-  return topCount > names.length / 2 ? topPrefix : null
+  if (topCount <= names.length / 2) return null
+  // A category majority means no namespace: offer nothing, so the engine's
+  // default `--` applies (#57).
+  return TOKEN_CATEGORY_SEGMENTS.has(topPrefix.slice(2, -1)) ? null : topPrefix
 }
 
 // ---------------------------------------------------------------------------

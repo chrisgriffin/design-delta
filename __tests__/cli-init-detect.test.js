@@ -214,6 +214,25 @@ describe("detectCssVarPrefix", () => {
     expect(detectCssVarPrefix(root, "components")).toBeNull()
   })
 
+  it("#57 offers nothing when the dominant first segment is a token category, not a namespace", () => {
+    // A project with no shared namespace: `color` is a 3-of-4 majority, but
+    // it is a token category, so suggesting `--color-` would misreport every
+    // other token on the first audit.
+    write(
+      "styles/tokens.css",
+      ":root { --color-bg: #fff; --color-fg: #000; --color-accent: red; --space-1: 4px; }",
+    )
+    expect(detectCssVarPrefix(root, null)).toBeNull()
+  })
+
+  it("#57 still suggests a real namespace, category words after it", () => {
+    write(
+      "styles/tokens.css",
+      ":root { --acme-color-bg: #fff; --acme-space-1: 4px; }",
+    )
+    expect(detectCssVarPrefix(root, null)).toBe("--acme-")
+  })
+
   it("offers nothing when a declared var has no namespace segment at all", () => {
     write("components/widget/widget.module.css", "odd { --gap: 8px; }")
     expect(detectCssVarPrefix(root, "components")).toBeNull()
