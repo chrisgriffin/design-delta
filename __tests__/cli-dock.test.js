@@ -724,10 +724,93 @@ describe("#73 a packaged skill's description, however it is written", () => {
     )
   })
 
+  it("#73 a folded description holding `: `, ` #` or a leading indicator reaches the stub as valid YAML", () => {
+    writePackage({
+      "design-delta-build":
+        "---\nname: design-delta-build\ndescription: >-\n  Run an audit.\n  Triggers on: 'design drift'.\n---\n",
+      "design-delta-docs":
+        "---\nname: design-delta-docs\ndescription: >-\n  Use it #1 first.\n---\n",
+      "design-delta-token":
+        '---\nname: design-delta-token\ndescription: >\n  *Star* and "quotes" and a \\ backslash.\n---\n',
+    })
+    expect(runDock([], ctx({ packageRoot: pkg }))).toBe(0)
+    expect(stubDescription("design-delta-build")).toBe(
+      "Run an audit. Triggers on: 'design drift'.",
+    )
+    expect(stubDescription("design-delta-docs")).toBe("Use it #1 first.")
+    expect(stubDescription("design-delta-token")).toBe(
+      '*Star* and "quotes" and a \\ backslash.',
+    )
+  })
+
+  it("#73 a block header with a trailing comment is read as a block, not copied through", () => {
+    writePackage({
+      "design-delta-build":
+        "---\nname: design-delta-build\ndescription: >- # folded\n  Build a component.\n---\n",
+    })
+    expect(runDock([], ctx({ packageRoot: pkg }))).toBe(0)
+    expect(stubDescription("design-delta-build")).toBe("Build a component.")
+  })
+
+  it("#73 a plain description with indented continuation lines is read whole, not truncated", () => {
+    writePackage({
+      "design-delta-build":
+        "---\nname: design-delta-build\ndescription: Build a component\n  from its contract.\nmetadata: x\n---\n",
+    })
+    expect(runDock([], ctx({ packageRoot: pkg }))).toBe(0)
+    expect(stubDescription("design-delta-build")).toBe(
+      "Build a component from its contract.",
+    )
+  })
+
+  it("#73 a plain description starting on the next line is read", () => {
+    writePackage({
+      "design-delta-build":
+        "---\nname: design-delta-build\ndescription:\n  Build a component.\n---\n",
+    })
+    expect(runDock([], ctx({ packageRoot: pkg }))).toBe(0)
+    expect(stubDescription("design-delta-build")).toBe("Build a component.")
+  })
+
+  it("#73 a quoted description spanning lines reaches the stub joined and terminated", () => {
+    writePackage({
+      "design-delta-build":
+        '---\nname: design-delta-build\ndescription: "Build a: component\n  from its \\"contract\\"."\n---\n',
+      "design-delta-docs":
+        "---\nname: design-delta-docs\ndescription: 'Write it''s\n  docs.'\n---\n",
+      "design-delta-token":
+        '---\nname: design-delta-token\ndescription: "Change a to\\\n  ken."\n---\n',
+    })
+    expect(runDock([], ctx({ packageRoot: pkg }))).toBe(0)
+    expect(stubDescription("design-delta-build")).toBe(
+      'Build a: component from its "contract".',
+    )
+    expect(stubDescription("design-delta-docs")).toBe("Write it's docs.")
+    expect(stubDescription("design-delta-token")).toBe("Change a token.")
+  })
+
+  it("#73 a SKILL.md with a BOM or trailing spaces on its fences is read as before", () => {
+    writePackage({
+      "design-delta-build":
+        "\uFEFF---\nname: design-delta-build\ndescription: Build it.\n---\n",
+      "design-delta-docs":
+        "--- \nname: design-delta-docs\ndescription: Document it.\n---\t\n\n# docs\n",
+    })
+    expect(runDock([], ctx({ packageRoot: pkg }))).toBe(0)
+    expect(stubDescription("design-delta-build")).toBe("Build it.")
+    expect(stubDescription("design-delta-docs")).toBe("Document it.")
+  })
+
   it("#73 a one-line description is copied exactly as before", () => {
     writePackage()
     expect(runDock([], ctx({ packageRoot: pkg }))).toBe(0)
     expect(stubDescription("design-delta-docs")).toBe("One line.")
+    expect(
+      readFileSync(
+        join(root, ".claude", "skills", "design-delta-docs", "SKILL.md"),
+        "utf8",
+      ),
+    ).toContain("\ndescription: One line.\n")
   })
 
   it("#73 a description: line in the body, past the frontmatter, is not read", () => {

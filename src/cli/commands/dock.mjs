@@ -133,32 +133,63 @@ function packagedDescription(relative, packageRoot = PACKAGE_ROOT) {
 const BLOCK_SCALAR = /^[>|](?:[1-9]?[+-]?|[+-]?[1-9]?)$/
 
 /**
- * The top-level `description` in a skill's frontmatter, on one line, or
- * `null` when it has none (#73). Reads only the block between the leading
- * `---` lines, so a `description:` line in the body never counts. A folded
- * or literal block scalar is joined into one line, since a stub writes the
- * description as a one-line value; a one-line value is returned as written,
- * so every stub already generated from one stays up to date.
+ * The top-level `description` in a skill's frontmatter, as the YAML text a
+ * stub writes after `description: ` on one line, or `null` when it has none
+ * (#73). Reads only the block between the leading `---` lines (a BOM and
+ * trailing spaces on a fence allowed), so a `description:` line in the body
+ * never counts.
+ *
+ * A value written on one line is returned as written, so every stub already
+ * generated from one stays up to date. A value that spans lines — a folded
+ * or literal block scalar (a trailing comment on its header allowed), a
+ * plain value with indented continuation lines or starting on the next
+ * line — is joined into one line and returned double-quoted, since a block
+ * scalar exists to hold text a plain one cannot (`: `, ` #`, a leading `*`).
+ * A quoted value that spans lines is joined the way YAML folds it and stays
+ * in its own quotes.
  *
  * @param {string} text a SKILL.md
  * @returns {string | null}
  */
 function frontmatterDescription(text) {
   const frontmatter = text
+    .replace(/^\uFEFF/, "")
     .replace(/\r\n/g, "\n")
-    .match(/^---\n([\s\S]*?)\n---(?:\n|$)/)
+    .match(/^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/)
   if (!frontmatter) return null
   const lines = frontmatter[1].split("\n")
-  const at = lines.findIndex(line => /^description:(?:\s|$)/.test(line))
+  const at = lines.findIndex(line => /^description:(?:[ \t]|$)/.test(line))
   if (at === -1) return null
-  const value = lines[at].slice("description:".length).trim()
-  if (!BLOCK_SCALAR.test(value)) return value || null
-  const body = []
+  const first = lines[at].slice("description:".length).trim()
+  const rest = []
   for (const line of lines.slice(at + 1)) {
-    if (line.trim() !== "" && !/^\s/.test(line)) break
-    body.push(line.trim())
+    if (line.trim() !== "" && !/^[ \t]/.test(line)) break
+    rest.push(line.trim())
   }
-  return body.filter(Boolean).join(" ") || null
+  if (BLOCK_SCALAR.test(first.replace(/[ \t]+#.*$/, ""))) {
+    return yamlQuoted(rest.filter(Boolean).join(" "))
+  }
+  const more = rest.filter(Boolean)
+  if (more.length === 0) return first || null
+  if (first.startsWith('"')) {
+    return [first, ...more].reduce((joined, line) =>
+      /(?:^|[^\\])(?:\\\\)*\\$/.test(joined)
+        ? joined.slice(0, -1) + line
+        : `${joined} ${line}`,
+    )
+  }
+  if (first.startsWith("'")) return [first, ...more].join(" ")
+  const plain = []
+  for (const line of [first, ...more]) {
+    if (line.startsWith("#")) break
+    plain.push(line)
+  }
+  return yamlQuoted(plain.filter(Boolean).join(" "))
+}
+
+/** `value` as a double-quoted YAML string. */
+function yamlQuoted(value) {
+  return value ? `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"` : null
 }
 
 /**
