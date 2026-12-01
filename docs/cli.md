@@ -734,7 +734,8 @@ Writes `design-delta.json`. Detects real values from the filesystem
 file or a directory of them; detection proposes a directory only when no
 single-file candidate matches. `conventions.cssVarPrefix` is the first
 segment most declared custom properties share, and none is proposed when that
-segment is a token category (`--color-bg`, `--space-1`): such a project has no
+segment is a token category in any common form (`--color-bg`, `--colors-a`,
+`--fontSize-sm`, `--text-lg`): such a project has no
 namespace, and the engine default `--` applies. Also prompts for `design.provider`,
 offering every provider `src/providers/index.mjs` can resolve plus an
 explicit "None" choice; picking "None" writes no `design` block (and clears

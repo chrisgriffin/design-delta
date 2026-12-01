@@ -225,6 +225,32 @@ describe("detectCssVarPrefix", () => {
     expect(detectCssVarPrefix(root, null)).toBeNull()
   })
 
+  it.each([
+    [
+      "a plural category (`--colors-*`, `--radii-*`)",
+      ":root { --colors-a: #fff; --colors-b: #000; --colors-c: red; --radii-sm: 4px; }",
+    ],
+    [
+      "a `-ies` plural category (`--opacities-*`)",
+      ":root { --opacities-low: 0.2; --opacities-mid: 0.5; --opacities-high: 0.8; --space-1: 4px; }",
+    ],
+    [
+      "a common category word (`--text-*`)",
+      ":root { --text-sm: 12px; --text-md: 14px; --text-lg: 16px; --color-a: red; }",
+    ],
+    [
+      "a camelCase category (`--fontSize-*`)",
+      ":root { --fontSize-sm: 12px; --fontSize-md: 14px; --fontSize-lg: 16px; --space-1: 4px; }",
+    ],
+    [
+      "a camelCase single-letter category (`--zIndex-*`)",
+      ":root { --zIndex-modal: 10; --zIndex-toast: 20; --zIndex-menu: 5; --space-1: 4px; }",
+    ],
+  ])("#57 offers nothing when the dominant first segment is %s", (_, css) => {
+    write("styles/tokens.css", css)
+    expect(detectCssVarPrefix(root, null)).toBeNull()
+  })
+
   it("#57 still suggests a real namespace, category words after it", () => {
     write(
       "styles/tokens.css",
