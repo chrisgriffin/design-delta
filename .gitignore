@@ -14,3 +14,5 @@ tmp-*/
 
 # Spec Kit machine-local state — which feature this checkout points at.
 .specify/feature.json
+# Spec Kit's bug flow reports (assess, fix, test), one folder per slug.
+.specify/bugs/
