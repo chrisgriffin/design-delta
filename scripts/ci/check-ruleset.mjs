@@ -118,7 +118,7 @@ async function main() {
   }
   for (const diff of diffs) console.error(`check-ruleset: ${explain(diff)}`)
   console.error(
-    "check-ruleset: update scripts/ci/required-checks.mjs or the ruleset — a ruleset edit lands before the workflow change (CLAUDE.md § CI)",
+    "check-ruleset: update scripts/ci/required-checks.mjs or the ruleset — a ruleset edit lands before the workflow change (docs/ci.md)",
   )
   return 1
 }
