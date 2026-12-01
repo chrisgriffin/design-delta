@@ -6,9 +6,10 @@
  * no `if:` runs only on `success()`, so a failing `dock --check` used to skip
  * `verify`, and a consumer saw the stale-skills verdict alone. This suite
  * plays each step's `if:` over simulated outcomes and holds the action to:
- * a failed `dock --check` still runs `verify` and still ends the run red; a
- * passing or disabled one behaves as before; an earlier failure (the SARIF
- * report) still skips `verify`.
+ * a failed `dock --check` or a failed SARIF upload still runs `verify` and
+ * still ends the run red; a passing or disabled one behaves as before; a
+ * failed SARIF report still skips `verify`; a run cancelled after a failed
+ * `dock --check` does not start it.
  *
  * The expressions are translated to JavaScript for the handful of functions
  * and operators GitHub's expression syntax gives this file; anything else
@@ -27,6 +28,7 @@ const STEPS = ACTION.runs.steps
 const DOCK = "design-delta dock --check"
 const VERIFY = "design-delta verify"
 const REPORT = "design-delta report --format sarif"
+const UPLOAD = "Upload SARIF to code scanning"
 
 // What a step's `if:` reads, as JavaScript. The ordering matters: contexts
 // and functions are replaced before the operators, and whatever remains must
@@ -59,8 +61,15 @@ function evaluate(expression, state) {
 }
 
 // Runs the steps in order. `fails` names the steps that exit non-zero when
-// they run. Returns which steps ran and whether the action ended red.
-function run({ inputs = {}, fails = [], cancelled = false } = {}) {
+// they run; `cancelAfter` names a step after which the run is cancelled.
+// Returns which steps ran and whether the action ended red.
+function run({
+  inputs = {},
+  fails = [],
+  cancelled: cancelledAtStart = false,
+  cancelAfter,
+} = {}) {
+  let cancelled = cancelledAtStart
   const resolved = { ...defaults(), ...inputs }
   const outcomes = {}
   const ran = []
@@ -76,6 +85,7 @@ function run({ inputs = {}, fails = [], cancelled = false } = {}) {
     const stepFailed = fails.includes(step.name)
     if (step.id) outcomes[step.id] = stepFailed ? "failure" : "success"
     if (stepFailed && !step["continue-on-error"]) failed = true
+    if (step.name === cancelAfter) cancelled = true
   }
   return { ran, red: failed }
 }
@@ -98,7 +108,9 @@ function defaults() {
 describe("action.yml step conditions (#75)", () => {
   test("every step this suite names exists", () => {
     const names = STEPS.map(step => step.name)
-    expect(names).toEqual(expect.arrayContaining([DOCK, VERIFY, REPORT]))
+    expect(names).toEqual(
+      expect.arrayContaining([DOCK, VERIFY, REPORT, UPLOAD]),
+    )
   })
 
   test("#75 a failing dock --check still runs verify, and the run ends red", () => {
@@ -143,9 +155,42 @@ describe("action.yml step conditions (#75)", () => {
     expect(red).toBe(true)
   })
 
+  test("a failing SARIF upload still runs verify, and the run ends red", () => {
+    const { ran, red } = run({ inputs: { sarif: "true" }, fails: [UPLOAD] })
+    expect(ran).toEqual([REPORT, UPLOAD, VERIFY])
+    expect(red).toBe(true)
+  })
+
+  test("a failing SARIF upload and a failing verify end the run red", () => {
+    const { ran, red } = run({
+      inputs: { sarif: "true" },
+      fails: [UPLOAD, VERIFY],
+    })
+    expect(ran).toContain(VERIFY)
+    expect(red).toBe(true)
+  })
+
   test("a cancelled run does not start verify", () => {
     const { ran } = run({ inputs: { "check-skills": "true" }, cancelled: true })
     expect(ran).not.toContain(VERIFY)
+  })
+
+  test("a run cancelled after a failing dock --check does not start verify", () => {
+    const { ran } = run({
+      inputs: { "check-skills": "true" },
+      fails: [DOCK],
+      cancelAfter: DOCK,
+    })
+    expect(ran).toEqual([DOCK])
+  })
+
+  test("a run cancelled after a failing SARIF upload does not start verify", () => {
+    const { ran } = run({
+      inputs: { sarif: "true" },
+      fails: [UPLOAD],
+      cancelAfter: UPLOAD,
+    })
+    expect(ran).toEqual([REPORT, UPLOAD])
   })
 
   test("an unknown function in a condition fails the translation", () => {

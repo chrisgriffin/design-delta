@@ -69,6 +69,7 @@ runs:
         npx --yes design-delta "${args[@]}"
 
     - name: Upload SARIF to code scanning
+      id: upload-sarif
       if: inputs.sarif == 'true'
       uses: github/codeql-action/upload-sarif@v3
       with:
@@ -87,11 +88,12 @@ runs:
         fi
         npx --yes design-delta "${args[@]}"
 
-    # Runs after a failed `dock --check` too (#75): both are gates, so one run
-    # shows both verdicts, and the failed dock step still fails the action.
-    # Any earlier failure (the SARIF report or upload) still skips it.
+    # Runs after a failed `dock --check` or a failed SARIF upload too (#75):
+    # neither should hide the drift verdict, so one run shows every verdict,
+    # and the failed step still fails the action. A failed SARIF report still
+    # skips it, and a cancelled run never starts it.
     - name: design-delta verify
-      if: ${{ !cancelled() && (success() || steps.dock-check.outcome == 'failure') }}
+      if: ${{ !cancelled() && (success() || steps.dock-check.outcome == 'failure' || steps.upload-sarif.outcome == 'failure') }}
       shell: bash
       env:
         FAIL_ON: ${{ inputs.fail-on }}
