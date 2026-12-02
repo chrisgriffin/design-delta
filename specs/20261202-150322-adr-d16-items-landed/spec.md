@@ -45,9 +45,12 @@ paragraph reports.
 
 - FR-001: D16 reports both items as landed, not as outstanding. The paragraph
   heading no longer says work is deliberately not done when it is done.
-- FR-002: D16 cites no issue number that does not resolve in this repository.
-  Where the record is worth keeping, the item is described by what it was, not
-  by a number from another repository.
+- FR-002: **D16** cites neither of those two numbers. Where the record is
+  worth keeping, the item is described by what it was, not by a number from
+  another repository. This requirement is about D16's own two citations and
+  nothing else: the rest of the file carries eight further predecessor-repo
+  numbers (`#1`, `#3`, `#88`, `#89`, `#103`, `#142`, `#297`, `#513`), which
+  are a separate, larger ticket and deliberately out of scope here.
 - FR-003: D16 points at `docs/framework-adapter-contract.md` as where the
   adapter contract is written.
 - FR-004: D16's reasoning is preserved — that both items were held back
@@ -55,16 +58,17 @@ paragraph reports.
   example, which is the same discipline D12 applied to the provider interface.
   This is an ADR: the history is the value, so the paragraph records that the
   items landed rather than deleting the decision behind them.
-- FR-005: Nothing outside `docs/adr/ADR-001-modular-rewrite.md` changes. The
-  paragraph after this one — the `slot` naming collision still to settle before
-  web components land — is genuinely outstanding and stays as it is.
+- FR-005: Nothing outside `docs/adr/ADR-001-modular-rewrite.md` changes, and
+  inside it nothing outside D16's closing paragraph changes. The paragraph
+  after that list — the `slot` naming collision still to settle before web
+  components land — is genuinely outstanding and stays as it is.
 
 ## Success criteria
 
 - [ ] `docs/adr/ADR-001-modular-rewrite.md` presents neither of D16's two items
       as outstanding work.
-- [ ] That file cites no `#116` or `#117`, and no other issue number that does
-      not resolve in `chrisgriffin/design-delta`.
+- [ ] D16 cites neither `#116` nor `#117`. Other issue numbers elsewhere in
+      the file are out of scope and are left exactly as they are.
 - [ ] That file names `docs/framework-adapter-contract.md` as where the adapter
       contract lives.
 - [ ] D16 still records why both items were deliberately held back until a real

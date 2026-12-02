@@ -8,7 +8,7 @@
 ## Phase 2 — Foundational
 
 - [ ] T003 Re-verify the premise rather than trusting this spec: `docs/framework-adapter-contract.md` states all three rules the first item asked for — `resolvable: false` as a first-class answer, `type: "unknown"` declining rather than becoming a `slot`, and determinism. If any one is missing, stop and say so on the issue: the item did not land and this spec is wrong
-- [ ] T004 Re-verify that neither number resolves in this repository (its issues stop at #86), so describing each item rather than citing it is the correct fix and not a loss of a working link
+- [ ] T004 Re-verify that neither number resolves in this repository, so describing each item rather than citing it is the correct fix and not a loss of a working link. Leave the file's eight other predecessor-repo numbers alone: they are a separate ticket and out of scope here
 
 ## Phase 3 — The change
 
@@ -21,7 +21,7 @@
 
 - [ ] T009 `npx prettier --write docs/adr/ADR-001-modular-rewrite.md`, then confirm `npx prettier --check .` is clean
 - [ ] T010 `npm run verify` exits 0, then `npx --yes knip@6.46.1` exits 0
-- [ ] T011 The runnable line now exits 0, and `git diff --name-only origin/develop` names exactly `docs/adr/ADR-001-modular-rewrite.md`
+- [ ] T011 The runnable line now exits 0; `git diff --name-only origin/develop` names exactly `docs/adr/ADR-001-modular-rewrite.md`; and `git diff origin/develop -- docs/adr/ADR-001-modular-rewrite.md` touches only D16's closing paragraph
 
 ## Phase 5 — Surfaces
 
