@@ -41,6 +41,7 @@ import { censusTokens, findStyleFiles } from "../../sources/code.mjs"
 import { censusStyles } from "../../sources/styles.mjs"
 import { parseFlags } from "../flags.mjs"
 
+/** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = { boolean: ["--json"], value: [], positional: true }
 
 /** The subjects `query` knows how to answer, in help order. */

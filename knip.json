@@ -1,0 +1,6 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["changelog-preset.config.mjs"],
+  "ignore": ["__tests__/fixtures/**"],
+  "ignoreDependencies": ["@jest/globals"]
+}

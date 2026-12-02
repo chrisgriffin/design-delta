@@ -75,3 +75,49 @@ describe("#55 the description of every skill a stub links is pinned", () => {
     }
   })
 })
+
+// #81: the router reaches every packaged procedure through one table, so a
+// skill `dock` links with no row there is unreachable from the one stub every
+// consumer has, and two rows that both read as "build a component" send a
+// design-tool build to the code procedure.
+function routerRows() {
+  const text = readFileSync(
+    join(PACKAGE_ROOT, skillRelativePath("design-delta")),
+    "utf8",
+  )
+  const section =
+    text.split("## Route the task first")[1]?.split(/^## /m)[0] ?? ""
+  return section
+    .split("\n")
+    .map(line =>
+      line.match(/^\|\s*(.+?)\s*\|\s*\[`skills\/([^/]+)\/SKILL\.md`\]/),
+    )
+    .filter(Boolean)
+    .map(([, task, name]) => ({ task, name }))
+}
+
+describe("#81 the router table", () => {
+  it("router table has a row for every skill dock links", () => {
+    const routed = routerRows().map(row => row.name)
+    const missing = LINKED_SKILLS.filter(name => !routed.includes(name))
+    if (missing.length) {
+      throw new Error(
+        `skills/design-delta/SKILL.md's router table has no row for: ${missing.join(", ")}. ` +
+          "Add a row under § Route the task first for every LINKED_SKILLS name in src/cli/commands/dock.mjs.",
+      )
+    }
+  })
+
+  it("router table tells a code build from a design-tool build", () => {
+    const rows = routerRows()
+    const code = rows.find(row => row.name === "design-delta-build")
+    const design = rows.find(row => row.name === "design-delta-build-design")
+    expect(code?.task).toMatch(/\bcode\b/)
+    expect(code?.task).not.toMatch(/design tool/)
+    expect(design?.task).toMatch(/design tool/)
+    const designRows = rows
+      .filter(row => /design tool/.test(row.task))
+      .map(row => row.name)
+    expect(designRows).toEqual(["design-delta-build-design"])
+  })
+})

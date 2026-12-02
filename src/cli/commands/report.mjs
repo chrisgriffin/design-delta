@@ -46,6 +46,7 @@ import { parseFlags } from "../flags.mjs"
 import { runAudit } from "./audit.mjs"
 import { gatherHealthScore, sink } from "../gather-health-score.mjs"
 
+/** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = {
   boolean: [
     "--components",

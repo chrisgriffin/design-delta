@@ -7,7 +7,7 @@
  */
 
 /** A rule descriptor as `core/rules.mjs` validates it. */
-export function isRuleDescriptor(value) {
+function isRuleDescriptor(value) {
   return (
     value != null &&
     typeof value === "object" &&

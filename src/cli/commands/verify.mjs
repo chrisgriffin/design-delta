@@ -50,9 +50,10 @@
  * DIAGNOSTICS DO NOT GATE. A surface that could not be read (no tokens file,
  * `typescript` not installed, a stylesheet that would not parse) is reported
  * and does not fail the run: "we could not look" is not "we looked and it is
- * wrong." Only a real finding at `error` severity fails. The one exception is
- * step 1 — a contract that does not validate is a defect in the thing every
- * other check compares against, so it fails outright.
+ * wrong." Only a real finding at or above `--fail-on`'s severity (default
+ * `error`) fails. The one exception is step 1 — a contract that does not
+ * validate is a defect in the thing every other check compares against, so it
+ * fails outright.
  *
  * NEEDS NO DESIGN TOOL. Per ADR-001 D15 the first release checks contract↔code
  * only, so this gate runs with no credentials, no network, and no provider
@@ -73,6 +74,7 @@ import { parseFlags } from "../flags.mjs"
 import { runAudit } from "./audit.mjs"
 import { gatherHealthScore, sink } from "../gather-health-score.mjs"
 
+/** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = {
   boolean: ["--json", "--staged"],
   value: ["--fail-on", "--fail-below"],

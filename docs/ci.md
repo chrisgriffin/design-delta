@@ -1,7 +1,6 @@
 # CI
 
-The job layout behind `CLAUDE.md` § CI, which states only what a session runs
-and the traps it can hit.
+The job layout behind `CLAUDE.md` § Verify gate, which states only what a session runs.
 
 ## Jobs
 
@@ -17,7 +16,10 @@ differed from 22. The fast checks share one `checks` job because GitHub
 bills every job rounded up to a whole minute and they did 66 seconds of work
 between them.
 
-That job runs `npm run checks`, and nothing else: the chain lives once, in
+That job runs `npm run checks`, plus two steps the shared workflow adds from
+its inputs, so `npm run verify` does not run them: the `CLAUDE.md` byte budget
+(`claude_md_budget`) and Knip (`knip: true`; locally
+`npx --yes knip@6.46.1`, configured by `knip.json`). The chain lives once, in
 `package.json`'s `checks` script, run cheapest-first so the first failure
 fails the job. It was once written out in this workflow and two docs, and a
 dropped lint step went unnoticed in all three (#10). It deliberately does not

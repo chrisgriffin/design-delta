@@ -105,6 +105,7 @@ import { censusStyles } from "../../sources/styles.mjs"
 import { parseFlags } from "../flags.mjs"
 import { toPosixRelative } from "../../core/paths.mjs"
 
+/** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = {
   boolean: ["--json", "--uncontracted"],
   value: [],

@@ -63,6 +63,7 @@ import { detectProject } from "../init-detect.mjs"
 import { parseFlags } from "../flags.mjs"
 import { listProviders } from "../../providers/index.mjs"
 
+/** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = {
   boolean: ["--yes"],
 }

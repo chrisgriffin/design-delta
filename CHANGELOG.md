@@ -4,6 +4,42 @@ design-delta was cut from its earlier, privately developed source at 0.26.0.
 Entries start with the first release from this repo; `release-pr.yml` writes
 each one from the Conventional Commits since the previous tag.
 
+## [0.30.0](https://github.com/chrisgriffin/design-delta/compare/v0.29.0...v0.30.0) (2026-12-01)
+
+### Features
+
+* **decide:** put every open decision in front of its owner ([9cfc443](https://github.com/chrisgriffin/design-delta/commit/9cfc4430636c42c8a9eceea5a99cfd8371a10f01)), closes [#62](https://github.com/chrisgriffin/design-delta/issues/62)
+
+### Bug Fixes
+
+* **action:** run verify after a failed dock --check ([a8163be](https://github.com/chrisgriffin/design-delta/commit/a8163be5cef99f49f3b1652a7db65d5adf588701))
+* **action:** run verify after a failed SARIF upload too ([e560fff](https://github.com/chrisgriffin/design-delta/commit/e560fff324c0644dfbc9a9f6e84af5e8e0ae194c))
+* **decide:** keep earlier answers, gate done on rules that ran, route by owner ([cf4dad7](https://github.com/chrisgriffin/design-delta/commit/cf4dad701f21d83b8db26aa3fde3b83f916afa15))
+* **dock:** read a folded, block or missing skill description from the frontmatter ([a592787](https://github.com/chrisgriffin/design-delta/commit/a592787a63d51204a7eb14141848d0824719ba97))
+* **dock:** write a joined skill description as a quoted YAML string and read every multi-line form ([4229b4e](https://github.com/chrisgriffin/design-delta/commit/4229b4e64e262840fc8adc27503074977aaf646e))
+* exempt only FLAG_SPEC from Knip and document the knip step ([482f957](https://github.com/chrisgriffin/design-delta/commit/482f95780111bf81956c5f00556b400e326de7a3))
+* **init:** match a token category in its plural and camelCase forms ([34fdb3f](https://github.com/chrisgriffin/design-delta/commit/34fdb3f2c68b3a66fd0665dcdefda6ab0b1af9b1))
+* **init:** suggest no css var prefix when the majority segment is a token category ([58c994d](https://github.com/chrisgriffin/design-delta/commit/58c994d17b683548cb3b76a81959de688f492222))
+* **skills:** find prefix and glob config entries, and say what each names now ([6a2d3a3](https://github.com/chrisgriffin/design-delta/commit/6a2d3a35d730a86f333e6b7e79aa3792ce34ed20))
+* **skills:** hand on every config entry the token skill's step 3 found ([d8ed04f](https://github.com/chrisgriffin/design-delta/commit/d8ed04f86b3b9cec6e862e0100f1909f991a2de7))
+* **skills:** name the update case on the router's design-tool row ([95f4a0b](https://github.com/chrisgriffin/design-delta/commit/95f4a0b35f341ab4a264f93be0effca74685b1aa))
+* **skills:** tell the router's code build from a design-tool build ([275bd7e](https://github.com/chrisgriffin/design-delta/commit/275bd7e0d2dfdfd8969a24c0ddbfd9f65fe4c2b2))
+
+### Documentation
+
+* **claude:** take the fleet's shared CLAUDE.md shape ([c9faa3e](https://github.com/chrisgriffin/design-delta/commit/c9faa3eeb55a5bc1bb65698fb45fb31452d78a01))
+* **cli:** drop dock's stale template count and comma-join its stub lists ([ea84aa0](https://github.com/chrisgriffin/design-delta/commit/ea84aa0bb4a89d7e08b1562412f64c545748af64))
+* point the last CLAUDE.md citations at the sections that hold them ([fa31ae8](https://github.com/chrisgriffin/design-delta/commit/fa31ae8a7238810604cbf809ef91af3f4f28e0c1))
+* **rules:** say warn and review gate only under verify --fail-on ([35d1d73](https://github.com/chrisgriffin/design-delta/commit/35d1d73d41a32283c07f2964422d3c1499033d08))
+* **spec:** design-delta decide puts every open decision in front of its owner ([4beebf0](https://github.com/chrisgriffin/design-delta/commit/4beebf0444c03e5f608b147ce8e15f7260792f23))
+* **spec:** docs/cli.md's dock section gives the template count its own list gives ([2c97a1d](https://github.com/chrisgriffin/design-delta/commit/2c97a1ddae5503ef4146f9300dff678881ddfed2))
+* **spec:** ignore Spec Kit bug reports under .specify/bugs/ ([404bcc0](https://github.com/chrisgriffin/design-delta/commit/404bcc0b1dc307cf43d5ba9c4e0a6d1fafd297e5))
+* **spec:** run the decide Runnable line with NODE_OPTIONS set ([d1b08f3](https://github.com/chrisgriffin/design-delta/commit/d1b08f35426efc0ca6e57b8dd60c64d1f58f355e))
+* **spec:** say the work adds the runnable test file ([f5099a9](https://github.com/chrisgriffin/design-delta/commit/f5099a978ad61586739bb9afe61c518c98d8f706))
+* **spec:** test the two decide paths that write nothing ([dd05ea1](https://github.com/chrisgriffin/design-delta/commit/dd05ea1c0adea1664ac369cd5d8a3245785b23d8))
+* **spec:** the rule reference says warn and review gate only under verify --fail-on ([ff10052](https://github.com/chrisgriffin/design-delta/commit/ff10052ffe8bd35620dc87c99e3f57382aafe374))
+* **verify:** say a finding fails at or above --fail-on, not only at error ([186716a](https://github.com/chrisgriffin/design-delta/commit/186716a6306797290360886911b3d0bc7fea1260))
+
 ## [0.29.0](https://github.com/chrisgriffin/design-delta/compare/v0.28.0...v0.29.0) (2026-11-27)
 
 ### Features

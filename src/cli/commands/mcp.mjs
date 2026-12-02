@@ -34,6 +34,7 @@ const PACKAGE_ROOT = join(
   "..",
   "..",
 )
+/** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = { boolean: [], value: [] }
 
 function packageVersion() {
