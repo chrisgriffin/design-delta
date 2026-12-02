@@ -26,9 +26,9 @@ paragraph reports.
 - Line 875 lists `#117`, already annotated "Done:" inline, which is the
   paragraph contradicting its own heading.
 - `docs/framework-adapter-contract.md` (232 lines) covers every rule #116
-  names: `resolvable: false` as a first-class answer (line 167), `type:
-  "unknown"` declining rather than becoming a `slot` (lines 45-47), and
-  determinism (line 169). The ADR cites that file nowhere.
+  names: `resolvable: false` as a first-class answer (line 167),
+  `type: "unknown"` declining rather than becoming a `slot` (lines 45-47), and
+  determinism (line 215). The ADR cites that file nowhere.
 - This repository's issues stop at #86, so neither `#116` nor `#117` resolves
   here. They are the predecessor repository's numbers.
 

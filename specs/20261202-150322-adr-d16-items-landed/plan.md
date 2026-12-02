@@ -16,10 +16,10 @@
 ## Design decisions
 
 1. **Rewrite the paragraph's status, keep its reasoning.** D16's
-   "Deliberately NOT done yet" paragraph has two jobs: it says *why* the two
+   "Deliberately NOT done yet" paragraph has two jobs: it says _why_ the two
    items were held back (so the interface would not be designed against a
    single example — the discipline D12 applied to the provider interface) and
-   it says they are *outstanding*. Only the second is wrong. The rewrite keeps
+   it says they are _outstanding_. Only the second is wrong. The rewrite keeps
    the first as the record an ADR exists to hold and restates the second in the
    past tense: both landed, and here is where the result lives.
 
@@ -49,8 +49,8 @@
 
 ## File structure
 
-| File | Change |
-| --- | --- |
+| File                                  | Change                                                                                                                                                                                                                            |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `docs/adr/ADR-001-modular-rewrite.md` | D16's closing paragraph (lines ~868-882 on `develop`): heading and two bullets rewritten to the landed state, each item named rather than numbered, `docs/framework-adapter-contract.md` cited. Nothing else in the file changes. |
 
 ## Surfaces touched
