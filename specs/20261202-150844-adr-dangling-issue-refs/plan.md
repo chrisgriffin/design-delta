@@ -72,5 +72,6 @@
   run `npx prettier --write docs/adr/ADR-001-modular-rewrite.md` first).
 - `npx --yes knip@6.46.1` exits 0.
 - The spec's runnable line exits 0 after the change, 1 before it.
-- `git diff --name-only origin/develop` names exactly one file, and
+- `git diff --name-only origin/develop` names only the ADR,
+  `docs/spikes/gather-determinism.md` and this spec folder's files, and
   `git diff origin/develop` shows no change inside D16's closing paragraph.

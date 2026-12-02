@@ -24,7 +24,7 @@
 
 - [x] T012 `npx prettier --write docs/adr/ADR-001-modular-rewrite.md`, then confirm `npx prettier --check .` is clean
 - [x] T013 `npm run verify` exits 0, then `npx --yes knip@6.46.1` exits 0
-- [x] T014 The runnable line now exits 0; `git diff --name-only origin/develop` names exactly `docs/adr/ADR-001-modular-rewrite.md`; and the diff shows no change inside D16's closing paragraph
+- [x] T014 The runnable line now exits 0; `git diff --name-only origin/develop` names only `docs/adr/ADR-001-modular-rewrite.md`, `docs/spikes/gather-determinism.md` (its quote of ADR-001 Phase 5 updated to the new wording, its `#88` citations dropped) and this spec folder's files; and the diff shows no change inside D16's closing paragraph
 - [x] T015 Re-read each of the nine edited sentences in full: every one still names what its dropped citation referred to
 
 ## Phase 5 — Surfaces

@@ -59,7 +59,14 @@ this change's to touch.
   they point into the ADR's own numbered lists and resolve correctly.
 - FR-005: D16's closing paragraph is not touched by this change; it is the
   subject of its own ticket. Nothing outside
-  `docs/adr/ADR-001-modular-rewrite.md` changes.
+  `docs/adr/ADR-001-modular-rewrite.md` changes, other than this spec folder,
+  which ships with the change, and `docs/spikes/gather-determinism.md`, which
+  quotes word for word a Phase 5 sentence this change edits and carries the
+  same predecessor-repo `#88` citations.
+  _Corrected in review: the earlier "nothing outside the ADR" wording was
+  measured by `git diff --name-only origin/develop`, which also names this spec
+  folder, and it forbade updating a doc that quotes an ADR sentence this change
+  rewrites, leaving that quote wrong._
 
 ## Success criteria
 
@@ -71,7 +78,9 @@ this change's to touch.
       referred to.
 - [ ] `v1 lesson #1`, and both `question #3` references, are byte-for-byte
       unchanged.
-- [ ] No file outside `docs/adr/ADR-001-modular-rewrite.md` is changed.
+- [ ] No file outside `docs/adr/ADR-001-modular-rewrite.md` is changed, other
+      than this spec folder and `docs/spikes/gather-determinism.md` (its quote
+      of ADR-001 Phase 5 and its `#88` citations).
 - [ ] **Runnable:** `! grep -qE '#(88|89|103|142|297|513)' docs/adr/ADR-001-modular-rewrite.md`
       exits 0. On `develop` today it **exits 1** with no output, because all
       six numbers are present.
