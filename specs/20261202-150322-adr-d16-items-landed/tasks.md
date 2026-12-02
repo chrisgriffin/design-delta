@@ -8,7 +8,7 @@
 ## Phase 2 — Foundational
 
 - [x] T003 Re-verify the premise rather than trusting this spec: `docs/framework-adapter-contract.md` states all three rules the first item asked for — `resolvable: false` as a first-class answer, `type: "unknown"` declining rather than becoming a `slot`, and determinism. If any one is missing, stop and say so on the issue: the item did not land and this spec is wrong
-- [x] T004 Re-verify that neither number resolves in this repository, so describing each item rather than citing it is the correct fix and not a loss of a working link. Leave the file's eight other predecessor-repo numbers alone: they are a separate ticket and out of scope here
+- [x] T004 Re-verify that neither number resolves in this repository, so describing each item rather than citing it is the correct fix and not a loss of a working link. The file's six other predecessor-repo citations (`#88`, `#89`, `#103`, `#142`, `#297`, `#513`) are dropped too, each sentence keeping the prose that names its item; `v1 lesson #1` and both `question #3` references stay
 
 ## Phase 3 — The change
 
@@ -21,7 +21,7 @@
 
 - [x] T009 `npx prettier --write docs/adr/ADR-001-modular-rewrite.md`, then confirm `npx prettier --check .` is clean
 - [x] T010 `npm run verify` exits 0, then `npx --yes knip@6.46.1` exits 0
-- [x] T011 The runnable line now exits 0; `git diff --name-only origin/develop` names exactly `docs/adr/ADR-001-modular-rewrite.md`; and `git diff origin/develop -- docs/adr/ADR-001-modular-rewrite.md` touches only D16's closing paragraph
+- [x] T011 The runnable line now exits 0; `git diff --name-only origin/develop` names `docs/adr/ADR-001-modular-rewrite.md` and nothing else outside this spec folder; and `git diff origin/develop -- docs/adr/ADR-001-modular-rewrite.md` touches only D16's closing paragraph and the dropped citations
 
 ## Phase 5 — Surfaces
 

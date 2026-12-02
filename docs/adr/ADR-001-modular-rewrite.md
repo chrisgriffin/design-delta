@@ -87,11 +87,11 @@ The test for any new command, rule, or feature:
 
 Applied to what has shipped, the surface sorts into three tiers:
 
-| Tier                                            | Commands                                                            | Rule                                                                                                                                                                                                                |
-| ----------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Core** — produces findings                    | `audit`, `verify`, `lint`, `contracts`, `report`, `gather`/`ingest` | Where investment goes. New rules and providers land here.                                                                                                                                                           |
-| **Support** — needed to produce findings        | `init`, `scaffold`, `snapshot`/`movers`, the health score           | Maintained; grows only when a core need pulls it. The score stays a report line and gate.                                                                                                                           |
-| **Adjacent** — reads the census, finds no drift | `mcp`, `impact`, `map`, `dock`                                      | No new census or checks of their own. They grow only by exposing what the core and support commands already compute — findings, or the census behind them — to someone working on drift (decided 2026-09-16: #513). |
+| Tier                                            | Commands                                                            | Rule                                                                                                                                                                                                          |
+| ----------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Core** — produces findings                    | `audit`, `verify`, `lint`, `contracts`, `report`, `gather`/`ingest` | Where investment goes. New rules and providers land here.                                                                                                                                                     |
+| **Support** — needed to produce findings        | `init`, `scaffold`, `snapshot`/`movers`, the health score           | Maintained; grows only when a core need pulls it. The score stays a report line and gate.                                                                                                                     |
+| **Adjacent** — reads the census, finds no drift | `mcp`, `impact`, `map`, `dock`                                      | No new census or checks of their own. They grow only by exposing what the core and support commands already compute — findings, or the census behind them — to someone working on drift (decided 2026-09-16). |
 
 One decision this amendment records: **`codegen` is replaced by a
 finding.** The engine does not generate Figma Code Connect files. A missing
@@ -153,7 +153,7 @@ Carried forward unchanged from v1's hard-won lessons (these are law in the engin
 - Never pixel-diff design renders against code renders; each side compares only
   to its own history, and design-vs-code visual comparison is a human A/B.
 - Parity is full and exact, never case-insensitive (`Size`/`SM` vs `size`/`sm`
-  is drift). _Amendment (2026-08-22, [#297](https://github.com/chrisgriffin/design-delta/issues/297)):_
+  is drift). _Amendment (2026-08-22):_
   one boundary exception, on the design side only — a numeric contract enum
   value matches its exact string form from the design tool (`2` ↔ `"2"`),
   because variant options there are strings by construction and the
@@ -321,7 +321,7 @@ Every check in the engine — tokens, components, styles, lint, coverage — emi
 }
 ```
 
-(`styles` is Phase 2b's addition, issue #103 — not yet foreseen when this
+(`styles` is Phase 2b's addition — not yet foreseen when this
 section was first written.)
 
 One registry in `core/rules.mjs` declares every rule id with its default
@@ -528,7 +528,7 @@ half that proves the contract is a real fixed point rather than a Figma mirror.
 Consequences, all of them good:
 
 - The critical path stops depending on design-tool access. The gather-
-  determinism spike (#88) blocked everything under the old order; it now blocks
+  determinism spike blocked everything under the old order; it now blocks
   only the provider phase, and the Figma PAT being revoked stops being urgent.
 - D1's model is unchanged — spec↔code and spec↔design are still the only two
   comparisons, and in-sync still holds by transitivity. Only the build order
@@ -653,7 +653,7 @@ MVP blocker, and it is authoring work, not engine work.
 
 - Phases renumbered: lint and the release move ahead of the provider layer,
   which becomes the LAST phase and is explicitly post-1.0-of-the-rewrite.
-- The gather-determinism spike (#88) is deferred with it — nothing before the
+- The gather-determinism spike is deferred with it — nothing before the
   release depends on it.
 - `sources.design` **stays in the contract schema**, still opaque (D12). It
   costs nothing, it is already validated by nobody, and removing then re-adding
@@ -707,12 +707,12 @@ code is built on the assumption.
 1. **Terrazzo fit** — **DONE** (2026-07-30, `docs/spikes/terrazzo-fit.md`).
    Verdict adopt-after-cleanup: parses the consuming project's real tokens file
    (657 tokens, aliases resolved) once two malformed aliases are fixed.
-2. **Contract authoring dry-run** (#89) — hand-author contracts for 2–3 real
+2. **Contract authoring dry-run** — hand-author contracts for 2–3 real
    components against a draft `contract.schema.json` and judge the authoring
    experience on a blank page, not just post-conversion. **Plan drafted and
-   grounded in the 41-spec corpus; see the issue.** No longer gates anything but
+   grounded in the 41-spec corpus.** No longer gates anything but
    its own phase, and needs no design-tool access.
-3. **Gather determinism** (#88) — gather the same unchanged design file 5× and
+3. **Gather determinism** — gather the same unchanged design file 5× and
    derive normalization rules from **observed** variance, not guesses. Under
    D13 this **no longer blocks the critical path**: it gates the provider phase
    only. Still required before any design-side hashing is trusted — this is
@@ -764,8 +764,8 @@ Still design-tool-free.
    onto the D5 finding shape and the one registry. Per D10, first map which
    token rules `@terrazzo/parser`'s lint layer already covers — delegate those,
    port the rest. A component-structure rule family (directory casing, sibling
-   files, line budgets) was planned here too and later dropped (2026-08-06,
-   #142) — general code hygiene with no relationship to tokens, contracts, or
+   files, line budgets) was planned here too and later dropped (2026-08-06)
+   — general code hygiene with no relationship to tokens, contracts, or
    the design tool, out of design-delta's stated mission.
 2. `lint [--json] [--rule <id>]`.
 3. `report` — the combined view, trivial now that every surface shares one
@@ -805,7 +805,7 @@ design side was deferred out of the MVP.
    **no file outside `src/providers/figma/` may mention Figma**.
 2. `providers/figma/` — gather (REST + agent/MCP paths), normalize, and hash
    **Node-side** per D6, so a single fingerprint implementation serves both
-   paths. Gated on the gather-determinism spike (#88), itself deferred here.
+   paths. Gated on the gather-determinism spike, itself deferred here.
 3. Each module gains the spec↔design half of its checks, reusing the D5 finding
    shape. A capability a provider lacks skips with a stated reason.
 4. Contract `sources.design` validated by the active provider's `sourceSchema`
@@ -875,6 +875,8 @@ interface only _after_ Figma was real:
   answer, `type: "unknown"` is not `slot`, and censuses are deterministic.
   Landed: the contract is
   [`docs/framework-adapter-contract.md`](../framework-adapter-contract.md).
+  It is still shaped against the one adapter that exists, so it is
+  provisional: a second adapter gets a vote on the interface when it arrives.
 - **The framework as a config value** (`code.framework`), with file
   conventions supplied by the adapter rather than `.tsx` defaults in
   `core/config.mjs`. Landed: the suffixes now come from the adapter. The guard

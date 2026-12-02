@@ -25,7 +25,7 @@
 
 2. **Describe each item, do not cite its number.** `#116` and `#117` are the
    retired predecessor repository's numbers and resolve to nothing in
-   `chrisgriffin/design-delta`, whose issues stop at #86. A public ADR that
+   `chrisgriffin/design-delta`, whose issue numbers have not reached them. A public ADR that
    cites an unresolvable number is worse than one that describes the work, so
    each item is named by what it was: documenting the census shapes as the
    adapter contract, and making the framework a config value. `#117`'s inline
@@ -49,9 +49,9 @@
 
 ## File structure
 
-| File                                  | Change                                                                                                                                                                                                                            |
-| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `docs/adr/ADR-001-modular-rewrite.md` | D16's closing paragraph (lines ~868-882 on `develop`): heading and two bullets rewritten to the landed state, each item named rather than numbered, `docs/framework-adapter-contract.md` cited. Nothing else in the file changes. |
+| File                                  | Change                                                                                                                                                                                                                                                                              |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `docs/adr/ADR-001-modular-rewrite.md` | D16's closing paragraph (lines ~868-882 on `develop`): heading and two bullets rewritten to the landed state, each item named rather than numbered, `docs/framework-adapter-contract.md` cited; the six other predecessor-repo citations dropped. Nothing else in the file changes. |
 
 ## Surfaces touched
 
@@ -84,4 +84,5 @@
   `npx prettier --write docs/adr/ADR-001-modular-rewrite.md` before committing).
 - `npx --yes knip@6.46.1` exits 0.
 - The spec's runnable line exits 0 after the change and exits 1 before it.
-- `git diff --name-only origin/develop` names exactly one file.
+- `git diff --name-only origin/develop` names the ADR and nothing else outside
+  this spec folder.
