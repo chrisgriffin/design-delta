@@ -1,11 +1,11 @@
-# Spike: Figma gather determinism (issue #88)
+# Spike: Figma gather determinism
 
 Whether gathering the same unchanged Figma file repeatedly returns the same
 bytes, and what variance a normalizer would have to absorb.
 
 Gates [ADR-001](../adr/ADR-001-modular-rewrite.md)'s `### Phase 5` (the
 design provider layer), which names this spike explicitly as its
-prerequisite — "gated on the gather-determinism spike (#88)." Runs before
+prerequisite — "Gated on the gather-determinism spike, itself deferred here." Runs before
 any provider code, per ADR-001's own framing: the normalization rules a
 future `sources/ingest.mjs` needs must come from **observed** variance, not
 a guess. This is where v1's erraticism lived.
@@ -14,7 +14,7 @@ a guess. This is where v1's erraticism lived.
 
 Gathered the same, unchanged Figma file five times via the official Figma
 MCP plugin's `list_file_components_for_code_connect` tool — the cheapest
-candidate named in issue #88, tried first per the ticket's own priority
+candidate named in the spike's ticket, tried first per the ticket's own priority
 order. Target: a consumer project's components file, the largest of the
 handful of Figma files its contracts address (36 of 54 addressed contracts
 point at this one). No writes; read-only against Figma throughout.
@@ -54,7 +54,7 @@ specifically, `sources/ingest.mjs` needs **no normalization allowlist at
 all** — no rounding, no re-ordering, no field-stripping. Hash the raw
 payload directly. This conclusion is scoped to this one endpoint; it does
 not extend to variable/style data, which this spike did not gather (out of
-scope for #88 — the token side is a separate, likely Enterprise-gated
+scope for this spike — the token side is a separate, likely Enterprise-gated
 path, per the account-tier check that motivated this spike).
 
 ## Result 2 — structural cross-check against `baseline.json`
