@@ -43,8 +43,8 @@
 
 ## File structure
 
-| File | Change |
-| --- | --- |
+| File                                  | Change                                                                                                                                                          |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `docs/adr/ADR-001-modular-rewrite.md` | Nine citations removed at lines 94, 156, 324, 531, 656, 710, 715, 768 and 808 on `develop`. Nothing else in the file changes, D16's closing paragraph included. |
 
 ## Surfaces touched

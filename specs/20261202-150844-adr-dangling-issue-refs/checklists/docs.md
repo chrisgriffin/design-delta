@@ -46,7 +46,7 @@
 ## Dependencies & Assumptions
 
 - [ ] CHK018 Is the assumption that these items have no issue in this repository recorded as something to re-verify rather than trusted? [Assumption, Tasks T003]
-- [ ] CHK019 Is the possibility that some of these items *should* be tracked here recorded as out of scope and the maintainer's call, rather than silently dropped? [Assumption, Plan §Design decisions 3]
+- [ ] CHK019 Is the possibility that some of these items _should_ be tracked here recorded as out of scope and the maintainer's call, rather than silently dropped? [Assumption, Plan §Design decisions 3]
 
 ## Notes
 

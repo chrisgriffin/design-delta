@@ -19,21 +19,20 @@ addition"), so the numbers can be dropped without losing the record.
 
 Nine issue citations, none resolving in `chrisgriffin/design-delta`:
 
-| line | citation | what the sentence calls it |
-| --- | --- | --- |
-| 94 | `#513` | the 2026-09-16 decision about what adjacent commands may grow into |
-| 156 | `[#297](https://github.com/chrisgriffin/design-delta/issues/297)` | the 2026-08-22 amendment — **a clickable link to an issue that does not exist here** |
-| 324 | `#103` | Phase 2b's addition of `styles` |
-| 531 | `#88` | the gather-determinism spike |
-| 656 | `#88` | the gather-determinism spike |
-| 710 | `#89` | contract authoring dry-run |
-| 715 | `#88` | gather determinism |
-| 768 | `#142` | general code hygiene, out of scope |
-| 808 | `#88` | the gather-determinism spike |
+| line | citation                                                          | what the sentence calls it                                                           |
+| ---- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 94   | `#513`                                                            | the 2026-09-16 decision about what adjacent commands may grow into                   |
+| 156  | `[#297](https://github.com/chrisgriffin/design-delta/issues/297)` | the 2026-08-22 amendment — **a clickable link to an issue that does not exist here** |
+| 324  | `#103`                                                            | Phase 2b's addition of `styles`                                                      |
+| 531  | `#88`                                                             | the gather-determinism spike                                                         |
+| 656  | `#88`                                                             | the gather-determinism spike                                                         |
+| 710  | `#89`                                                             | contract authoring dry-run                                                           |
+| 715  | `#88`                                                             | gather determinism                                                                   |
+| 768  | `#142`                                                            | general code hygiene, out of scope                                                   |
+| 808  | `#88`                                                             | the gather-determinism spike                                                         |
 
 Three `#`-numbers in the file are **not** issue citations and are out of scope:
-`v1 lesson #1` (line 372) and `open question #3` / `question #3` (lines 414 and
-468) are references into the ADR's own numbered lists.
+`v1 lesson #1` (line 372) and `open question #3` / `question #3` (lines 414 and 468) are references into the ADR's own numbered lists.
 
 D16's own two citations (`#116`, `#117`) are handled separately and are not
 this change's to touch.
