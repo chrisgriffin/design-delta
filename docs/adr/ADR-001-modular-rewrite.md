@@ -865,16 +865,21 @@ and `\bjsx` does not match `describeJsxNode` — it would have missed the exact
 identifiers that prompted it. An innocent word like "reactive" now trips it;
 rewording is cheap, a decorative guard is not.
 
-**Deliberately NOT done yet**, because both would design an interface against a
-single example — the failure mode D12 avoided by writing the provider interface
-only _after_ Figma was real:
+**Deliberately held back at decision time, both since landed.** Neither was
+done with this decision, because both would have designed an interface against
+a single example — the failure mode D12 avoided by writing the provider
+interface only _after_ Figma was real:
 
-- **#116** — document the census shapes as the adapter contract, including the
+- **The census shapes, documented as the adapter contract** — including the
   rules that are not visible in the shape: `resolvable: false` is a first-class
   answer, `type: "unknown"` is not `slot`, and censuses are deterministic.
-- **#117** — make the framework a config value (`code.framework`), with file
+  Landed: the contract is
+  [`docs/framework-adapter-contract.md`](../framework-adapter-contract.md).
+  It is still shaped against the one adapter that exists, so it is
+  provisional: a second adapter gets a vote on the interface when it arrives.
+- **The framework as a config value** (`code.framework`), with file
   conventions supplied by the adapter rather than `.tsx` defaults in
-  `core/config.mjs`. Done: the suffixes now come from the adapter. The guard
+  `core/config.mjs`. Landed: the suffixes now come from the adapter. The guard
   still exempts `core/config.mjs`, permanently, but only for the
   `DEFAULT_CODE = { framework: "react" }` default and the comment beside it:
   core imports nothing outside core, so the default framework name cannot be
