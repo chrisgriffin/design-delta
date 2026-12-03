@@ -1,8 +1,8 @@
 /**
- * Issue #117 — `code.framework` selects the adapter; the CLI never imports a
- * framework by name. Pins the registry, the config default, the loud error
- * on an unknown name, and that `.tsx` file conventions now belong to the
- * adapter rather than core/.
+ * The framework-adapter change — `code.framework` selects the adapter; the
+ * CLI never imports a framework by name. Pins the registry, the config
+ * default, the loud error on an unknown name, and that `.tsx` file
+ * conventions now belong to the adapter rather than core/.
  */
 import { describe, expect, it } from "@jest/globals"
 import { readFileSync, readdirSync } from "node:fs"
