@@ -287,6 +287,40 @@ describe("tokens/component-token-unreferenced", () => {
     )
   })
 
+  it("turned off, hands the token back to the older rules", async () => {
+    await withProject(
+      { files: FOLDERS, config: { rules: { [COMPONENT_RULE]: "off" } } },
+      async cli =>
+        expect(byToken(await audit(cli))["card.bg"]).toBe(
+          "tokens/token-unemitted warn",
+        ),
+    )
+  })
+
+  it.each(["tokens/token-unreferenced", "tokens/token-unemitted"])(
+    "turned off, keeps an exemption under %s live, not stale",
+    async ruleId => {
+      await withProject(
+        {
+          files: FOLDERS,
+          config: {
+            rules: { [COMPONENT_RULE]: "off" },
+            exemptions: { [ruleId]: ["card.bg"] },
+          },
+        },
+        async cli => {
+          const report = await audit(cli)
+          expect(report.counts.exempted).toBe(1)
+          expect(
+            report.findings.filter(
+              f => f.ruleId === "coverage/stale-exemption",
+            ),
+          ).toEqual([])
+        },
+      )
+    },
+  )
+
   it("sits in the tokens-config pile and asks for the token to be used or deleted", () => {
     const pile = pileOf({ ruleId: COMPONENT_RULE, data: {} })
     expect(pile).toBe("tokens-config")

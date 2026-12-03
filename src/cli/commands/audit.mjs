@@ -45,7 +45,7 @@
  * against a staged-only token census would silently pass on tokens that do
  * not exist.
  *
- * Seven rules are skipped outright on a `--staged` run, with a stated reason on
+ * Nine rules are skipped outright on a `--staged` run, with a stated reason on
  * the `skipped` channel (`STAGED_SKIPPED_RULES`). Every one of them answers
  * "does anything ELSE in the codebase account for this?" — a question a
  * partial scope cannot answer, only guess at, and every guess it makes is a

@@ -1210,7 +1210,17 @@ export function runTokensCheck(
     lint: { tiers },
   } = resolveConfig(config)
   const componentTier = componentTierIndex(tiers)
+  // A project that turns the component rule off gets the older rules' answer
+  // back, not silence: routing a token away from them while nothing reports
+  // it would make an exemption written under either read as stale.
+  const componentRuleOn =
+    resolveRuleConfig(
+      "tokens/component-token-unreferenced",
+      rulesConfig,
+      registry,
+    ).severity !== "off"
   const isComponentToken = id =>
+    componentRuleOn &&
     componentTier !== null &&
     tierIndexOf(id, tiers, {
       source: tokenCensus?.sources?.[id],
