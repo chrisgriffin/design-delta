@@ -29,7 +29,7 @@ so.
    first. A list in config replaces the defaults.
 2. A token's tier is the one its id's first segment names, then the one named
    by the outermost folder under `paths.tokensFile` that names one. A name
-   matches its plural. A token in no tier is outside the model: no tier rule
+   matches its singular and its plural, in both directions. A token in no tier is outside the model: no tier rule
    reports it.
 3. `lint/tier-alias-inverted` runs on the defaults. `lint/tier-alias-missing`
    stays opt-in.
