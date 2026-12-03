@@ -228,7 +228,7 @@ export const RULES = [
   {
     id: "tokens/token-unreferenced",
     surface: "tokens",
-    // A warning, never an error: most of a real design system's tokens are
+    // Informational, never an error: most of a real design system's tokens are
     // not referenced by any one component set. A component-tier token has its
     // own rule, `tokens/component-token-unreferenced` (ADR-006). Since issue
     // #562 this is the "emitted but unused" half — a token whose var is declared nowhere
@@ -236,7 +236,7 @@ export const RULES = [
     // see the token stylesheets (`paths.styleRoots`, all on disk). Without
     // them it cannot tell "never emitted" from "emitted outside the scanned
     // tree", and this rule keeps both.
-    defaultSeverity: "warn",
+    defaultSeverity: "review",
     description:
       "No component references this token and no other token aliases it. A component-tier token is reported by `tokens/component-token-unreferenced` instead. When `paths.styleRoots` is configured and the token's var is declared nowhere in the scanned code, `tokens/token-unemitted` reports it instead; each of the two rules' `exemptions` entries also covers the other's finding of the same token.",
     // `ignorePrefixes` scopes the check by TOKEN ID PREFIX (issue #182).
@@ -264,12 +264,12 @@ export const RULES = [
   {
     id: "tokens/token-unemitted",
     surface: "tokens",
-    // The other half of `tokens/token-unreferenced` (issue #562). `warn`
+    // The other half of `tokens/token-unreferenced` (issue #562). `review`
     // like that rule: an unemitted token is often a deliberate design-only or
     // primitive token, and only a project can say which. Scoped by
     // `tokens/token-unreferenced`'s `ignorePrefixes` and `ignoreSources` — one
     // knob for both halves — so it declares no options of its own.
-    defaultSeverity: "warn",
+    defaultSeverity: "review",
     description:
       "No component references this token, no other token aliases it, and its var is declared nowhere in the scanned code — the build never emitted it. Raised only when `paths.styleRoots` is configured and every root exists; scoped by `tokens/token-unreferenced`'s `ignorePrefixes` and `ignoreSources`; each of the two rules' `exemptions` entries also covers the other's finding of the same token.",
   },

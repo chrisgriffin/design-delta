@@ -84,7 +84,7 @@ describe("runTokensCheck — each rule firing", () => {
         ruleId: "tokens/token-unreferenced",
         surface: "tokens",
         side: "code",
-        severity: "warn",
+        severity: "review",
         entity: "acme.color.danger",
         data: {
           token: "acme.color.danger",
@@ -133,7 +133,7 @@ describe("runTokensCheck — each rule firing", () => {
         ruleId: "tokens/token-unreferenced",
         surface: "tokens",
         side: "code",
-        severity: "warn",
+        severity: "review",
         entity: "acme.color.fg",
         data: {
           token: "acme.color.fg",
@@ -2449,7 +2449,7 @@ describe("token-unemitted — the split by declaration (#562)", () => {
     const unemitted = findings.find(f => f.ruleId === "tokens/token-unemitted")
     expect(unemitted).toEqual(
       expect.objectContaining({
-        severity: "warn",
+        severity: "review",
         surface: "tokens",
         data: {
           token: "acme.color.gone",

@@ -174,13 +174,13 @@ describe("tokens/component-token-unreferenced", () => {
     })
   })
 
-  it("is an error by folder, and every other unused token is a warning", async () => {
+  it("is an error by folder, and every other unused token is a review", async () => {
     await withProject({ files: FOLDERS }, async cli => {
       expect(byToken(await audit(cli))).toEqual({
         "card.bg": `${COMPONENT_RULE} error`,
-        ink: "tokens/token-unemitted warn",
-        text: "tokens/token-unemitted warn",
-        loose: "tokens/token-unemitted warn",
+        ink: "tokens/token-unemitted review",
+        text: "tokens/token-unemitted review",
+        loose: "tokens/token-unemitted review",
       })
     })
   })
@@ -199,7 +199,7 @@ describe("tokens/component-token-unreferenced", () => {
       async cli => {
         expect(byToken(await audit(cli))).toEqual({
           "component.card.bg": `${COMPONENT_RULE} error`,
-          "semantic.text": "tokens/token-unemitted warn",
+          "semantic.text": "tokens/token-unemitted review",
         })
       },
     )
@@ -248,7 +248,7 @@ describe("tokens/component-token-unreferenced", () => {
       async cli => {
         expect(byToken(await audit(cli))).toEqual({
           card: `${COMPONENT_RULE} error`,
-          x: "tokens/token-unemitted warn",
+          x: "tokens/token-unemitted review",
         })
       },
     )
@@ -292,7 +292,7 @@ describe("tokens/component-token-unreferenced", () => {
       { files: FOLDERS, config: { rules: { [COMPONENT_RULE]: "off" } } },
       async cli =>
         expect(byToken(await audit(cli))["card.bg"]).toBe(
-          "tokens/token-unemitted warn",
+          "tokens/token-unemitted review",
         ),
     )
   })

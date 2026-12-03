@@ -11,8 +11,8 @@
 
 ## Surfaces touched
 
-- published surface: `src/core/config.mjs` and the rule registry — new rule id, two changed default severities, default `lint.tiers`; noted in the PR body (the CHANGELOG is written at release)
-- migration — no config key, schema shape or report shape changes. A published consumer gains `error` findings for unused component tokens, `warn` instead of `review` for other unused tokens, and tier-direction warnings; each is reversible in that project's `rules`. A severity set for the two existing rules is kept, and does not set the new rule's.
+- published surface: `src/core/config.mjs` and the rule registry — new rule id, default `lint.tiers`; noted in the PR body (the CHANGELOG is written at release)
+- migration — no config key, schema shape or report shape changes. A published consumer gains `error` findings for unused component tokens, and tier-direction warnings; each is reversible in that project's `rules`. A severity set for the two existing rules is kept, and does not set the new rule's.
 - `schema/config.schema.json` — `lint.tiers` and `rules` descriptions; `docs/config-reference.md` regenerated
 - `docs/rules.md` — regenerated
 - `docs/cli.md`, `docs/report-structure.md`, `docs/deferred-rules.md` — tier defaults, the new rule
