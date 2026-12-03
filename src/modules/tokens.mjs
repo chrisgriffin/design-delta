@@ -212,6 +212,7 @@ import {
 } from "../core/findings.mjs"
 import { createRegistry, resolveRuleConfig } from "../core/rules.mjs"
 import { resolveConfig, resolveTokenMapping } from "../core/config.mjs"
+import { componentTierIndex, tierIndexOf } from "../core/tiers.mjs"
 import { matchesEntity } from "../core/exemptions.mjs"
 import { formatList } from "../core/text.mjs"
 import { foldDesignName } from "./token-folding.mjs"
@@ -227,16 +228,17 @@ export const RULES = [
   {
     id: "tokens/token-unreferenced",
     surface: "tokens",
-    // Informational, never an error: most of a real design system's tokens
-    // are not referenced by any one component set. Since issue #562 this is
-    // the "emitted but unused" half — a token whose var is declared nowhere
+    // Informational, never an error: most of a real design system's tokens are
+    // not referenced by any one component set. A component-tier token has its
+    // own rule, `tokens/component-token-unreferenced` (ADR-006). Since issue
+    // #562 this is the "emitted but unused" half — a token whose var is declared nowhere
     // goes to `tokens/token-unemitted` instead, but only when the census can
     // see the token stylesheets (`paths.styleRoots`, all on disk). Without
     // them it cannot tell "never emitted" from "emitted outside the scanned
     // tree", and this rule keeps both.
     defaultSeverity: "review",
     description:
-      "No component references this token and no other token aliases it. When `paths.styleRoots` is configured and the token's var is declared nowhere in the scanned code, `tokens/token-unemitted` reports it instead; each of the two rules' `exemptions` entries also covers the other's finding of the same token.",
+      "No component references this token and no other token aliases it. A component-tier token is reported by `tokens/component-token-unreferenced` instead. When `paths.styleRoots` is configured and the token's var is declared nowhere in the scanned code, `tokens/token-unemitted` reports it instead; each of the two rules' `exemptions` entries also covers the other's finding of the same token.",
     // `ignorePrefixes` scopes the check by TOKEN ID PREFIX (issue #182).
     //
     // A design system deliberately keeps a colour ramp or spacing scale
@@ -247,10 +249,9 @@ export const RULES = [
     // losing the second along with the first. Measured on a real design
     // system: 135 of 230 findings were primitive-scale steps.
     //
-    // DEFAULTS TO EMPTY, and the project supplies its own prefixes. This
-    // engine must not acquire an opinion about what "base" means or which
-    // tier is primitive — that is a fact about a consumer's token
-    // architecture, not about drift.
+    // DEFAULTS TO EMPTY, and the project supplies its own prefixes: which
+    // unused tokens a project keeps on purpose is its own call, even where
+    // the engine can tell their tier.
     //
     // `ignoreSources` scopes it by WHERE a token is authored instead (#640):
     // `*`-globs, the same form `exemptions` uses, matched against each token's
@@ -271,6 +272,17 @@ export const RULES = [
     defaultSeverity: "review",
     description:
       "No component references this token, no other token aliases it, and its var is declared nowhere in the scanned code — the build never emitted it. Raised only when `paths.styleRoots` is configured and every root exists; scoped by `tokens/token-unreferenced`'s `ignorePrefixes` and `ignoreSources`; each of the two rules' `exemptions` entries also covers the other's finding of the same token.",
+  },
+  {
+    id: "tokens/component-token-unreferenced",
+    surface: "tokens",
+    // `error` (ADR-006): a primitive or semantic token may wait for a user, but
+    // a component token exists only for its component, so an unused one is a
+    // mistake. Raised whether or not the build emitted it, and scoped by
+    // `tokens/token-unreferenced`'s options like `tokens/token-unemitted`.
+    defaultSeverity: "error",
+    description:
+      "No component references this component-tier token and no other token aliases it, whether or not its var is emitted. The component tier is the one named `component` or `components`, or the third of three `lint.tiers`. Scoped by `tokens/token-unreferenced`'s `ignorePrefixes` and `ignoreSources`; an `exemptions` entry under `tokens/token-unreferenced` or `tokens/token-unemitted` also covers it.",
   },
   {
     id: "tokens/emitted-value-mismatch",
@@ -336,7 +348,7 @@ export const RULES = [
   {
     id: "tokens/design-value-untracked",
     surface: "tokens",
-    // Advisory, matching `tokens/token-unreferenced`'s tier: this is a
+    // Advisory: this is a
     // VALUE-based coverage check (ADR-003 Phase 5.3), not a name-matched
     // one — a design value with no code counterpart is a coarse signal, not
     // a confident "this is wrong." See the module docblock's design-side
@@ -1194,8 +1206,26 @@ export function runTokensCheck(
   const {
     rules: rulesConfig,
     conventions: { cssVarPrefix },
-    paths: { styleRoots },
+    paths: { styleRoots, tokensFile },
+    lint: { tiers },
   } = resolveConfig(config)
+  const componentTier = componentTierIndex(tiers)
+  // A project that turns the component rule off gets the older rules' answer
+  // back, not silence: routing a token away from them while nothing reports
+  // it would make an exemption written under either read as stale.
+  const componentRuleOn =
+    resolveRuleConfig(
+      "tokens/component-token-unreferenced",
+      rulesConfig,
+      registry,
+    ).severity !== "off"
+  const isComponentToken = id =>
+    componentRuleOn &&
+    componentTier !== null &&
+    tierIndexOf(id, tiers, {
+      source: tokenCensus?.sources?.[id],
+      tokensFile,
+    }) === componentTier
   const findings = []
 
   function emit(
@@ -1237,8 +1267,9 @@ export function runTokensCheck(
     // next one copies.
     //
     // `prefixRule` names the rule whose option applies when it is not this
-    // one: `tokens/token-unemitted` is scoped by `tokens/token-unreferenced`'s
-    // `ignorePrefixes`, one knob for both halves of the same claim (#562).
+    // one: `tokens/token-unemitted` and `tokens/component-token-unreferenced`
+    // are scoped by `tokens/token-unreferenced`'s `ignorePrefixes`, one knob
+    // for every form of the same claim (#562).
     const declaresPrefixes = Array.isArray(
       registry.get(prefixRule)?.options?.ignorePrefixes,
     )
@@ -1333,7 +1364,8 @@ export function runTokensCheck(
   }
 
   // ---------------------------------------------------------------------
-  // Token-centric rules: token-unreferenced, token-unemitted.
+  // Token-centric rules: token-unreferenced, token-unemitted,
+  // component-token-unreferenced.
   //
   // "Nothing references this token" has two causes: the build never emitted
   // its var, or the var is emitted and unused. Telling them apart needs the
@@ -1470,6 +1502,27 @@ export function runTokensCheck(
       filterEntity: sorted[0],
       filterSources: sorted.map(id => tokenCensus?.sources?.[id]),
       data: { token: sorted[0], tokens: sorted, expectedVar: candidate },
+    }
+    // Every token, not any: a var a semantic token shares is not one
+    // component's own.
+    if (sorted.every(isComponentToken)) {
+      emit("tokens/component-token-unreferenced", {
+        ...shared,
+        // The same claim as the two rules below, so an exemption written
+        // under either keeps covering the token.
+        data: {
+          ...shared.data,
+          exemptionRules: [
+            "tokens/token-unreferenced",
+            "tokens/token-unemitted",
+          ],
+        },
+        prefixRule: "tokens/token-unreferenced",
+        message: composite
+          ? `nothing references component ${subject} — no component uses "${candidate}" or any of its sub-properties, and no other token aliases it`
+          : `nothing references component ${subject} — no component uses "${candidate}", and no other token aliases it`,
+      })
+      continue
     }
     if (canSeeEmission && !emitted) {
       emit("tokens/token-unemitted", {

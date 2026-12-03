@@ -292,7 +292,7 @@ export const RULES = [
   {
     id: "components/unused-component",
     surface: "components",
-    // Matches `tokens/token-unreferenced`'s advisory tier (issue #223) — the
+    // Advisory (issue #223) — the
     // usage census only scans `paths.componentsDir`, so this can only ever
     // say "no OTHER component in that tree imports this one"; an app that
     // consumes it from outside the scanned tree is invisible to the census.

@@ -113,6 +113,10 @@ const RULE_OVERRIDES = {
     reason:
       "A token the build never emits is usually a tier that is never meant to reach a stylesheet; accept it unless it should be emitted.",
   },
+  "tokens/component-token-unreferenced": {
+    reason:
+      "A component token exists only for its component, so one nothing uses is either missing from that component's styles or left over; use it or delete it.",
+  },
   "tokens/emitted-value-mismatch": {
     reason:
       "The built stylesheet disagrees with the token file, so the build output is the side that is wrong.",

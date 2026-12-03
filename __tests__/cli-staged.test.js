@@ -426,6 +426,9 @@ describe("audit --staged — the rules it skips, and why", () => {
       expect(staged.skipped["tokens/token-unreferenced"]).toBe(SKIP_REASON)
       // Its other half is the same codebase-wide claim (#562).
       expect(staged.skipped["tokens/token-unemitted"]).toBe(SKIP_REASON)
+      expect(staged.skipped["tokens/component-token-unreferenced"]).toBe(
+        SKIP_REASON,
+      )
     })
   })
 
@@ -445,6 +448,7 @@ describe("audit --staged — the rules it skips, and why", () => {
         "coverage/contract-only",
         "coverage/stale-exemption",
         "tokens/token-unreferenced",
+        "tokens/component-token-unreferenced",
       ]) {
         expect(stdout).toContain(`${ruleId} check skipped: ${SKIP_REASON}`)
       }

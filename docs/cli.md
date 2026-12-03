@@ -205,19 +205,20 @@ staged component is still checked against the full token file, so a `var(--x)`
 backed by a token nobody restaged is still resolved rather than reported
 missing.
 
-Seven rules do not run at all, and say so on the `skipped` channel with the
+Nine rules do not run at all, and say so on the `skipped` channel with the
 reason `requires full-codebase visibility, incompatible with --staged`:
 
-| Rule                              | Why a partial scope cannot answer it                                                                                                                |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `coverage/uncontracted-component` | an unstaged contract reads as a component nobody contracted                                                                                         |
-| `coverage/contract-only`          | an unstaged component reads as a contract pointing at code that is gone                                                                             |
-| `coverage/stale-exemption`        | a waiver whose finding is out of scope reads as a waiver matching nothing                                                                           |
-| `tokens/token-unreferenced`       | "no component references this token" is a codebase-wide claim by construction — under a staged scope it fires for nearly every token in the project |
-| `tokens/token-unemitted`          | same claim, other half — every unstaged declaration reads as never emitted                                                                          |
-| `coverage/design-only`            | a git diff never touches Figma — `designCensus` is never staged-scoped, so an unstaged run would flag every unmatched design component              |
-| `coverage/design-missing`         | same reasoning, the other direction — the contract list this compares against the census is never staged-scoped either                              |
-| `tokens/design-value-untracked`   | same reasoning again — `designTokenCensus` is a project-wide value census, never staged-scoped                                                      |
+| Rule                                  | Why a partial scope cannot answer it                                                                                                                |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `coverage/uncontracted-component`     | an unstaged contract reads as a component nobody contracted                                                                                         |
+| `coverage/contract-only`              | an unstaged component reads as a contract pointing at code that is gone                                                                             |
+| `coverage/stale-exemption`            | a waiver whose finding is out of scope reads as a waiver matching nothing                                                                           |
+| `tokens/token-unreferenced`           | "no component references this token" is a codebase-wide claim by construction — under a staged scope it fires for nearly every token in the project |
+| `tokens/token-unemitted`              | same claim, other half — every unstaged declaration reads as never emitted                                                                          |
+| `tokens/component-token-unreferenced` | same claim again, for a component-tier token                                                                                                        |
+| `coverage/design-only`                | a git diff never touches Figma — `designCensus` is never staged-scoped, so an unstaged run would flag every unmatched design component              |
+| `coverage/design-missing`             | same reasoning, the other direction — the contract list this compares against the census is never staged-scoped either                              |
+| `tokens/design-value-untracked`       | same reasoning again — `designTokenCensus` is a project-wide value census, never staged-scoped                                                      |
 
 `tokens/token-untracked`, `tokens/var-unresolved` and
 `tokens/emitted-value-mismatch` are **not** skipped: each is a fact about an
@@ -313,12 +314,14 @@ keys at all — their absence, not a zero, is what "did not run" looks like.
 design-delta lint [--json] [--rule <id>]
 ```
 
-One surface: tokens. Silence is the default and the point — a project with no
-`lint.rules`/`lint.tiers`/`lint.vocabularies`/`lint.rampPaths` configured, and
-no top-level `rules` entry naming an opt-in rule, gets zero findings, never a
-starter opinion. Two rules have no `lint.*` block and turn on only when
+One surface: tokens. Silence is the default, with one exception — a project
+with no `lint.rules`/`lint.vocabularies`/`lint.rampPaths` configured, and no
+top-level `rules` entry naming an opt-in rule, gets no finding except
+`lint/tier-alias-inverted`, which runs on the default tiers (primitive,
+semantic, component; see `lint.tiers` in the
+[config reference](./config-reference.md)) when the tokens file exists. Two rules have no `lint.*` block and turn on only when
 `rules` names them at a severity other than `off`: `lint/unknown-dollar-field`
-needs nothing else, and `lint/tier-alias-missing` also needs `lint.tiers`.
+needs nothing else, and `lint/tier-alias-missing` reads the same tiers.
 `--rule` takes **one** id (not repeatable) and filters by the _delegated_ rule
 id a consumer sees in a report (e.g. `core/valid-color`), not the engine's own
 `lint/token-rule`.
@@ -1021,8 +1024,9 @@ directly; it's every loaded contract minus the ones `coverage/contract-only`
 already found homeless and minus the ones with no `sources.code.path` at all
 (`components.draft`, below), so it can never disagree with that rule about
 who counts as contract-only. `tokens.unreferenced` is the set of distinct token
-ids named across every `tokens/token-unreferenced` and `tokens/token-unemitted`
-finding's `data.tokens` — both rules group multiple token ids under one finding when they share a
+ids named across every `tokens/token-unreferenced`, `tokens/token-unemitted` and
+`tokens/component-token-unreferenced`
+finding's `data.tokens` — each rule groups multiple token ids under one finding when they share a
 candidate CSS var, so this counts ids, not findings.
 
 **Neither count is a confirmed fact — read the caveats before trusting a
@@ -1034,17 +1038,16 @@ number:**
   [`report-structure.md`](./report-structure.md) already applies. Check
   `skipped` (below) before reading either as zero unmanaged surface.
 - **`exempted`** is `audit`'s own `counts.exempted`, surfaced because an
-  exempted `coverage/contract-only`, `tokens/token-unreferenced` or
-  `tokens/token-unemitted` finding is invisible to `map` entirely — `contracted`/`referenced` can silently
+  exempted `coverage/contract-only` finding, or one of those three token
+  rules', is invisible to `map` entirely — `contracted`/`referenced` can silently
   include an exempted entity; `audit --json`'s `decided` names which
   ones. The same hazard applies if a project turns
-  `coverage/contract-only`, `tokens/token-unreferenced` or
-  `tokens/token-unemitted` `"off"` entirely in `rules` — the finding never exists to begin with, and `contracted`/
+  `coverage/contract-only` or any of those three token rules `"off"` entirely in `rules` — the finding never exists to begin with, and `contracted`/
   `referenced` read exactly like a genuinely clean project either way.
 - **`tokens.referenced` means "not flagged unreferenced," not "confirmed
   referenced."** A token scoped out by `tokens/token-unreferenced`'s own
   `ignorePrefixes` or `ignoreSources` option (both scope
-  `tokens/token-unemitted` too), or
+  `tokens/token-unemitted` and `tokens/component-token-unreferenced` too), or
   under a rule turned `"off"`, is never evaluated
   at all and reads as referenced here — `map` has no signal distinguishing
   "confirmed" from "never checked."

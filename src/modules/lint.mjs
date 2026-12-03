@@ -25,10 +25,10 @@
  * delegated rule exactly the way they silence a native one — one mechanism, per
  * D5's explicit rejection of v1's three parallel severity systems.
  *
- * SILENCE IS THE DEFAULT. A project that has configured no lint rules gets
- * ZERO findings, never a faceful of some other design system's opinions. That
- * is enforced upstream in `censusTokenLint` (no rules → no run) and holds
- * trivially here: no violations in, no findings out.
+ * SILENCE IS THE DEFAULT, with one exception. A project that has configured no
+ * lint rules gets no delegated finding, never a faceful of some other design
+ * system's opinions: `censusTokenLint` does not run without rules. The
+ * exception is tier direction, whose tier names have defaults (ADR-006).
  */
 
 import {
@@ -38,6 +38,7 @@ import {
 } from "../core/findings.mjs"
 import { createRegistry, resolveRuleConfig } from "../core/rules.mjs"
 import { resolveConfig } from "../core/config.mjs"
+import { tierIndexOf } from "../core/tiers.mjs"
 
 // ---------------------------------------------------------------------------
 // The registry.
@@ -63,14 +64,14 @@ export const RULES = [
     surface: "lint",
     defaultSeverity: "warn",
     description:
-      "A token aliases one in a HIGHER tier — the layering runs backwards, so a primitive's value now depends on a token built on top of it.",
+      "A token aliases one in a HIGHER tier — the layering runs backwards, so a primitive's value now depends on a token built on top of it. Tiers default to primitive, semantic, component; `lint.tiers` replaces them.",
   },
   {
     id: "lint/tier-alias-missing",
     surface: "lint",
     defaultSeverity: "warn",
     description:
-      "A token in a tier above the first one `lint.tiers` lists holds a literal value rather than aliasing a lower tier — the inverse of `lint/tier-alias-inverted`. Opt-in: runs only when `rules` names it.",
+      "A token in a tier above the first one holds a literal value rather than aliasing a lower tier — the inverse of `lint/tier-alias-inverted`. Opt-in: runs only when `rules` names it.",
   },
   {
     id: "lint/unknown-dollar-field",
@@ -194,16 +195,10 @@ export function runLintCheck(lintCensus, config = {}) {
 // top of it — and makes the dependency graph circular in intent if not in
 // fact.
 //
-// THE NAMES ARE NOT. `base`/`system`/`component` is one project's vocabulary;
-// another's is `global`/`alias`/`component`, or `core`/`semantic`. So the
-// ordered tier list comes from `lint.tiers` in config and NOTHING here ever
-// names a tier. `__tests__/modules-lint.test.js` proves that with a fixture
-// whose tiers share no substring with any real project's.
-//
-// SILENT WITHOUT CONFIG, which is issue #121's central invariant: with no
-// `lint.tiers` the rule cannot know what a tier is, so it emits nothing rather
-// than guessing. A token whose first segment is not a configured tier is
-// likewise skipped — it is outside the model, not wrong.
+// THE NAMES HAVE DEFAULTS (ADR-006): primitive, semantic, component. A project
+// that names its tiers differently lists them in `lint.tiers`, which replaces
+// the defaults. `core/tiers.mjs` says how a token's tier is read; a token in
+// no tier is skipped — it is outside the model, not wrong.
 //
 // WHAT THIS DELIBERATELY DOES NOT CHECK, each measured against a real design
 // system rather than reasoned about (see the PR for the numbers):
@@ -215,17 +210,13 @@ export function runLintCheck(lintCensus, config = {}) {
 //     double-report what another rule covers.
 //   - "a non-primitive tier must alias rather than hold a raw value" — 82
 //     hits, including easings, elevations and gradients that have no primitive
-//     to alias. Too noisy to run for every project that lists tiers, so it is
-//     its own rule, `lint/tier-alias-missing` (#639), which runs only when
+//     to alias. Too noisy to run for every project, so it is its own
+//     rule, `lint/tier-alias-missing` (#639), which runs only when
 //     `rules` names it — see `runTierAliasMissingCheck` below.
 //
 // Both are recorded so a later slice does not re-litigate them from scratch.
 // ---------------------------------------------------------------------------
 
-// The tier a token id belongs to, as an INDEX into the configured list, or
-// null when it belongs to none. A mode-scoped id (`system/dark.color.x`)
-// carries its mode on the first segment; the tier is the part before the `/`,
-// since a mode is an alternate VALUE of a tier's token, not a tier of its own.
 // The token this one aliases DIRECTLY — the single edge whose direction this
 // rule is about.
 //
@@ -247,17 +238,22 @@ function directAliasTarget(token) {
   return token?.aliasOf || null
 }
 
-function tierIndexOf(tokenId, tiers) {
-  const head = String(tokenId).split(".")[0].split("/")[0]
-  const index = tiers.indexOf(head)
-  return index === -1 ? null : index
+// The tier lookup for one run: the resolved tiers, and where each token of the
+// census was authored.
+function tierLookup(tokenCensus, resolved) {
+  const { tiers } = resolved.lint
+  return id =>
+    tierIndexOf(id, tiers, {
+      source: tokenCensus?.sources?.[id],
+      tokensFile: resolved.paths.tokensFile,
+    })
 }
 
 /**
- * Check that every alias points DOWNWARD through the configured tiers.
+ * Check that every alias points DOWNWARD through the project's tiers.
  * Pure — reads only the already-loaded token census.
  *
- * @param {{tokens: Array<{id: string, aliasOf?: string}>}} tokenCensus
+ * @param {{tokens: Array<{id: string, aliasOf?: string}>, sources?: Record<string, string>}} tokenCensus
  *   `sources/code.mjs`'s `censusTokens(...)` result
  * @param {object} [config] the project's (unresolved) config
  * @returns {object[]} findings, in `core/findings.mjs`'s deterministic order
@@ -265,19 +261,19 @@ function tierIndexOf(tokenId, tiers) {
 export function runTierCheck(tokenCensus, config = {}) {
   const resolved = resolveConfig(config)
   const tiers = resolved.lint?.tiers
-  // No configured vocabulary -> no opinion. See the block comment above.
-  if (!Array.isArray(tiers) || tiers.length < 2) return []
+  if (!tiers) return []
 
   const ruleId = "lint/tier-alias-inverted"
   const { severity } = resolveRuleConfig(ruleId, resolved.rules, registry)
   if (severity === "off") return []
 
+  const tierOf = tierLookup(tokenCensus, resolved)
   const findings = []
   for (const token of tokenCensus?.tokens || []) {
     const target = directAliasTarget(token)
     if (!target) continue
-    const from = tierIndexOf(token.id, tiers)
-    const to = tierIndexOf(target, tiers)
+    const from = tierOf(token.id)
+    const to = tierOf(target)
     if (from === null || to === null) continue // outside the model, not wrong
     // STRICTLY upward only. Same-tier aliasing is a separate question this
     // rule deliberately does not answer — see the block comment.
@@ -310,8 +306,8 @@ export function runTierCheck(tokenCensus, config = {}) {
 //
 // OPT-IN, NOT SILENT-UNTIL-SHAPED. Every other ported rule is silenced by an
 // absent `lint.*` block, but neither of these has a block of its own: the
-// first reuses `lint.tiers`, which projects already set for
-// `lint/tier-alias-inverted`, and the second needs no config at all. A
+// first reuses the tiers `lint/tier-alias-inverted` reads, and the second
+// needs no config at all. A
 // registry default can never be `off`, so the opt-in is the `rules` entry
 // itself: a rule `rules` does not name says nothing, and a project upgrading
 // hears nothing new.
@@ -330,7 +326,7 @@ function optedInSeverity(ruleId, resolved) {
  * direct alias and no aliased composite member. Pure — reads only the
  * already-loaded token census.
  *
- * @param {{tokens: Array<{id: string, aliasOf?: string, aliasChain?: string[], partialAliasOf?: object}>}} tokenCensus
+ * @param {{tokens: Array<{id: string, aliasOf?: string, aliasChain?: string[], partialAliasOf?: object}>, sources?: Record<string, string>}} tokenCensus
  *   `sources/code.mjs`'s `censusTokens(...)` result
  * @param {object} [config] the project's (unresolved) config
  * @returns {object[]} findings, in `core/findings.mjs`'s deterministic order
@@ -338,14 +334,15 @@ function optedInSeverity(ruleId, resolved) {
 export function runTierAliasMissingCheck(tokenCensus, config = {}) {
   const resolved = resolveConfig(config)
   const tiers = resolved.lint?.tiers
-  if (!Array.isArray(tiers) || tiers.length < 2) return []
+  if (!tiers) return []
   const ruleId = "lint/tier-alias-missing"
   const severity = optedInSeverity(ruleId, resolved)
   if (!severity) return []
 
+  const tierOf = tierLookup(tokenCensus, resolved)
   const findings = []
   for (const token of tokenCensus?.tokens || []) {
-    const tier = tierIndexOf(token.id, tiers)
+    const tier = tierOf(token.id)
     // The first tier holds raw values by definition; a token in no tier is
     // outside the model, not wrong.
     if (tier === null || tier === 0) continue

@@ -63,6 +63,7 @@ export const PILE_RULES = {
 
   "tokens/token-unreferenced": "tokens-config",
   "tokens/token-unemitted": "tokens-config",
+  "tokens/component-token-unreferenced": "tokens-config",
   "tokens/token-untracked": "tokens-config",
   "tokens/emitted-value-mismatch": "tokens-config",
   "coverage/stale-exemption": "tokens-config",

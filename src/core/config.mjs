@@ -32,6 +32,8 @@ import { fileURLToPath } from "node:url"
 import Ajv from "ajv/dist/2020.js"
 import addFormats from "ajv-formats"
 
+import { DEFAULT_TIERS } from "./tiers.mjs"
+
 // ---------------------------------------------------------------------------
 // Schema location + compilation
 // ---------------------------------------------------------------------------
@@ -411,17 +413,19 @@ function stripCommentKeys(map) {
  * @param {object} config
  * @returns {{paths: object, conventions: object, report: object, tokenMapping: object, rules: object, lint: object, exemptions: object}}
  */
-// The lint block (ADR-001 Phase 3). Absent means SILENT — every field here is
-// a project's own vocabulary, and a missing one must make the rule that reads
-// it emit nothing rather than fall back to a default set of names (issue
-// #121's central invariant).
+// The lint block (ADR-001 Phase 3). Absent means SILENT — every field here but
+// `tiers` is a project's own vocabulary, and a missing one must make the rule
+// that reads it emit nothing rather than fall back to a default set of names
+// (issue #121's central invariant). `tiers` has defaults (ADR-006).
 function resolveLint(config) {
   const lint = (config && config.lint) || {}
   const resolved = {}
   if (lint.rules) resolved.rules = stripCommentKeys(lint.rules)
   // Only an ordered list of at least two tiers describes a direction; a
-  // shorter one has no "downward" to check, so it is treated as unconfigured.
-  if (Array.isArray(lint.tiers) && lint.tiers.length >= 2)
+  // shorter one has no "downward" to check, so it turns the tier rules off
+  // rather than falling back to names the project did not choose.
+  if (lint.tiers === undefined) resolved.tiers = [...DEFAULT_TIERS]
+  else if (Array.isArray(lint.tiers) && lint.tiers.length >= 2)
     resolved.tiers = [...lint.tiers]
   if (Array.isArray(lint.vocabularies) && lint.vocabularies.length > 0)
     resolved.vocabularies = lint.vocabularies.map(entry => ({
