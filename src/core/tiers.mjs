@@ -19,8 +19,9 @@ export const DEFAULT_TIERS = Object.freeze([
 
 const COMPONENT_TIER = "component"
 
-// A name matches a tier, its plural, or its singular, so `component` and
-// `components` name the same tier whichever form `lint.tiers` lists. An exact
+// A name matches a tier with or without one trailing `s`, so `component` and
+// `components` name the same tier whichever form `lint.tiers` lists; no other
+// plural form matches (`alias` does not name `aliases`). An exact
 // name wins, so a project listing both `brand` and `brands` keeps them apart.
 function tierNamed(name, tiers) {
   const exact = tiers.indexOf(name)

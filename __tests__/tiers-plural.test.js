@@ -1,6 +1,6 @@
 /**
- * tiers-plural.test.js — #96: a tier name matches its singular and its plural
- * in both directions, so a project that lists its tiers in the plural still
+ * tiers-plural.test.js — #96: a tier name matches with or without one
+ * trailing `s`, in both directions, so a project that lists its tiers in the plural still
  * gets a tier for a token named, or kept in a folder named, in the singular.
  */
 
@@ -49,6 +49,20 @@ describe("#96 a tier name matches its singular and its plural", () => {
   it("names the same component tier in either form", () => {
     expect(componentTierIndex(PLURAL)).toBe(2)
     expect(componentTierIndex(SINGULAR)).toBe(2)
+  })
+
+  it.each([
+    ["aliases.a", ["base", "alias", "component"]],
+    ["alias.a", ["bases", "aliases", "components"]],
+    ["categories.a", ["category"]],
+    ["classes.a", ["class"]],
+  ])("matches only one trailing s: %s in %j → null", (id, tiers) => {
+    expect(tierIndexOf(id, tiers)).toBeNull()
+  })
+
+  it("matches only one trailing s by folder too", () => {
+    const tiers = ["base", "alias", "component"]
+    expect(tierIndexOf("a.b", tiers, where("tokens/aliases/x.json"))).toBeNull()
   })
 
   it("keeps an exact name ahead of a singular or plural one", () => {
