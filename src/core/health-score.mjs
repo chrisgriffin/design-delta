@@ -12,8 +12,8 @@
  *     every style declaration censused in contracted style files — "of
  *     everywhere a contract binds a value, how much of it is hardcoded."
  *   - Token Health       (0-20) — `tokens/token-unreferenced` +
- *     `tokens/token-unemitted` + `tokens/token-untracked` relative to every
- *     token censused.
+ *     `tokens/token-unemitted` + `tokens/component-token-unreferenced` +
+ *     `tokens/token-untracked` relative to every token censused.
  *   - Consistency        (0-10) — the three PORTED lint rules
  *     (`lint/tier-alias-inverted`, `lint/vocabulary-invalid`,
  *     `lint/ramp-not-monotonic`) relative to every token censused.
@@ -66,6 +66,7 @@ const VALUE_DISCIPLINE_RULE_IDS = new Set(["styles/raw-value"])
 const TOKEN_HEALTH_RULE_IDS = new Set([
   "tokens/token-unreferenced",
   "tokens/token-unemitted",
+  "tokens/component-token-unreferenced",
   "tokens/token-untracked",
 ])
 const CONSISTENCY_RULE_IDS = new Set([

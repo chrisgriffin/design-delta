@@ -90,7 +90,7 @@ export const SURFACE_DESCRIPTIONS = Object.freeze({
     "Where a component's styles get their values — whether each element/property pair binds the token the contract declares, binds a different one, or hardcodes a literal instead.",
   anatomy:
     "The structure a component renders — which nodes exist, at which positions, as which elements, with which content bound — compared against the anatomy the contract declares.",
-  lint: "Static best-practice checks that need no contract at all: token naming vocabularies, tier layering, ramp monotonicity, and a delegated token-lint rule set. Silent until a project configures it — the engine ships no starter opinions.",
+  lint: "Static best-practice checks that need no contract at all: token naming vocabularies, tier layering, ramp monotonicity, and a delegated token-lint rule set. Silent until a project configures it, except tier layering, which has default tiers.",
   coverage:
     "What the run could NOT compare, and what it was told to skip: a component with no contract, a contract with no component, an exemption that no longer matches anything. A worklist rather than drift.",
 })

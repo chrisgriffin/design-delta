@@ -74,13 +74,14 @@ describe("computeHealthScore", () => {
     expect(pillars.valueDiscipline).toBe(54) // 60 * (1 - 20/200)
   })
 
-  it("counts token-unemitted under Token Health, like token-unreferenced (#562)", () => {
-    const findings = Array.from({ length: 10 }, () =>
-      finding("tokens/token-unemitted"),
-    )
-    const { pillars } = computeHealthScore({ findings, counts: CENSUS })
-    expect(pillars.tokenHealth).toBe(18) // 20 * (1 - 10/100)
-  })
+  it.each(["tokens/token-unemitted", "tokens/component-token-unreferenced"])(
+    "counts %s under Token Health, like token-unreferenced (#562)",
+    ruleId => {
+      const findings = Array.from({ length: 10 }, () => finding(ruleId))
+      const { pillars } = computeHealthScore({ findings, counts: CENSUS })
+      expect(pillars.tokenHealth).toBe(18) // 20 * (1 - 10/100)
+    },
+  )
 
   it("scores each pillar independently from its own findings and denominator", () => {
     const findings = [

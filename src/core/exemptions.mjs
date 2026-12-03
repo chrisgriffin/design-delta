@@ -104,7 +104,8 @@ function isGlob(pattern) {
 // convention (`core/` still names no domain, per ADR-001 D4/D12/D16), not a
 // hardcoded read of one module's shape: any finding may list further strings
 // it is also legitimately known by. `modules/tokens.mjs`'s
-// `token-unreferenced` and `token-unemitted` findings are the only callers
+// `token-unreferenced`, `token-unemitted` and `component-token-unreferenced`
+// findings are the only callers
 // today (issue #191; #562 split the second off the first): when several tokens fold to one shared CSS var, `entity` becomes
 // that var so the finding reads honestly at a glance, but an exemption
 // authored against any ONE of the declaring token ids — what a consumer
@@ -136,7 +137,8 @@ function entityCandidates(finding) {
 // finding moves (issue #43): `modules/tokens.mjs`'s `tokens/token-unemitted`
 // and `tokens/token-unreferenced` each name the other — the two rules that
 // report the same unused token, depending on whether the style roots are
-// there to tell the halves apart.
+// there to tell the halves apart — and `tokens/component-token-unreferenced`
+// names both, so an exemption older than that rule keeps holding.
 // Without it, the build state alone invalidates the exemption — the finding
 // reappears AND a false `coverage/stale-exemption` fires.
 function exemptionRuleIds(finding) {

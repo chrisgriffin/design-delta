@@ -63,7 +63,7 @@ on `isNew` — it is the only command that writes it.
 | `components` | A component's public API: each prop's presence, type, enum values, default value, and required/optional status, compared between the contract and the code.                                           |
 | `styles`     | Where a component's styles get their values — whether each element/property pair binds the token the contract declares, binds a different one, or hardcodes a literal instead.                        |
 | `anatomy`    | The structure a component renders — which nodes exist, at which positions, as which elements, with which content bound — compared against the anatomy the contract declares.                          |
-| `lint`       | Static best-practice checks that need no contract at all. Silent until a project configures it.                                                                                                       |
+| `lint`       | Static best-practice checks that need no contract at all. Silent until a project configures it, except tier layering, which has default tiers.                                                        |
 | `coverage`   | What the run could NOT compare, and what it was told to skip: a component with no contract, a contract with no component, an exemption that no longer matches anything. A worklist rather than drift. |
 
 ## Ordering
@@ -115,12 +115,12 @@ actually found.
 **Four pillars**, weights pinned to a published four-pillar split (the issue's
 plan, 2026-08-12):
 
-| Pillar           | Points | Findings                                                                         | Denominator (the pillar's own "censused surface area")                                                                                                                           |
-| ---------------- | -----: | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Value Discipline |   0-60 | `styles/raw-value`                                                               | `counts.styleDeclarations` — every CSS declaration censused in contracted style files                                                                                            |
-| Token Health     |   0-20 | `tokens/token-unreferenced`, `tokens/token-unemitted`, `tokens/token-untracked`  | `counts.tokens`                                                                                                                                                                  |
-| Consistency      |   0-10 | `lint/tier-alias-inverted`, `lint/vocabulary-invalid`, `lint/ramp-not-monotonic` | `counts.tokens`                                                                                                                                                                  |
-| Critical Issues  |   0-10 | every `error`-severity finding, any surface                                      | `counts.components + counts.tokens + counts.styleFiles + counts.anatomyComponents` — no single surface owns "critical", so this pillar normalizes against the run's overall size |
+| Pillar           | Points | Findings                                                                                                               | Denominator (the pillar's own "censused surface area")                                                                                                                           |
+| ---------------- | -----: | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Value Discipline |   0-60 | `styles/raw-value`                                                                                                     | `counts.styleDeclarations` — every CSS declaration censused in contracted style files                                                                                            |
+| Token Health     |   0-20 | `tokens/token-unreferenced`, `tokens/token-unemitted`, `tokens/component-token-unreferenced`, `tokens/token-untracked` | `counts.tokens`                                                                                                                                                                  |
+| Consistency      |   0-10 | `lint/tier-alias-inverted`, `lint/vocabulary-invalid`, `lint/ramp-not-monotonic`                                       | `counts.tokens`                                                                                                                                                                  |
+| Critical Issues  |   0-10 | every `error`-severity finding, any surface                                                                            | `counts.components + counts.tokens + counts.styleFiles + counts.anatomyComponents` — no single surface owns "critical", so this pillar normalizes against the run's overall size |
 
 Each pillar's sub-score is `points × (1 − density)`, where `density` is its
 matching finding count divided by its denominator, clamped to `[0, 1]` so a
