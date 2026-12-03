@@ -21,9 +21,10 @@
  * didn't go away when the shim did, it just moved to "the job id IS the
  * contract" instead of "the mirror job's name IS the contract".
  *
- * Text walk, matching workflow-timeouts.test.js's own reasoning: no YAML
- * parser in this repo's dependency tree, and these files are uniformly
- * indented enough that a job-level key is unambiguous from a step-level one.
+ * Text walk, as `workflow-stubs.test.js` asserts on these files as text:
+ * every assertion here is about a line in the file, and these files are
+ * uniformly indented enough that a job-level key is unambiguous from a
+ * step-level one.
  */
 import { existsSync, readFileSync } from "fs"
 import { join } from "path"

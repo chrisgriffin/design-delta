@@ -10,4 +10,5 @@
 ## Surfaces touched
 
 - `__tests__/workflow-timeouts.test.js` — the comment, the parse, and one new case.
+- `__tests__/ci-workflow.test.js`, `registry-url.test.js` and `docs-parity.test.js` — each comment cited "no YAML parser in this repo's dependency tree" through this test's reasoning (grep `__tests__/` for `YAML parser`); each now gives a reason true today.
 - none other — a test-only change: no published surface, workflow, required check, Routine or cron; no doc under `docs/` describes how this test reads the files (grep for `workflow-timeouts`).

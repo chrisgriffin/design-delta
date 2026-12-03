@@ -11,8 +11,9 @@
  * a workflow added tomorrow is covered without anyone remembering to add it
  * here.
  *
- * Each file is parsed with `js-yaml`, the YAML parser the other workflow
- * and skill tests already use, so a job is whatever GitHub reads as one:
+ * Each file is parsed with `js-yaml`, the YAML parser `action.test.js`,
+ * `cli-dock.test.js` and `skills.test.js` already use, so a job is whatever
+ * GitHub reads as one:
  * `timeout-minutes` counts only as a key of the job itself, never of a step
  * under it, and a job that calls a reusable workflow is one with a `uses:`
  * key, whatever the file's indentation.
