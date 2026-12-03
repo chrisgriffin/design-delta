@@ -4,6 +4,29 @@ design-delta was cut from its earlier, privately developed source at 0.26.0.
 Entries start with the first release from this repo; `release-pr.yml` writes
 each one from the Conventional Commits since the previous tag.
 
+## [0.31.0](https://github.com/chrisgriffin/design-delta/compare/v0.30.0...v0.31.0) (2026-12-02)
+
+### Features
+
+* **tokens:** default token tiers, and an unused component token is an error ([ad3e015](https://github.com/chrisgriffin/design-delta/commit/ad3e015e35db362eb239390da4286017509f70d0))
+
+### Bug Fixes
+
+* **adr:** drop ADR-001's unresolvable issue numbers and restore the spec's contract ([d1f8e95](https://github.com/chrisgriffin/design-delta/commit/d1f8e9555e65ad4a46474df4b08c1fd550d50259))
+* **tokens:** an off component rule hands tokens back to the older rules ([c8590fd](https://github.com/chrisgriffin/design-delta/commit/c8590fdb12c1383f42e02a2b5850ca8e6fb9531b))
+* **tokens:** keep unused primitive and semantic tokens at review ([862e175](https://github.com/chrisgriffin/design-delta/commit/862e1756591435c90829b45c879cb24f7696c3b4))
+
+### Documentation
+
+* **adr:** drop ADR-001's issue citations that do not exist here ([e68a131](https://github.com/chrisgriffin/design-delta/commit/e68a131fa9d5eabdced2e637c57e38bc83c565eb))
+* **adr:** report D16's two held-back items as landed ([b792ac0](https://github.com/chrisgriffin/design-delta/commit/b792ac0ff5ab55710726f0ba5c649ea4e0c922eb))
+* fix the spike's ADR-001 quote and scope the spec's file rule ([01fec1b](https://github.com/chrisgriffin/design-delta/commit/01fec1bc150b934f3eb28a50f1ac437d7003feab))
+* **spec:** ADR-001 cites no issue number that does not resolve in this repository ([6c07e87](https://github.com/chrisgriffin/design-delta/commit/6c07e8729912c20aab0dd1e18f550cb7be597696))
+* **spec:** ADR-001 D16 stops presenting two landed items as outstanding ([0c65239](https://github.com/chrisgriffin/design-delta/commit/0c65239d502db02c991271ed3a0ce703dec17e98))
+* **spec:** narrow D16 scope to its own two citations after analyze ([df7d2f5](https://github.com/chrisgriffin/design-delta/commit/df7d2f505cf8ee995fad9c1a96398ccfdba77e16))
+* **spec:** reviewer checklist for the D16 status correction ([5b61427](https://github.com/chrisgriffin/design-delta/commit/5b61427b4e6640f35641212454fbb6b69ac4ab7e))
+* **spec:** token tiers have defaults, and an unused component token is an error ([e704e56](https://github.com/chrisgriffin/design-delta/commit/e704e568416261e42892a7780a00472a008bfd8e))
+
 ## [0.30.0](https://github.com/chrisgriffin/design-delta/compare/v0.29.0...v0.30.0) (2026-12-01)
 
 ### Features
