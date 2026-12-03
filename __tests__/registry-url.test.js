@@ -10,8 +10,8 @@
  * values to EACH OTHER, never to a URL literal here, so changing all three
  * together stays green and this file needs no edit when the registry moves.
  *
- * Text walk, matching ci-workflow.test.js and workflow-timeouts.test.js: no YAML
- * parser in this repo's dependency tree. Each extractor anchors on the key at
+ * Text walk, as `ci-workflow.test.js` and `workflow-stubs.test.js` assert on
+ * these files as text. Each extractor anchors on the key at
  * the start of a line (so a `#` comment mentioning the same URL in prose — both
  * workflows have one — cannot match) and insists on exactly one hit, so a
  * renamed or duplicated key fails loudly instead of yielding `undefined` and

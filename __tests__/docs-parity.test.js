@@ -302,10 +302,9 @@ describe("design.mechanism ↔ schema ↔ authoring guide (issue #439)", () => {
 // `scripts/ci/` (`check-action.sh` runs the action's COMMANDS against the
 // packed tarball, never its documentation).
 //
-// Text walk, matching `ci-workflow.test.js`'s own reasoning: no YAML parser
-// in this repo's dependency tree, and `action.yml` is uniformly indented
-// enough that an input-level key is unambiguous from the `runs:` steps below
-// it.
+// Text walk, as `ci-workflow.test.js` reads its workflow files: `action.yml`
+// is uniformly indented enough that an input-level key is unambiguous from
+// the `runs:` steps below it.
 // ---------------------------------------------------------------------------
 
 const ACTION = readFileSync(join(ROOT, "action.yml"), "utf8")
