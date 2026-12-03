@@ -1095,8 +1095,9 @@ export function findComponentFiles(
   { root = process.cwd(), fs = defaultFs } = {},
 ) {
   const { componentsDir } = resolvePaths(config)
-  // The adapter's own default applies when the project sets none (issue
-  // #117): `.tsx` conventions are React's, not the engine's.
+  // The adapter's own default applies when the project sets none (the
+  // framework-adapter change): `.tsx` conventions are React's, not the
+  // engine's.
   const nonComponentFileSuffixes =
     resolveConventions(config).nonComponentFileSuffixes ??
     REACT_NON_COMPONENT_FILE_SUFFIXES

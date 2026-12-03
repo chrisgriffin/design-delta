@@ -8,9 +8,9 @@
  * normalizer.
  *
  * The tool `buildGatherPlan` names, `list_file_components_for_code_connect`,
- * is the one the gather-determinism spike (#88, docs/spikes/gather-
+ * is the one the gather-determinism spike (docs/spikes/gather-
  * determinism.md) validated: byte-identical across five gathers of the same
- * file, and the cheapest of the candidates issue #88 named.
+ * file, and the cheapest of the candidates the spike's ticket named.
  *
  * `buildTokenGatherPlan` (ADR-003 Phase 5.3) names `get_variable_defs`
  * instead — a per-NODE tool, unlike the component plan's per-FILE one, since

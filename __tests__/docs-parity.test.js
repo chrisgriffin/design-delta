@@ -591,7 +591,7 @@ const BARE_RULE_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/
 
 /**
  * The ids row 8 names in order to say they are NOT rules: general file/dir
- * hygiene, closed out of scope via issue #142 ("not a deferral — a
+ * hygiene, closed out of scope on 2026-08-06 ("not a deferral — a
  * mission-scope boundary").
  *
  * ASSERTED, NOT WAIVED. A plain skip-list would silence exactly the failure
