@@ -11,43 +11,42 @@
  * a workflow added tomorrow is covered without anyone remembering to add it
  * here.
  *
- * Deliberately a text walk, not a YAML parse: this repo ships no YAML parser,
- * and `workflow-stubs.test.js` already asserts on these same files
- * as text. Indentation is what makes the two distinctions readable, and these
- * files are uniform — `jobs:` at column 0, job ids at two spaces, job-level
- * keys at four. A job-level `uses:` sits at four spaces where a step's `- uses:`
- * sits at six; a job-level `timeout-minutes:` at four where a step's sits at
- * eight. Matching the exact indent is what keeps a step-level timeout from
- * being miscounted as a job-level one.
- *
- * ponytail: regex, not a parser — swap in js-yaml if these files ever grow
- * anchors, flow mappings, or quoted job ids.
+ * Each file is parsed with `js-yaml`, the YAML parser the other workflow
+ * and skill tests already use, so a job is whatever GitHub reads as one:
+ * `timeout-minutes` counts only as a key of the job itself, never of a step
+ * under it, and a job that calls a reusable workflow is one with a `uses:`
+ * key, whatever the file's indentation.
  */
 import { readdirSync, readFileSync } from "fs"
 import { join } from "path"
+import yaml from "js-yaml"
 
 const WORKFLOWS = join(process.cwd(), ".github", "workflows")
 const FILES = readdirSync(WORKFLOWS).filter(f => f.endsWith(".yml"))
 
-function jobsIn(file) {
-  const body = readFileSync(join(WORKFLOWS, file), "utf8").split(/\njobs:\n/)[1]
-  if (!body) return []
-  // split() with a capture group interleaves [preamble, id, chunk, id, chunk…]
-  const parts = body.split(/^ {2}([\w-]+):$/m).slice(1)
-  const jobs = []
-  for (let i = 0; i < parts.length; i += 2) {
-    jobs.push({ id: parts[i], body: parts[i + 1] })
-  }
-  return jobs
+function jobsOf(text) {
+  return Object.entries(yaml.load(text)?.jobs ?? {}).map(([id, job]) => ({
+    id,
+    job,
+  }))
 }
+
+const jobsIn = file => jobsOf(readFileSync(join(WORKFLOWS, file), "utf8"))
 
 // A job that calls a reusable workflow: GitHub rejects `timeout-minutes` on
 // one outright, so its cap belongs on the called workflow in the shared workflows repo.
-const isCall = job => /^ {4}uses:/m.test(job.body)
+const isCall = ({ job }) => "uses" in job
+
+// The jobs in one file's text that owe a job-level `timeout-minutes` and lack it.
+const missingTimeouts = text =>
+  jobsOf(text)
+    .filter(j => !isCall(j))
+    .filter(({ job }) => !Number.isInteger(job["timeout-minutes"]))
+    .map(({ id }) => id)
 
 describe("workflow job timeouts", () => {
   it("the walk actually finds both kinds of job", () => {
-    // Without this, a broken split would find zero jobs and the assertion
+    // Without this, a broken parse would find zero jobs and the assertion
     // below would pass vacuously — a guard that always passes is worse than
     // no guard, because it reads like coverage.
     const all = FILES.flatMap(jobsIn)
@@ -76,13 +75,32 @@ describe("workflow job timeouts", () => {
   it("every job that isn't a reusable-workflow call declares timeout-minutes", () => {
     const missing = []
     for (const file of FILES) {
-      for (const job of jobsIn(file)) {
-        if (isCall(job)) continue
-        if (!/^ {4}timeout-minutes: \d+$/m.test(job.body)) {
-          missing.push(`${file} → ${job.id}`)
-        }
-      }
+      const text = readFileSync(join(WORKFLOWS, file), "utf8")
+      for (const id of missingTimeouts(text)) missing.push(`${file} → ${id}`)
     }
     expect(missing).toEqual([])
+  })
+
+  it("a job without timeout-minutes fails, and a step's does not stand in for it", () => {
+    const text = `
+jobs:
+  capped:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: true
+  uncapped:
+    runs-on: ubuntu-latest
+    steps:
+      - run: true
+  step-capped-only:
+    runs-on: ubuntu-latest
+    steps:
+      - run: true
+        timeout-minutes: 5
+  call:
+    uses: owner/repo/.github/workflows/x.yml@v1
+`
+    expect(missingTimeouts(text)).toEqual(["uncapped", "step-capped-only"])
   })
 })
