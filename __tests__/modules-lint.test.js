@@ -169,10 +169,10 @@ function tierConfig(overrides = {}) {
   return { lint: { tiers: TIERS }, ...overrides }
 }
 
-describe("runTierCheck — silence without configuration (#121's invariant)", () => {
+describe("runTierCheck — silence where the default tiers do not apply (ADR-006)", () => {
   const inverted = tokens([aliasing("quarry.color.slate", "facade.button.bg")])
 
-  it("emits nothing when no lint block is configured at all", () => {
+  it("emits nothing for tokens in none of the default tiers", () => {
     expect(runTierCheck(inverted, {})).toEqual([])
   })
 

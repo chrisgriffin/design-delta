@@ -26,7 +26,8 @@
  * that reason, not because component checks are merely unimplemented.
  */
 
-import { join } from "node:path"
+import { existsSync } from "node:fs"
+import { join, resolve } from "node:path"
 
 import { countBySeverity, sortFindings } from "../../core/findings.mjs"
 import { resolveConfig, resolveRunConfig } from "../../core/config.mjs"
@@ -157,18 +158,24 @@ export async function runLint(cmdArgv, ctx) {
 
   // PORTED rules read the TOKEN census, not the vendor's violations — they
   // are this engine's own checks over the same tokens (issue #121). Loaded
-  // only when something is configured for them, so a project that has
-  // configured no vocabulary pays nothing and hears nothing. The two opt-in
-  // rules (#639) are configured by a `rules` entry naming them, since
-  // neither has a `lint.*` block of its own.
+  // only when one of them will run. The two opt-in rules (#639) are
+  // configured by a `rules` entry naming them, since neither has a `lint.*`
+  // block of its own. The tier-direction check runs unconfigured, because
+  // tiers have defaults (ADR-006), but never makes a project with no tokens
+  // file start hearing that it has none.
   const optedIn = id =>
     resolved.rules?.[id] !== undefined &&
     !isDisabled(id, resolved.rules, lintRegistry)
-  const tierAliasMissing =
-    config?.lint?.tiers && optedIn("lint/tier-alias-missing")
+  const { tiers } = resolved.lint
+  const tierCheck =
+    tiers &&
+    (config?.lint?.tiers ||
+      existsSync(resolve(root, resolved.paths.tokensFile)))
+  const tierAliasMissing = tiers && optedIn("lint/tier-alias-missing")
   const unknownDollarField = optedIn("lint/unknown-dollar-field")
   if (
-    config?.lint?.tiers ||
+    tierCheck ||
+    tierAliasMissing ||
     config?.lint?.vocabularies ||
     config?.lint?.rampPaths ||
     unknownDollarField
@@ -176,7 +183,7 @@ export async function runLint(cmdArgv, ctx) {
     const tokenCensus = await censusTokens(config, { root, onProgress: bus })
     collectDiagnostics(tokenCensus.diagnostics)
     if (tokenCensus.ok) {
-      if (config?.lint?.tiers) {
+      if (tierCheck) {
         findings.push(...runTierCheck(tokenCensus, config))
         evaluatedLintRules.add("lint/tier-alias-inverted")
       }

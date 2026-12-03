@@ -65,7 +65,8 @@
  *     diff reported EVERY token in the project. `tokens/token-unemitted`,
  *     its other half (issue #562), is skipped for the same reason: a staged
  *     scope scans only the staged files, so every unstaged declaration
- *     would read as never emitted. `tokens/token-untracked` and
+ *     would read as never emitted. `tokens/component-token-unreferenced` is
+ *     the same claim again. `tokens/token-untracked` and
  *     `tokens/var-unresolved` are NOT skipped: both are facts about an
  *     occurrence in a scanned file, so scoping the scan scopes them honestly.
  *   - `coverage/design-only` / `coverage/design-missing` (ADR-003 Phase
@@ -293,6 +294,7 @@ const STAGED_SKIPPED_RULES = [
   "coverage/stale-exemption",
   "tokens/token-unreferenced",
   "tokens/token-unemitted",
+  "tokens/component-token-unreferenced",
   "coverage/design-only",
   "coverage/design-missing",
   "tokens/design-value-untracked",

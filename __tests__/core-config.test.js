@@ -279,10 +279,11 @@ describe("core/config — resolve* merge behavior", () => {
         codeAuthoritativeGroups: [],
       }),
       rules: {},
-      // EMPTY, not defaulted: every field in the lint block is a project's own
-      // vocabulary, so an absent one must leave the rule reading it silent
-      // rather than supplying a starter set of names (issue #121).
-      lint: {},
+      // Only `tiers` has defaults (ADR-006): every other field in the lint
+      // block is a project's own vocabulary, so an absent one must leave the
+      // rule reading it silent rather than supplying a starter set of names
+      // (issue #121).
+      lint: { tiers: ["primitive", "semantic", "component"] },
       exemptions: {},
     })
   })

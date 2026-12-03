@@ -23,8 +23,8 @@
  * no `sources.code.path` at all (draft contracts — see the `draft` bucket
  * below), so it can never disagree with `coverage/contract-only` about who
  * counts as contract-only. "unreferenced" tokens is the
- * set union of every `tokens/token-unreferenced` and `tokens/token-unemitted`
- * finding's `data.tokens` — both rules group multiple token ids under one finding when they
+ * set union of every `tokens/token-unreferenced`, `tokens/token-unemitted` and
+ * `tokens/component-token-unreferenced` finding's `data.tokens` — each groups multiple token ids under one finding when they
  * share a candidate CSS var (see `modules/tokens.mjs`), so summing finding
  * COUNTS would undercount; summing distinct token ids does not.
  *
@@ -34,15 +34,15 @@
  * unparseable `tokens.json`) — the same "a skipped surface is not
  * everything" rule `core/report.mjs` already applies. And `exempted`
  * (`audit`'s own `counts.exempted`) is surfaced at the top level because
- * an exempted `coverage/contract-only`, `tokens/token-unreferenced` or
- * `tokens/token-unemitted` finding is invisible to this command entirely (`applyExemptions` drops it before
+ * an exempted `coverage/contract-only` finding, or one of those three token
+ * rules', is invisible to this command entirely (`applyExemptions` drops it before
  * `audit`'s `--json` output exists) — `contracted`/`referenced` can
  * silently include an exempted entity, and there is no per-rule exempted
  * breakdown to attribute it more precisely without re-deriving
  * `applyExemptions` here, which this file avoids for the same reason it
  * reuses `audit` wholesale rather than re-composing its checks. The same
  * hazard applies if a project turns `coverage/contract-only` (or
- * `tokens/token-unreferenced`/`tokens/token-unemitted`) `"off"` entirely in `rules` — the finding
+ * any of those three token rules) `"off"` entirely in `rules` — the finding
  * never exists to begin with, and `contracted`/`referenced` read exactly
  * like a genuinely clean project.
  */
@@ -57,11 +57,13 @@ import { sink } from "../gather-health-score.mjs"
 /** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = { boolean: ["--json"], value: [] }
 
-// The two halves of "nothing references this token" (issue #562): emitted
-// and unused, or never emitted. Both make a token unreferenced here.
+// Every form of "nothing references this token": emitted and unused, never
+// emitted (issue #562), or a component token. Each makes a token unreferenced
+// here.
 const UNREFERENCED_RULE_IDS = new Set([
   "tokens/token-unreferenced",
   "tokens/token-unemitted",
+  "tokens/component-token-unreferenced",
 ])
 
 function entitiesFor(findings, ruleId) {
@@ -174,8 +176,8 @@ export async function computeMap({ globalOpts = {}, bus, stderr }) {
       .map(({ id }) => id)
       .sort(compareEntities)
 
-    // `exempted` (below) can hide a `coverage/contract-only`,
-    // `tokens/token-unreferenced` or `tokens/token-unemitted` finding entirely — `applyExemptions`
+    // `exempted` (below) can hide a `coverage/contract-only` finding, or any
+    // `UNREFERENCED_RULE_IDS` one, entirely — `applyExemptions`
     // drops it before this command ever sees it, so `contracted`/
     // `referenced` can silently include an exempted entity. There is no
     // per-rule exempted breakdown in `audit`'s own `--json` output today
@@ -191,9 +193,9 @@ export async function computeMap({ globalOpts = {}, bus, stderr }) {
 
   let tokens = null
   if (!skipped.tokens) {
-    // `unreferenced` only counts tokens `tokens/token-unreferenced` or
-    // `tokens/token-unemitted` actually flagged — a token matched by that
-    // rule's `ignorePrefixes` or `ignoreSources` scoping (or turned `"off"`)
+    // `unreferenced` only counts tokens an `UNREFERENCED_RULE_IDS` rule
+    // actually flagged — a token matched by `tokens/token-unreferenced`'s
+    // `ignorePrefixes` or `ignoreSources` scoping (or turned `"off"`)
     // is never evaluated at all, and there is no signal in
     // `audit`'s output distinguishing "confirmed referenced" from "never
     // evaluated" (that would mean re-deriving `modules/tokens.mjs`'s own

@@ -322,7 +322,7 @@ describe("design-delta audit — tokens surface, end to end (issue #102)", () =>
         "--config",
         project.configPath,
       ])
-      // token-unreferenced defaults to "review" — --check only gates on error.
+      // token-unreferenced defaults to "warn" — --check only gates on error.
       expect(code).toBe(0)
     })
   })

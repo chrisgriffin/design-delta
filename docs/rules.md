@@ -2,7 +2,7 @@
 
 Generated from the rule registries in [`src/index.mjs`](../src/index.mjs) — **do not hand-edit this file**, it is overwritten by `node scripts/generate-rules-reference.mjs` (checked in CI via the same script's `--check` flag).
 
-Every finding this engine emits carries the id of the rule that raised it. There are 59 rules across 6 surfaces.
+Every finding this engine emits carries the id of the rule that raised it. There are 60 rules across 6 surfaces.
 
 A rule's severity is a default, not a verdict: `rules["<id>"]` in the project's config overrides it, and `"off"` disables the rule outright. Per-entity waivers go in `exemptions` — see the [config reference](./config-reference.md).
 
@@ -30,6 +30,7 @@ The token layer itself — which tokens a contract declares, which custom proper
 | Rule | Default severity | What it reports |
 | --- | --- | --- |
 | `tokens/code-token-undesigned` | review | A code token no design variable maps to, under a top-level group the design side covers (at least one design variable maps to a token in it). The code-only half of token parity; `design.options.codeOnlyGroups` scopes out groups that are code-only by design. |
+| `tokens/component-token-unreferenced` | error | No component references this component-tier token and no other token aliases it, whether or not its var is emitted. The component tier is the one named `component` or `components`, or the third of three `lint.tiers`. Scoped by `tokens/token-unreferenced`'s `ignorePrefixes` and `ignoreSources`; an `exemptions` entry under `tokens/token-unreferenced` or `tokens/token-unemitted` also covers it. |
 | `tokens/design-mode-missing` | warn | A design variable and the code token it maps to share a mode vocabulary, but one side declares a mode the other has no counterpart for — a theme that exists in code with nothing in design, or the reverse. |
 | `tokens/design-token-ambiguous` | review | A design variable's name matches more than one code token, so no identity was asserted and its value was not compared per-token — a coverage note; `design.options.tokenMap` resolves it for the project. |
 | `tokens/design-token-map-unknown` | warn | A `design.options.tokenMap` entry names a code token id the code census does not have — a typo, or a token since renamed. The pairing is not made on that id: a single-id entry counts as design-only, and a per-mode entry compares only its known ids. A mode-scoped id is named with the collapsed id `tokenMap` takes, and a single-id entry lists the code tokens holding the variable's value in `data.sameValue`. |
@@ -37,8 +38,8 @@ The token layer itself — which tokens a contract declares, which custom proper
 | `tokens/design-token-unmatched` | review | A design variable matches no code token by name, but its value appears in code under another token — `data.sameValue` lists those tokens. The design-only half of token parity; `design.options.tokenMap` pairs it when one of them is the counterpart. |
 | `tokens/design-value-untracked` | review | A design variable's resolved value does not match any code token's resolved value, anywhere in the project — a coverage signal, not a per-token identity match (matching is by value, never by name). |
 | `tokens/emitted-value-mismatch` | warn | A token's var is declared in a stylesheet under `paths.styleRoots` with a value that matches none of the token's values, in any mode — the build's output disagrees with tokens.json. Colors, `rem` and `var()` references are compared after canonicalization; a font stack may append fallbacks. Raised only when `paths.styleRoots` is configured and every root exists; silent when either side keeps an unresolvable `var()`. |
-| `tokens/token-unemitted` | review | No component references this token, no other token aliases it, and its var is declared nowhere in the scanned code — the build never emitted it. Raised only when `paths.styleRoots` is configured and every root exists; scoped by `tokens/token-unreferenced`'s `ignorePrefixes` and `ignoreSources`; each of the two rules' `exemptions` entries also covers the other's finding of the same token. |
-| `tokens/token-unreferenced` | review | No component references this token and no other token aliases it. When `paths.styleRoots` is configured and the token's var is declared nowhere in the scanned code, `tokens/token-unemitted` reports it instead; each of the two rules' `exemptions` entries also covers the other's finding of the same token. |
+| `tokens/token-unemitted` | warn | No component references this token, no other token aliases it, and its var is declared nowhere in the scanned code — the build never emitted it. Raised only when `paths.styleRoots` is configured and every root exists; scoped by `tokens/token-unreferenced`'s `ignorePrefixes` and `ignoreSources`; each of the two rules' `exemptions` entries also covers the other's finding of the same token. |
+| `tokens/token-unreferenced` | warn | No component references this token and no other token aliases it. A component-tier token is reported by `tokens/component-token-unreferenced` instead. When `paths.styleRoots` is configured and the token's var is declared nowhere in the scanned code, `tokens/token-unemitted` reports it instead; each of the two rules' `exemptions` entries also covers the other's finding of the same token. |
 | `tokens/token-untracked` | warn | A CSS custom property is declared in code with no token in the contract mapping to it — a hand-written value that escaped the token system. |
 | `tokens/var-unresolved` | error | A component uses var(--x) for a custom property with no declaration anywhere in the scanned code and no token in the contract accounting for it — almost always a typo, and a real bug. |
 
@@ -97,7 +98,7 @@ The structure a component renders — which nodes exist, at which positions, as 
 
 ### `lint`
 
-Static best-practice checks that need no contract at all: token naming vocabularies, tier layering, ramp monotonicity, and a delegated token-lint rule set. Silent until a project configures it — the engine ships no starter opinions.
+Static best-practice checks that need no contract at all: token naming vocabularies, tier layering, ramp monotonicity, and a delegated token-lint rule set. Silent until a project configures it, except tier layering, which has default tiers.
 
 | Rule | Default severity | What it reports |
 | --- | --- | --- |
@@ -105,8 +106,8 @@ Static best-practice checks that need no contract at all: token naming vocabular
 | `lint/contract-name-case` | warn | A contract's prop or anatomy element name does not follow the case `lint.contracts.nameCase` configures — the contract schema only bounds the character set; which case a project uses is its own convention. |
 | `lint/design-name-invalid` | warn | A design-side variable or component name does not match the pattern `lint.designNames` configures for its kind — the naming-convention half of what `tokens/design-token-ambiguous` can only report after the fact. |
 | `lint/ramp-not-monotonic` | warn | A configured color ramp's perceptual lightness does not move monotonically as its numeric step increases — a step reverses the trend the rest of the ramp establishes. |
-| `lint/tier-alias-inverted` | warn | A token aliases one in a HIGHER tier — the layering runs backwards, so a primitive's value now depends on a token built on top of it. |
-| `lint/tier-alias-missing` | warn | A token in a tier above the first one `lint.tiers` lists holds a literal value rather than aliasing a lower tier — the inverse of `lint/tier-alias-inverted`. Opt-in: runs only when `rules` names it. |
+| `lint/tier-alias-inverted` | warn | A token aliases one in a HIGHER tier — the layering runs backwards, so a primitive's value now depends on a token built on top of it. Tiers default to primitive, semantic, component; `lint.tiers` replaces them. |
+| `lint/tier-alias-missing` | warn | A token in a tier above the first one holds a literal value rather than aliasing a lower tier — the inverse of `lint/tier-alias-inverted`. Opt-in: runs only when `rules` names it. |
 | `lint/token-rule` | warn | A delegated token lint rule (@terrazzo/parser's `core/*` set) reported a violation. The specific rule id is in `data.rule`. |
 | `lint/unknown-dollar-field` | warn | A token or group carries a `$`-prefixed key the DTCG format does not reserve there (`$tyep`, `$vaule`) — almost always a typo, which the parser otherwise drops silently. Opt-in: runs only when `rules` names it. |
 | `lint/vocabulary-invalid` | warn | A token's leaf name is not in the closed set `lint.vocabularies` declares for its path — a canonical ordered scale (t-shirt sizes) and a closed state set (hover/active) are the same mechanism under different vocabularies. |
