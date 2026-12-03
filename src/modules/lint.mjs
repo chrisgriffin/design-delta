@@ -64,7 +64,7 @@ export const RULES = [
     surface: "lint",
     defaultSeverity: "warn",
     description:
-      "A token aliases one in a HIGHER tier — the layering runs backwards, so a primitive's value now depends on a token built on top of it. Tiers default to primitive, semantic, component; `lint.tiers` replaces them.",
+      "A token aliases one in a HIGHER tier — the layering runs backwards, so a primitive's value now depends on a token built on top of it. Tiers default to primitive, semantic, component; `lint.tiers` replaces them. A tier name also matches with or without one trailing `s` (`component` and `components` name the same tier, whichever the list holds); no other plural form matches, so `alias` does not name `aliases`; an exact name wins.",
   },
   {
     id: "lint/tier-alias-missing",
