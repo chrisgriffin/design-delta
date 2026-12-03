@@ -22,7 +22,7 @@ import {
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
 
-describe("sources/frameworks.mjs (issue #117)", () => {
+describe("sources/frameworks.mjs (the framework-adapter change)", () => {
   it("defaults to react and resolves it from config", () => {
     expect(DEFAULT_FRAMEWORK).toBe("react")
     expect(DEFAULT_CODE).toEqual({ framework: "react" })

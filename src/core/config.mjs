@@ -275,7 +275,7 @@ export const DEFAULT_PATHS = {
   decisionsFile: ".agents/design-delta/decisions.json",
 }
 
-/** Which UI framework the audited code is written in (issue #117). One
+/** Which UI framework the audited code is written in (the framework-adapter change). One
  * active framework at a time, mirroring ADR-001 D12's one active design
  * provider; `sources/frameworks.mjs` resolves the name to an adapter. */
 export const DEFAULT_CODE = { framework: "react" }
@@ -298,7 +298,7 @@ export const DEFAULT_CONVENTIONS = {
   // rather than dropped, since a real consumer has both configured. See each
   // key's own schema description for the same note.
   groupedDirs: [],
-  // No default here since issue #117: which suffixes mark a non-component
+  // No default here since the framework-adapter change: which suffixes mark a non-component
   // file (stories, tests) depends on the framework's file conventions, so the
   // framework adapter supplies them (sources/react/adapter.mjs) and a project
   // may still override the list wholesale.

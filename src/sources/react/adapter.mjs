@@ -1,4 +1,4 @@
-// The React framework adapter, as one object (issue #117). Everything a CLI
+// The React framework adapter, as one object (the framework-adapter change). Everything a CLI
 // command needs from `sources/react/` — resolved through
 // `sources/frameworks.mjs`, never imported by framework name from cli/.
 import { REACT_NON_COMPONENT_FILE_SUFFIXES } from "./extract.mjs"
