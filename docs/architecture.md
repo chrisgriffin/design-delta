@@ -153,8 +153,7 @@ never hand-bump `version`.
 
 ## Where to look next
 
-- [`README.md`](../README.md) — the model, the subcommand tour and the contract
-  shape; [`CLAUDE.md`](../CLAUDE.md) is the rulebook for working in this repo.
+- [`README.md`](../README.md) — the subcommand tour and the contract shape; [`CLAUDE.md`](../CLAUDE.md) is the rulebook for working in this repo.
 - [`docs/cli.md`](./cli.md) — every subcommand, flag and output in detail.
 - [`docs/rules.md`](./rules.md) and [`docs/deferred-rules.md`](./deferred-rules.md)
   — what the engine checks, and what it deliberately does not.

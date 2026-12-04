@@ -59,7 +59,7 @@ npx design-delta verify
 
 Every finding carries the id of the rule that raised it, like `styles/raw-value`. You can change any rule's severity in config or turn it off. The [rule reference](./docs/rules.md) lists them all, and [deferred rules](./docs/deferred-rules.md) lists what the tool doesn't check yet and why.
 
-Some findings aren't a code fix. Maybe the contract is wrong, or the difference is intentional. `npx design-delta decide` opens a local page with a question for each group of those, each with a recommended answer. Accept, waive or track a finding and it's saved to your config as an exemption. Ask for a change and it goes to a file the resolve skill works through.
+Some findings aren't a code fix. Maybe the contract is wrong, or the difference is intentional. `npx design-delta decide` opens a local page with a question for each group of those, each with a recommended answer. Accept, waive or track a finding and it's saved to your config as an exemption. Ask for a code or contract change and it goes to a file the resolve skill works through. A design change goes to the same file, for whoever owns the design file.
 
 ## Usage
 
@@ -102,18 +102,18 @@ To add one, see the [provider contract](./docs/provider-contract.md). React is t
 
 The package ships skills for Claude Code. `init` and `dock` link them into your project, so upgrading the package updates them. `design-delta dock --check` fails when a link is missing or out of date.
 
-| Skill                                                         | What it does                                                         |
-| ------------------------------------------------------------- | -------------------------------------------------------------------- |
-| [`design-delta`](./skills/design-delta/SKILL.md)              | Runs and reads an audit, and picks the right skill for the task      |
-| [`adopt`](./skills/design-delta-adopt/SKILL.md)               | Sets up a project that has never used it, through to CI              |
-| [`author`](./skills/design-delta-author/SKILL.md)             | Writes a contract, and asks when the API is unclear                  |
-| [`build`](./skills/design-delta-build/SKILL.md)               | Builds the component from its contract                               |
-| [`build-design`](./skills/design-delta-build-design/SKILL.md) | Builds it in the design tool                                         |
-| [`docs`](./skills/design-delta-docs/SKILL.md)                 | Writes its documentation page                                        |
-| [`token`](./skills/design-delta-token/SKILL.md)               | Adds, renames, deprecates or removes a token                         |
-| [`refresh`](./skills/design-delta-refresh/SKILL.md)           | Updates the design snapshot                                          |
-| [`resolve`](./skills/design-delta-resolve/SKILL.md)           | Fixes what code can fix, and hands you the rest through `decide`     |
-| [`doctor`](./skills/design-delta-doctor/SKILL.md)             | Tests the engine against a real project. For maintainers, not linked |
+| Skill                                                                      | What it does                                                         |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| [`design-delta`](./skills/design-delta/SKILL.md)                           | Runs and reads an audit, and picks the right skill for the task      |
+| [`design-delta-adopt`](./skills/design-delta-adopt/SKILL.md)               | Sets up a project that has never used it, through to CI              |
+| [`design-delta-author`](./skills/design-delta-author/SKILL.md)             | Writes a contract, and asks when the API is unclear                  |
+| [`design-delta-build`](./skills/design-delta-build/SKILL.md)               | Builds the component from its contract                               |
+| [`design-delta-build-design`](./skills/design-delta-build-design/SKILL.md) | Builds it in the design tool                                         |
+| [`design-delta-docs`](./skills/design-delta-docs/SKILL.md)                 | Writes its documentation page                                        |
+| [`design-delta-token`](./skills/design-delta-token/SKILL.md)               | Adds, renames, deprecates or removes a token                         |
+| [`design-delta-refresh`](./skills/design-delta-refresh/SKILL.md)           | Updates the design snapshot                                          |
+| [`design-delta-resolve`](./skills/design-delta-resolve/SKILL.md)           | Fixes what code can fix, and hands you the rest through `decide`     |
+| [`design-delta-doctor`](./skills/design-delta-doctor/SKILL.md)             | Tests the engine against a real project. For maintainers, not linked |
 
 ## Layout
 
@@ -136,6 +136,6 @@ A [test](./__tests__/layering.test.js) fails the build when a layer imports one 
 npm run verify
 ```
 
-That runs everything CI does, except a size check on `CLAUDE.md`.
+That runs everything CI does except two checks: a size check on `CLAUDE.md`, and Knip, which you run with `npx --yes knip@6.46.1`.
 
 The engine was private through 0.26.0, so this repo's history starts there. An `#N` in older code or docs points at the original tracker.
