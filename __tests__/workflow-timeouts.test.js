@@ -18,12 +18,22 @@
  * under it, and a job that calls a reusable workflow is one with a `uses:`
  * key, whatever the file's indentation.
  */
-import { readdirSync, readFileSync } from "fs"
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "fs"
+import { tmpdir } from "os"
 import { join } from "path"
 import yaml from "js-yaml"
 
 const WORKFLOWS = join(process.cwd(), ".github", "workflows")
-const FILES = readdirSync(WORKFLOWS).filter(f => f.endsWith(".yml"))
+
+// GitHub runs a workflow saved as `.yaml` exactly as it runs a `.yml` one.
+const workflowFiles = dir => readdirSync(dir).filter(f => /\.ya?ml$/.test(f))
+const FILES = workflowFiles(WORKFLOWS)
 
 function jobsOf(text) {
   return Object.entries(yaml.load(text)?.jobs ?? {}).map(([id, job]) => ({
@@ -36,14 +46,27 @@ const jobsIn = file => jobsOf(readFileSync(join(WORKFLOWS, file), "utf8"))
 
 // A job that calls a reusable workflow: GitHub rejects `timeout-minutes` on
 // one outright, so its cap belongs on the called workflow in the shared workflows repo.
-const isCall = ({ job }) => "uses" in job
+// A job with an empty body is null, and is no call.
+const isCall = ({ job }) =>
+  job !== null && typeof job === "object" && "uses" in job
+
+// Zero, a negative or a fraction caps nothing.
+const isCap = minutes => Number.isInteger(minutes) && minutes > 0
 
 // The jobs in one file's text that owe a job-level `timeout-minutes` and lack it.
 const missingTimeouts = text =>
   jobsOf(text)
     .filter(j => !isCall(j))
-    .filter(({ job }) => !Number.isInteger(job["timeout-minutes"]))
+    .filter(({ job }) => !isCap(job?.["timeout-minutes"]))
     .map(({ id }) => id)
+
+// Every `<file> → <job>` in one workflows directory that lacks its cap.
+const missingIn = dir =>
+  workflowFiles(dir).flatMap(file =>
+    missingTimeouts(readFileSync(join(dir, file), "utf8")).map(
+      id => `${file} → ${id}`,
+    ),
+  )
 
 describe("workflow job timeouts", () => {
   it("the walk actually finds both kinds of job", () => {
@@ -74,12 +97,54 @@ describe("workflow job timeouts", () => {
   })
 
   it("every job that isn't a reusable-workflow call declares timeout-minutes", () => {
-    const missing = []
-    for (const file of FILES) {
-      const text = readFileSync(join(WORKFLOWS, file), "utf8")
-      for (const id of missingTimeouts(text)) missing.push(`${file} → ${id}`)
+    expect(missingIn(WORKFLOWS)).toEqual([])
+  })
+
+  it("#107 a .yaml workflow is walked too, naming the file and the job", () => {
+    const dir = mkdtempSync(join(tmpdir(), "workflows-"))
+    try {
+      const uncapped = "jobs:\n  build:\n    runs-on: ubuntu-latest\n"
+      writeFileSync(join(dir, "long.yaml"), uncapped)
+      writeFileSync(join(dir, "short.yml"), uncapped)
+      writeFileSync(join(dir, "notes.txt"), uncapped)
+      expect(missingIn(dir).sort()).toEqual([
+        "long.yaml → build",
+        "short.yml → build",
+      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
-    expect(missing).toEqual([])
+  })
+
+  it("#107 a timeout of zero, a negative or a fraction is no timeout", () => {
+    const text = `
+jobs:
+  ten:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+  zero:
+    runs-on: ubuntu-latest
+    timeout-minutes: 0
+  negative:
+    runs-on: ubuntu-latest
+    timeout-minutes: -1
+  fraction:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1.5
+  quoted:
+    runs-on: ubuntu-latest
+    timeout-minutes: "10"
+`
+    expect(missingTimeouts(text)).toEqual([
+      "zero",
+      "negative",
+      "fraction",
+      "quoted",
+    ])
+  })
+
+  it("#107 a job with an empty body is reported by its id", () => {
+    expect(missingTimeouts("jobs:\n  empty:\n")).toEqual(["empty"])
   })
 
   it("a job without timeout-minutes fails, and a step's does not stand in for it", () => {
