@@ -490,7 +490,7 @@ export async function runAudit(cmdArgv, ctx) {
     snapshotDir,
   } = resolvePaths(config)
   // Which framework the code is in — the only place audit names one, and it
-  // names it by reading config, never by import (issue #117).
+  // names it by reading config, never by import (the framework-adapter change).
   const framework = resolveFramework(config)
 
   // -------------------------------------------------------------------

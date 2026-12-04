@@ -282,7 +282,7 @@ export const RULES = [
     // `tokens/token-unreferenced`'s options like `tokens/token-unemitted`.
     defaultSeverity: "error",
     description:
-      "No component references this component-tier token and no other token aliases it, whether or not its var is emitted. The component tier is the one named `component` or `components`, or the third of three `lint.tiers`. Scoped by `tokens/token-unreferenced`'s `ignorePrefixes` and `ignoreSources`; an `exemptions` entry under `tokens/token-unreferenced` or `tokens/token-unemitted` also covers it.",
+      "No component references this component-tier token and no other token aliases it, whether or not its var is emitted. The component tier is the one named `component` or `components`, or the third of three `lint.tiers`; a token whose id or folder names it in either form belongs to it, whichever form the list holds. Scoped by `tokens/token-unreferenced`'s `ignorePrefixes` and `ignoreSources`; an `exemptions` entry under `tokens/token-unreferenced` or `tokens/token-unemitted` also covers it.",
   },
   {
     id: "tokens/emitted-value-mismatch",

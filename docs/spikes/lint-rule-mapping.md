@@ -81,7 +81,7 @@ Each needs its namespaces/enums read from config, never hardcoded:
   — the conventions already exist in config (`stylesSuffix`,
   `nonComponentFileSuffixes`); the budget is an option with no honest default.
   All three shipped or were scoped, then later removed/dropped entirely
-  (2026-08-06, #142) — not because this categorization was wrong at the time,
+  (2026-08-06) — not because this categorization was wrong at the time,
   but because design-delta's mission was drawn narrower afterward: design↔dev
   parity and design-system governance, not general code quality. Left as-is
   here rather than recategorized under "Drop" below, since that would

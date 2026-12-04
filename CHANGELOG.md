@@ -4,6 +4,27 @@ design-delta was cut from its earlier, privately developed source at 0.26.0.
 Entries start with the first release from this repo; `release-pr.yml` writes
 each one from the Conventional Commits since the previous tag.
 
+## [0.31.1](https://github.com/chrisgriffin/design-delta/compare/v0.31.0...v0.31.1) (2026-12-04)
+
+### Bug Fixes
+
+* **deps:** resolve cross-spawn to 7.1.2 to clear the critical dev advisory ([e045662](https://github.com/chrisgriffin/design-delta/commit/e045662b471f9e490dd9b4db88444e6d5c22a6ad))
+* **spec:** run the 107 Runnable line through npm test ([1f16eca](https://github.com/chrisgriffin/design-delta/commit/1f16eca8dc4ab3d91c2f2fbaec96389cd7f3fc92))
+* **tiers:** match a tier name's singular when lint.tiers is plural ([c2b16e0](https://github.com/chrisgriffin/design-delta/commit/c2b16e03813dbcbddf2f0a5a8e46e26ec299531a))
+* **tiers:** say a tier name matches with or without one trailing s ([8570805](https://github.com/chrisgriffin/design-delta/commit/857080529d1f4bd6c22ea070ef4357c6b4be7833))
+
+### Documentation
+
+* drop predecessor-repo issue numbers from comments, test names and docs ([110543c](https://github.com/chrisgriffin/design-delta/commit/110543c5532de5d151d7ce4d76e5c765c82319f5))
+* **readme:** fix skill names, decide routing and the verify note ([d47be48](https://github.com/chrisgriffin/design-delta/commit/d47be48dfc30bf78b107e78b136d67c084ce7218))
+* **readme:** rewrite the README shorter and in plain words ([9264b4c](https://github.com/chrisgriffin/design-delta/commit/9264b4cf246e377f4a014748016f5cffbfaad44f)), closes [#104](https://github.com/chrisgriffin/design-delta/issues/104)
+* reword the predecessor-repo [#117](https://github.com/chrisgriffin/design-delta/issues/117) and [#88](https://github.com/chrisgriffin/design-delta/issues/88) citations the grep missed ([37298d3](https://github.com/chrisgriffin/design-delta/commit/37298d319e80bb2b432c3327210b49fa817cd277))
+* **spec:** code comments, test names and docs cite no issue number from the predecessor repository ([9a516dd](https://github.com/chrisgriffin/design-delta/commit/9a516dd29b3562d4501376405ff1d8eb983e8959))
+* **spec:** rewrite the README shorter and in plain words ([1fa1696](https://github.com/chrisgriffin/design-delta/commit/1fa1696aab320e2325c15adfe15e0ba89a819582))
+* **spec:** The repo installs with no critical npm advisory ([e828cc3](https://github.com/chrisgriffin/design-delta/commit/e828cc3b23cc3b26363ee7a3cac86e4665db6084))
+* **spec:** the workflow-timeouts test checks .yaml files and refuses a non-positive timeout ([d7122a2](https://github.com/chrisgriffin/design-delta/commit/d7122a209f6b4a168a78f347c127b74ddacaa1ca))
+* **spec:** the workflow-timeouts test states only reasons that are true now that the repo ships js-yaml ([de6b690](https://github.com/chrisgriffin/design-delta/commit/de6b690601adad599a26f3d1cba27816a9b776e4))
+
 ## [0.31.0](https://github.com/chrisgriffin/design-delta/compare/v0.30.0...v0.31.0) (2026-12-02)
 
 ### Features
