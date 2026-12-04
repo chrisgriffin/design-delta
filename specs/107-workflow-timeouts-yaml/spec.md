@@ -24,7 +24,9 @@
 - [ ] A workflow file ending `.yaml` with an uncapped job fails the test, naming the file and the job.
 - [ ] A job whose `timeout-minutes` is `0`, negative or not a whole number is reported as missing its timeout.
 - [ ] A job with an empty body is reported by its id rather than crashing the test.
-- [ ] **Runnable:** `npx jest __tests__/workflow-timeouts.test.js -t "yaml"` prints `Tests:` with at least `1 passed` (prints `Tests: 0 total` and exits 1 on `develop`).
+- [ ] **Runnable:** `npm test -- __tests__/workflow-timeouts.test.js -t "yaml"` prints `Tests:` with at least `1 passed` (prints `Tests: 3 skipped, 3 total`, none passed, on `develop`).
+
+Corrected 2026-12-04 (how the Runnable line is measured, no requirement changed): it read `npx jest …`, which cannot pass on any commit here. The suite is ESM and Jest needs `NODE_OPTIONS=--experimental-vm-modules`, which `npm test` sets (`package.json`); bare `npx jest` exits 1 with `SyntaxError: Cannot use import statement outside a module`, `Tests: 0 total`.
 
 ## Out of scope
 
