@@ -1,6 +1,6 @@
 # Design Delta
 
-Design Delta is a command-line tool for design systems. Each component gets a contract, a JSON file listing its props, its parts and the design tokens they use. The tool reads the code and the design file and reports every place either one disagrees with the contract.
+Design Delta is a command-line tool for design systems. Each component gets a contract, a JSON file listing its props, its parts and the design tokens they use. The tool reads the code and a saved snapshot of the design file, and reports every place either one disagrees with the contract.
 
 Nothing compares design to code directly, so each finding names the side that disagrees with the contract. No model reads the code, and the same input gives the same report.
 
@@ -100,7 +100,7 @@ To add one, see the [provider contract](./docs/provider-contract.md). React is t
 
 ## Agent skills
 
-The package ships skills for Claude Code. `init` and `dock` link them into your project, so upgrading the package updates them. `design-delta dock --check` fails when a link is missing or out of date.
+The package ships skills for Claude Code. `init` and `dock` link them into your project, so upgrading the package updates the ones already linked. A skill added in a new release is linked only once you run `dock` again, and `design-delta dock --check` fails when a link is missing or out of date.
 
 | Skill                                                                      | What it does                                                         |
 | -------------------------------------------------------------------------- | -------------------------------------------------------------------- |
