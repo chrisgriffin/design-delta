@@ -1,9 +1,19 @@
-# The one list of what waits for the owner. The operator's merge lane reads
-# this file: a pull request touching a path here waits for his review, and
-# everything else merges once it passes review and checks. Listing a path also
-# makes GitHub request his review on it automatically.
-#
-# Literal paths only, each owned by @chrisgriffin, and this file always lists
-# itself; __tests__/codeowners.test.js holds it to that.
-/.github/CODEOWNERS @chrisgriffin
-/.github/workflows/evaluator-gate.yml @chrisgriffin
+# The owner owns every path here by default: the `*` rule (#114). The
+# unowned lines after it are the exceptions the operator's merge lane may
+# merge without him.
+# A rule after those hands back a path whose Markdown ships to users.
+# The last matching pattern wins, and GitHub reads this file from a pull
+# request's base branch.
+# `__tests__/codeowners.test.js` holds the file to this shape.
+
+* @chrisgriffin
+
+# What the merge lane may merge without him.
+*.md
+/docs/
+/specs/
+package.json
+package-lock.json
+
+# The skills the package ships: that Markdown is product.
+/skills/ @chrisgriffin
