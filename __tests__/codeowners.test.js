@@ -19,7 +19,7 @@ const rules = readFileSync(join(ROOT, ".github/CODEOWNERS"), "utf8")
   .filter(Boolean)
   .map(line => line.split(/\s+/))
 const unowned = rules.filter(([, ...owners]) => !owners.length)
-const lastUnowned = rules.findLastIndex(([, ...owners]) => !owners.length)
+const lastUnowned = rules.map(rule => rule.length).lastIndexOf(1)
 const handedBack = rules.slice(1).filter(([, ...owners]) => owners.length)
 
 test(`the first CODEOWNERS rule gives ${OWNER} every path`, () => {
