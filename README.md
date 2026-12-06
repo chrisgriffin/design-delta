@@ -100,7 +100,7 @@ To add one, see the [provider contract](./docs/provider-contract.md). React is t
 
 ## Agent skills
 
-The package ships skills for Claude Code. `init` and `dock` link them into your project, so upgrading the package updates the ones already linked. A skill added in a new release is linked only once you run `dock` again, and `design-delta dock --check` fails when a link is missing or out of date.
+The package ships skills for Claude Code. `init` and `dock` link them into your project, so upgrading the package updates the ones already linked. A skill added in a new release is linked only once you run `dock` again. `design-delta dock --check` fails when a link is missing or out of date.
 
 | Skill                                                                      | What it does                                                         |
 | -------------------------------------------------------------------------- | -------------------------------------------------------------------- |
