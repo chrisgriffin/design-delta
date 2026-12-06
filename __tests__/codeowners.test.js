@@ -4,7 +4,8 @@
  * Holds `.github/CODEOWNERS` to its shape (#114): the owner owns every path
  * through a first `*` rule, the unowned lines after it are exactly what the
  * merge lane may merge without him, and every other rule is his, comes after
- * those (the last matching pattern wins on GitHub) and names a path that exists.
+ * those (the last matching pattern wins on GitHub), names a path that exists
+ * and is exactly the hand-back list, so dropping `/skills/` fails.
  */
 import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -34,6 +35,10 @@ test("the unowned CODEOWNERS rules are exactly the merge lane's exceptions", () 
     "package.json",
     "package-lock.json",
   ])
+})
+
+test(`the rules handed back to ${OWNER} are exactly the shipped skills`, () => {
+  expect(handedBack).toEqual([["/skills/", OWNER]])
 })
 
 test(`every other CODEOWNERS rule is ${OWNER}'s and comes after the exceptions`, () => {
