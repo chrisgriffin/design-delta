@@ -15,6 +15,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: chrisgriffin/workflows/.github/workflows/_reusable-sync-main-to-develop.yml@v1
+    uses: chrisgriffin/workflows/.github/workflows/_reusable-sync-main-to-develop.yml@develop
     secrets:
       RELEASE_PR_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}

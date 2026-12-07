@@ -22,7 +22,7 @@ jobs:
     if: github.event.pull_request.merged == true
     permissions:
       contents: write
-    uses: chrisgriffin/workflows/.github/workflows/_reusable-create-github-release.yml@v1
+    uses: chrisgriffin/workflows/.github/workflows/_reusable-create-github-release.yml@develop
     with:
       npm_registry_url: https://registry.npmjs.org
       npm_scope: ""
