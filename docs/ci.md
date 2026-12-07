@@ -11,8 +11,11 @@ Four independent jobs, two of them required checks.
 `test_22`, `test_24` and `test_26` are three separate jobs rather than a
 `strategy.matrix` on one, because each calls the shared reusable workflow with
 its own `node_version` input. `test_24` and `test_26` run on a push to `main`
-or a manual run, never on a PR: about 7 billed minutes per PR push for a version skew that has never
-differed from 22. The fast checks share one `checks` job because GitHub
+or a manual run, never on a PR: about 7 billed minutes per PR push for a
+version skew that has never differed from 22. The shared workflow skips a push
+to `main` by default, since the release PR already checked that tree, so both
+pass `skip_main_push: false`: no PR ever ran them, and that push is the only
+place they run (#112). The fast checks share one `checks` job because GitHub
 bills every job rounded up to a whole minute and they did 66 seconds of work
 between them.
 
