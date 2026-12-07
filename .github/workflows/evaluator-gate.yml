@@ -41,6 +41,7 @@ on:
 # and actions write for the fan-out's dispatches.
 permissions:
   actions: write
+  checks: read
   contents: read
   issues: write
   pull-requests: write
