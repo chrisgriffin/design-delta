@@ -5,7 +5,9 @@
  * through a first `*` rule, the unowned lines after it are exactly what the
  * merge lane may merge without him, and every other rule is his, comes after
  * those (the last matching pattern wins on GitHub), names a path that exists
- * and is exactly the hand-back list, so dropping `/skills/` fails.
+ * and is exactly the hand-back list, so dropping `/skills/` fails. An
+ * unanchored `CLAUDE.md` rule gives the owner every agent instructions file
+ * at any depth (#116); before the exceptions, `*.md` would free it.
  */
 import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -37,8 +39,19 @@ test("the unowned CODEOWNERS rules are exactly the merge lane's exceptions", () 
   ])
 })
 
-test(`the rules handed back to ${OWNER} are exactly the shipped skills`, () => {
-  expect(handedBack).toEqual([["/skills/", OWNER]])
+test(`the rules handed back to ${OWNER} are exactly the shipped skills and every CLAUDE.md`, () => {
+  expect(handedBack).toEqual([
+    ["/skills/", OWNER],
+    ["CLAUDE.md", OWNER],
+  ])
+})
+
+test(`#116 an unanchored CLAUDE.md rule gives ${OWNER} every CLAUDE.md, after the exceptions`, () => {
+  const index = rules.findIndex(
+    ([pattern, ...owners]) =>
+      pattern === "CLAUDE.md" && owners.join(" ") === OWNER,
+  )
+  expect(index).toBeGreaterThan(lastUnowned)
 })
 
 test(`every other CODEOWNERS rule is ${OWNER}'s and comes after the exceptions`, () => {

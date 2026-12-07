@@ -1,7 +1,8 @@
 # The owner owns every path here by default: the `*` rule (#114). The
 # unowned lines after it are the exceptions the operator's merge lane may
 # merge without him.
-# A rule after those hands back a path whose Markdown ships to users.
+# A rule after those hands back a path whose Markdown ships to users, and
+# every CLAUDE.md, the instructions agents follow here.
 # The last matching pattern wins, and GitHub reads this file from a pull
 # request's base branch.
 # `__tests__/codeowners.test.js` holds the file to this shape.
@@ -17,3 +18,6 @@ package-lock.json
 
 # The skills the package ships: that Markdown is product.
 /skills/ @chrisgriffin
+
+# The instructions agents follow, at any depth (#116).
+CLAUDE.md @chrisgriffin
