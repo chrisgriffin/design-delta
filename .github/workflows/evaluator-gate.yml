@@ -37,7 +37,7 @@ on:
   push:
     branches: [develop]
 
-# The called workflow's grant is set within this ceiling: the gate job's four,
+# The called workflow's grant is set within this ceiling: the gate job's five,
 # and actions write for the fan-out's dispatches.
 permissions:
   actions: write
