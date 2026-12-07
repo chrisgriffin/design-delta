@@ -195,7 +195,7 @@ describe("evaluator-gate.yml — trigger stub", () => {
   it("grants the scopes the called workflow declares, actions write for its fan-out", () => {
     // A callee asking above the caller's ceiling fails the call outright.
     expect(text).toMatch(
-      /^permissions:\n {2}actions: write\n {2}contents: read\n {2}issues: write\n {2}pull-requests: write\n {2}statuses: write$/m,
+      /^permissions:\n {2}actions: write\n {2}checks: read\n {2}contents: read\n {2}issues: write\n {2}pull-requests: write\n {2}statuses: write$/m,
     )
   })
 

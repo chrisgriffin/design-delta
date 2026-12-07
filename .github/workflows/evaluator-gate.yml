@@ -2,8 +2,8 @@ name: Evaluator
 
 # The Evaluator gate's trigger stub. Every repo in the fleet carries these
 # bytes, generated from chrisgriffin/workflows' own copy: only the CI workflow
-# names under `workflow_run` and an optional TARGET_TOKEN line are the repo's
-# own. The body, _reusable-evaluator-gate.yml at `develop`, decides; this file
+# names under `workflow_run` are the repo's own. The body,
+# _reusable-evaluator-gate.yml at `develop`, decides; this file
 # lists the events, because GitHub fires them only on the repo where they
 # happen. The required context is the `Evaluator` commit status the gate
 # writes.
@@ -54,5 +54,7 @@ jobs:
     secrets:
       EVALUATOR_FIRE_TOKEN: ${{ secrets.EVALUATOR_FIRE_TOKEN }}
       AUTOFIX_FIRE_TOKEN: ${{ secrets.AUTOFIX_FIRE_TOKEN }}
-      OPS_GH_TOKEN: ${{ secrets.OPS_GH_TOKEN }}
-      TARGET_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}
+      # The loop's own GitHub App: the body mints its token from these, so
+      # the gate spends the App's hourly limit, not a person's.
+      LOOP_APP_ID: ${{ secrets.LOOP_APP_ID }}
+      LOOP_APP_PRIVATE_KEY: ${{ secrets.LOOP_APP_PRIVATE_KEY }}
