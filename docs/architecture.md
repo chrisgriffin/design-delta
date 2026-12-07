@@ -126,9 +126,10 @@ being public is what lets CI run with no registry auth.
 
 **The build loop.** Six of the seven workflows in `.github/workflows/` are thin
 stubs that call a reusable workflow in the public
-[chrisgriffin/workflows](https://github.com/chrisgriffin/workflows) repo,
-pinned at its `v1` tag. The seventh, `publish.yml`, runs its own steps: it is
-the manual fallback that publishes the package by hand when
+[chrisgriffin/workflows](https://github.com/chrisgriffin/workflows) repo
+at its `develop` branch, since that repo cuts no releases. The seventh,
+`publish.yml`, runs its own steps: it is the manual fallback that publishes
+the package by hand when
 `create-github-release.yml`'s own publish step failed. This repo carries no
 agent harness of its own and never commits `.agents/`: the build loop that
 runs it lays its role protocols over a checkout at run time. The flow is one

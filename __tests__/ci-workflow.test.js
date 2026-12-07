@@ -83,10 +83,10 @@ describe("ci.yml reports every check the live ruleset requires, with no mirror o
 
   it("every job calls the reusable workflow directly — nothing local to skip on", () => {
     for (const job of JOBS) {
-      // Pinned to the `v1` release tag, never `@develop`: a push there must
-      // not change this repo's CI without a release (#672).
+      // Called at `develop`: chrisgriffin/workflows cuts no releases, so
+      // there is no tag to pin (#118).
       expect(job.body).toMatch(
-        /^ {4}uses: chrisgriffin\/workflows\/\.github\/workflows\/_reusable-node-ci\.yml@v1$/m,
+        /^ {4}uses: chrisgriffin\/workflows\/\.github\/workflows\/_reusable-node-ci\.yml@develop$/m,
       )
       // A public repo's `uses:` of a private repo's workflow fails before a
       // job is scheduled. Only the public workflows repo is ever called.
