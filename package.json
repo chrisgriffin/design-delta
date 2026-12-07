@@ -59,7 +59,7 @@
     "conventional-recommended-bump": "^11.2.0",
     "eslint": "^9.39.5",
     "globals": "^17.14.0",
-    "jest": "^30.4.2",
+    "jest": "^30.5.2",
     "js-yaml": "^4.3.2",
     "prettier": "^3.8.3",
     "typescript": "^6.0.3"
