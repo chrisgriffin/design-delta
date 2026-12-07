@@ -5,7 +5,7 @@ per-component **contract** is the source of truth, and the engine reports
 where the code and the design tool disagree with it.
 How it works, for a person: [`docs/architecture.md`](docs/architecture.md).
 
-The fleet rules (spec, branch, commit, PR, and how a CI stub on [chrisgriffin/workflows](https://github.com/chrisgriffin/workflows) couples to check names and rulesets) are the fleet's shared `build.md` and `_conventions.md`, laid as `.agents/` where the build loop runs; this file never restates them.
+The fleet rules (spec, branch, commit, PR, and how a CI stub on [chrisgriffin/workflows](https://github.com/chrisgriffin/workflows) couples to check names and rulesets) are the fleet's shared `build.md` and `issue-filing.md`, laid as `.agents/` where the build loop runs; this file never restates them.
 
 ## Verify gate
 
