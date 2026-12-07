@@ -79,6 +79,15 @@ describe("ci.yml reports every check the live ruleset requires, with no mirror o
       )
       expect(REQUIRED_CHECKS).not.toContain(`${id} / ci`)
     })
+
+    it(`\`${id}\` opts out of the callee's main-push skip — the push to main is the only place it runs (#112)`, () => {
+      // _reusable-node-ci.yml skips a push to main by default
+      // (`skip_main_push: true`), because the release PR already ran that
+      // tree. This job never runs on a PR, so without the opt-out its
+      // node version is never tested at all.
+      const job = JOBS.find(j => j.id === id)
+      expect(job.body).toMatch(/^ {6}skip_main_push: false$/m)
+    })
   }
 
   it("every job calls the reusable workflow directly — nothing local to skip on", () => {
