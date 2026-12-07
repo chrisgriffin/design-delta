@@ -188,6 +188,22 @@ describe("evaluator-gate.yml — trigger stub", () => {
     expect(text).toMatch(/^ {2}issue_comment:\n {4}types: \[created\]$/m)
   })
 
+  it("passes exactly the fire tokens and the loop App's secrets, no person's token", () => {
+    // Every `NAME: ${{ secrets.X }}` line under `secrets:`, comments skipped,
+    // so a dropped App line or a re-added person's token fails here.
+    const block = text.slice(text.indexOf("\n    secrets:\n"))
+    const passed = [
+      ...block.matchAll(/^ {6}([A-Z_]+): \$\{\{ secrets\.([A-Z_]+) \}\}$/gm),
+    ].map(([, name, source]) => `${name}=${source}`)
+    expect(passed).toEqual([
+      "EVALUATOR_FIRE_TOKEN=EVALUATOR_FIRE_TOKEN",
+      "AUTOFIX_FIRE_TOKEN=AUTOFIX_FIRE_TOKEN",
+      "LOOP_APP_ID=LOOP_APP_ID",
+      "LOOP_APP_PRIVATE_KEY=LOOP_APP_PRIVATE_KEY",
+    ])
+    expect(text).not.toMatch(/OPS_GH_TOKEN|TARGET_TOKEN|RELEASE_PR_TOKEN/)
+  })
+
   it("job is named `evaluator`, so the check-run reads `evaluator / gate`", () => {
     expect(text).toMatch(/^ {2}evaluator:$/m)
   })
@@ -195,7 +211,7 @@ describe("evaluator-gate.yml — trigger stub", () => {
   it("grants the scopes the called workflow declares, actions write for its fan-out", () => {
     // A callee asking above the caller's ceiling fails the call outright.
     expect(text).toMatch(
-      /^permissions:\n {2}actions: write\n {2}contents: read\n {2}issues: write\n {2}pull-requests: write\n {2}statuses: write$/m,
+      /^permissions:\n {2}actions: write\n {2}checks: read\n {2}contents: read\n {2}issues: write\n {2}pull-requests: write\n {2}statuses: write$/m,
     )
   })
 
