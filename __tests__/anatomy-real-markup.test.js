@@ -695,6 +695,191 @@ describe("#132 — names follow the language's own block scoping", () => {
   })
 })
 
+// A tag held in a binding this reader does not follow (`let`, `var`, a
+// parameter, a loop or `catch` variable, a nested pattern) may hold an element
+// or a component, so it is unresolved; only a function or class declaration
+// names a component. A local aliasing another local reads what that one
+// holds. Every case also audits a correct contract without a mismatch.
+describe("#132 — a tag in an unfollowed binding is unresolved, never a component", () => {
+  function expectUnresolvedRoot(source, element) {
+    expect(census(source).root.kind).toBe("unresolved")
+    const findings = audit(source, {
+      root: { type: "container", element },
+    })
+    expect(findings).not.toContainEqual(
+      expect.stringContaining("anatomy/element-mismatch"),
+    )
+  }
+
+  it.each([
+    [
+      "a reassigned let",
+      `export function Widget({ href }: any) {
+        let Tag = "span"
+        if (href) Tag = "a"
+        return <Tag className="x" />
+      }`,
+    ],
+    [
+      "a var",
+      `export function Widget() {
+        var Tag = "span"
+        return <Tag className="x" />
+      }`,
+    ],
+    [
+      "a let in the returning block",
+      `export function Widget({ flag }: any) {
+        if (flag) {
+          let Tag = "span"
+          return <Tag className="x" />
+        }
+        return null
+      }`,
+    ],
+    [
+      "a second parameter",
+      `export function Widget(props: any, Tag: any) {
+        return <Tag className="x" />
+      }`,
+    ],
+    [
+      "a catch variable",
+      `export function Widget() {
+        try { return null } catch (Tag) { return <Tag className="x" /> }
+      }`,
+    ],
+    [
+      "a loop variable",
+      `export function Widget({ tags }: any) {
+        for (const Tag of tags) return <Tag className="x" />
+        return null
+      }`,
+    ],
+    [
+      "a module let",
+      `let Tag = "span"
+      export function Widget() {
+        return <Tag className="x" />
+      }`,
+    ],
+    [
+      "a module var",
+      `var Tag = "span"
+      export function Widget() {
+        return <Tag className="x" />
+      }`,
+    ],
+    [
+      "an array pattern",
+      `export function Widget({ pair }: any) {
+        const [Tag] = pair
+        return <Tag className="x" />
+      }`,
+    ],
+  ])("%s", (_, source) => expectUnresolvedRoot(source, "span"))
+
+  it.each([
+    [
+      "a const aliasing a string local",
+      `export function Widget() {
+        const tag = "span"
+        const Tag = tag
+        return <Tag className="x" />
+      }`,
+    ],
+    [
+      "an alias of an alias",
+      `export function Widget() {
+        const a = "span"
+        const b = a
+        const Tag = b as any
+        return <Tag className="x" />
+      }`,
+    ],
+    [
+      "a module const aliasing a module const",
+      `const tag = "span"
+      const Tag = tag
+      export function Widget() {
+        return <Tag className="x" />
+      }`,
+    ],
+    [
+      "a choice whose arms alias the same string",
+      `const tag = "span"
+      export function Widget({ flag }: any) {
+        const Tag = flag ? tag : "span"
+        return <Tag className="x" />
+      }`,
+    ],
+  ])("%s resolves to its element", (_, source) => {
+    expect(census(source).root).toEqual(
+      expect.objectContaining({ kind: "element", tag: "span" }),
+    )
+    expect(
+      audit(source, { root: { type: "container", element: "span" } }),
+    ).toEqual([])
+  })
+
+  it.each([
+    [
+      "a const aliasing a let",
+      `export function Widget({ href }: any) {
+        let tag = "span"
+        if (href) tag = "a"
+        const Tag = tag
+        return <Tag className="x" />
+      }`,
+    ],
+    [
+      "a const aliasing a parameter",
+      `export function Widget(props: any, tag: any) {
+        const Tag = tag
+        return <Tag className="x" />
+      }`,
+    ],
+    [
+      "a const aliasing an unresolved choice",
+      `import { Slot } from "./slot"
+      export function Widget({ asChild }: any) {
+        const tag = asChild ? Slot : "span"
+        const Tag = tag
+        return <Tag className="x" />
+      }`,
+    ],
+  ])("%s is unresolved", (_, source) => expectUnresolvedRoot(source, "span"))
+
+  it.each([
+    [
+      "a function declaration",
+      `export function Widget() {
+        function Tag() { return null }
+        return <Tag className="x" />
+      }`,
+    ],
+    [
+      "a class declaration",
+      `export function Widget() {
+        class Tag {}
+        return <Tag className="x" />
+      }`,
+    ],
+    [
+      "a const aliasing an imported component",
+      `import { Button } from "./button"
+      export function Widget() {
+        const Tag = Button
+        return <Tag className="x" />
+      }`,
+    ],
+  ])("control: %s stays a component", (_, source) => {
+    expect(census(source).root).toEqual(
+      expect.objectContaining({ kind: "component", name: "Tag" }),
+    )
+  })
+})
+
 // ---------------------------------------------------------------------------
 // 4. DOM attribute names.
 // ---------------------------------------------------------------------------
@@ -797,7 +982,7 @@ describe("#132 — the adapter emits DOM attribute names", () => {
     ).toEqual({
       ...Object.fromEntries(names.map(name => [name.toLowerCase(), "v"])),
       "aria-hidden": "true",
-      "data-fooBar": "x",
+      "data-foobar": "x",
       onClick: { unresolved: true },
       defaultValue: "d",
     })
@@ -812,6 +997,40 @@ describe("#132 — the adapter emits DOM attribute names", () => {
           attributes: { imagesrcset: "a.png" },
         },
       }),
+    ).toEqual([])
+  })
+
+  // `aria-*` and `data-*` follow the element's namespace like every other
+  // name: the HTML DOM lower-cases them, SVG keeps what was written.
+  it("aria- and data- names census lower-cased on HTML, kept on SVG", () => {
+    const root = census(`
+      export const Widget = () => (
+        <div data-testState="open" aria-labelledBy="q">
+          <svg data-testState="open" aria-labelledBy="q" />
+        </div>
+      )`).root
+    expect(root.attributes).toEqual({
+      "data-teststate": "open",
+      "aria-labelledby": "q",
+    })
+    expect(root.children[0].attributes).toEqual({
+      "data-testState": "open",
+      "aria-labelledBy": "q",
+    })
+  })
+
+  it("a contract naming the DOM's data- and aria- names audits clean", () => {
+    expect(
+      audit(
+        `export const Widget = () => <div data-testState="open" aria-labelledBy="q" />`,
+        {
+          root: {
+            type: "container",
+            element: "div",
+            attributes: { "data-teststate": "open", "aria-labelledby": "q" },
+          },
+        },
+      ),
     ).toEqual([])
   })
 

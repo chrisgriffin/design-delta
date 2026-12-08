@@ -19,9 +19,10 @@
  *    them lower-cased (`imageSrcSet` -> `imagesrcset`, `autoCorrect`,
  *    `radioGroup`, …), so it is lower-cased; on an SVG element the DOM keeps
  *    the case (`viewBox`, `preserveAspectRatio`), so it passes through.
- *    `aria-*` and `data-*` are already written as the DOM name, and React's
- *    own props (`onClick`, `defaultValue`) are not attributes at all; both
- *    pass through on either.
+ *    `aria-*` and `data-*` follow the same rule (`data-testState` is
+ *    `data-teststate` on a `div`, kept on an SVG element). React's own props
+ *    (`onClick`, `defaultValue`) are not attributes at all, so they pass
+ *    through on either.
  */
 
 const REACT_TO_DOM = Object.freeze({
@@ -174,7 +175,7 @@ const REACT_TO_DOM = Object.freeze({
  */
 export function domAttributeName(name, { svg = false } = {}) {
   if (Object.hasOwn(REACT_TO_DOM, name)) return REACT_TO_DOM[name]
-  if (svg || /^(aria|data)-/.test(name) || isReactOnlyProp(name)) return name
+  if (svg || isReactOnlyProp(name)) return name
   return name.toLowerCase()
 }
 

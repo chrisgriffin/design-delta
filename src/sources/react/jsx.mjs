@@ -399,6 +399,10 @@ function tagBindingOf(ts, initializer, scope) {
     : isLogicalConditional(ts, expr)
       ? [expr.left, expr.right]
       : null
+  // A name another local already said a tag holds (`const Tag = tag` after
+  // `const tag = "h2"`) holds the same: its element, or unresolved.
+  if (ts.isIdentifier(expr) && scope?.tags.has(expr.text))
+    return scope.tags.get(expr.text)
   if (!arms) return isComponentShaped(ts, expr) ? undefined : null
   const values = arms.map(arm => tagBindingOf(ts, arm, scope))
   if (values.every(value => value === undefined)) return undefined
@@ -420,16 +424,26 @@ function boundNames(ts, name, out = []) {
   return out
 }
 
-// A name bound to something this reader does not interpret — a `let`, a
-// `var`, a function or class, a parameter, a loop or `catch` variable —
-// shadows whatever an outer scope said it was: from here on it is neither a
-// prop nor an element.
+// A name bound to a value this reader does not follow — a `let`, a `var`, a
+// parameter, a loop or `catch` variable, a nested pattern — shadows whatever
+// an outer scope said it was: from here on it is neither a prop nor a known
+// element, and used as a tag it is UNRESOLVED (`null`), since it may hold an
+// element or a component (issue #132). Only a function or class declaration
+// names a component (`declareComponent`).
 function shadow(scope, names) {
   for (const name of names) {
     scope.props.delete(name)
-    scope.tags.delete(name)
+    scope.tags.set(name, null)
     scope.propObjects.delete(name)
   }
+}
+
+// A function or class declaration: the name is that component, whatever an
+// outer scope said it was.
+function declareComponent(scope, name) {
+  scope.props.delete(name)
+  scope.tags.delete(name)
+  scope.propObjects.delete(name)
 }
 
 // One `{a: b = "x"}` destructuring pattern into the scope: `b` renders prop
@@ -511,7 +525,7 @@ function addBlockDeclarations(ts, statements, scope) {
       ts.isFunctionDeclaration(statement) ||
       ts.isClassDeclaration(statement)
     ) {
-      if (statement.name) shadow(scope, [statement.name.text])
+      if (statement.name) declareComponent(scope, statement.name.text)
       continue
     }
     if (!ts.isVariableStatement(statement)) continue
@@ -573,10 +587,14 @@ function buildScope(ts, fn, sourceFile, candidate) {
 
   for (const statement of sourceFile.statements) {
     if (!ts.isVariableStatement(statement)) continue
-    if ((statement.declarationList.flags & ts.NodeFlags.Const) === 0) continue
+    if ((statement.declarationList.flags & ts.NodeFlags.Const) === 0) {
+      for (const declaration of statement.declarationList.declarations)
+        shadow(scope, boundNames(ts, declaration.name))
+      continue
+    }
     for (const declaration of statement.declarationList.declarations) {
       if (!ts.isIdentifier(declaration.name)) continue
-      const tag = tagBindingOf(ts, declaration.initializer)
+      const tag = tagBindingOf(ts, declaration.initializer, scope)
       if (tag !== undefined) scope.tags.set(declaration.name.text, tag)
     }
   }
