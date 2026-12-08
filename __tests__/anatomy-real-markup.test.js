@@ -19,7 +19,10 @@ import { join } from "node:path"
 import { runAnatomyCheck } from "../src/modules/anatomy.mjs"
 import { runStylesCheck } from "../src/modules/styles.mjs"
 import { censusStylesheetText } from "../src/sources/styles.mjs"
-import { extractJsxComponent } from "../src/sources/react/jsx.mjs"
+import {
+  CENSUS_NODE_KINDS,
+  extractJsxComponent,
+} from "../src/sources/react/jsx.mjs"
 import { loadContract } from "../src/spec/contracts.mjs"
 import {
   buildScaffoldAnatomyVariants,
@@ -223,6 +226,78 @@ describe("#132 — a local tag variable resolves, or the root is unresolved", ()
     expect(
       audit(source, { root: { type: "container", element: "div" } }),
     ).toEqual(["anatomy/element-mismatch widget.root"])
+  })
+})
+
+describe("#132 — two branches that agree keep every node kind they share", () => {
+  // The family: whatever kind a single return censuses a child to, two
+  // identical returns must intersect to the same kind. A kind the fold does
+  // not name must never come out as some other kind.
+  const CHILDREN = [
+    ["element", `<span>x</span>`, { kind: "element", tag: "span" }],
+    ["component", `<Icon />`, { kind: "component", name: "Icon" }],
+    ["text", `hello`, { kind: "text", value: "hello" }],
+    ["expression", `{label}`, { kind: "expression", prop: "label" }],
+    ["unknown", `{format(label)}`, { kind: "unknown" }],
+    ["unresolved", `<Comp>{label}</Comp>`, { kind: "unresolved" }],
+  ]
+
+  it("covers every census node kind", () => {
+    expect(CHILDREN.map(([kind]) => kind).sort()).toEqual(
+      [...CENSUS_NODE_KINDS].sort(),
+    )
+  })
+
+  it.each(CHILDREN)("a shared %s child survives the fold", (_, child, want) => {
+    const body = `<div className="root">${child}</div>`
+    const prelude = `
+      import { Icon } from "./icon"
+      import { Slot } from "./slot"
+      const format = (s: any) => s`
+    const single = census(`${prelude}
+      export function Widget({ asChild, label }: any) {
+        const Comp = asChild ? Slot : "button"
+        return ${body}
+      }`)
+    const folded = census(`${prelude}
+      export function Widget({ asChild, loading, label }: any) {
+        const Comp = asChild ? Slot : "button"
+        if (loading) return ${body}
+        return ${body}
+      }`)
+    expect(single.root.children[0]).toEqual(expect.objectContaining(want))
+    expect(folded.root.children[0]).toEqual(single.root.children[0])
+  })
+
+  it("a correct contract audits a folded unresolved child as partial, never a mismatch", () => {
+    const source = `
+      import { Slot } from "./slot"
+      export function Widget({ asChild, loading, label }: any) {
+        const Comp = asChild ? Slot : "button"
+        if (loading) return <div className="root"><Comp>{label}</Comp></div>
+        return <div className="root"><Comp>{label}</Comp></div>
+      }`
+    const findings = audit(source, {
+      root: { type: "container", element: "div", children: ["trigger"] },
+      trigger: {
+        type: "container",
+        element: "button",
+        content: { $prop: "label" },
+      },
+    })
+    expect(findings).not.toContainEqual(
+      expect.stringContaining("anatomy/element-mismatch"),
+    )
+    expect(findings).toEqual(["anatomy/coverage-partial widget"])
+  })
+
+  it("control: branches that disagree on a tag still fold to unresolved", () => {
+    const folded = census(`
+      export function Widget({ loading }: any) {
+        if (loading) return <div className="root"><span /></div>
+        return <div className="root"><em /></div>
+      }`)
+    expect(folded.root.children[0]).toEqual({ kind: "unresolved" })
   })
 })
 

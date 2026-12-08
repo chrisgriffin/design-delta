@@ -758,6 +758,10 @@ function intersectNodes(a, b) {
       ? { kind: "expression", prop: a.prop }
       : unresolved()
   if (a.kind === "unknown") return { kind: "unknown" }
+  // Only an element or a component carries structure to fold. Every other
+  // kind is a leaf named above or here; one this fold does not name is
+  // unresolved, never relabelled as a component (issue #132).
+  if (a.kind !== "element" && a.kind !== "component") return unresolved()
 
   if (a.kind === "element" && a.tag !== b.tag) return unresolved()
   if (a.kind === "component" && a.name !== b.name) return unresolved()
