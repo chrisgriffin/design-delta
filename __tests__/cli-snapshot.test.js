@@ -10,8 +10,13 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { runSnapshot } from "../src/cli/commands/snapshot.mjs"
-import { validateState } from "../src/core/state.mjs"
+import { componentTitles } from "../src/cli/component-titles.mjs"
+import {
+  buildEntityStates,
+  runSnapshot,
+} from "../src/cli/commands/snapshot.mjs"
+import { hashJson, validateState } from "../src/core/state.mjs"
+import { extractComponents } from "../src/sources/react/extract.mjs"
 import {
   createSyntheticProject,
   SYNTHETIC_PATHS,
@@ -218,4 +223,43 @@ describe("design-delta snapshot", () => {
       expect(existsSync(stateAbs)).toBe(true)
     })
   })
+})
+
+// Issue #131: `snapshot` records the hash `components/intent-stale` later
+// recomputes from `audit`'s census, so the two must read the SAME component
+// from a file — through one rule, `componentTitles`.
+describe("snapshot and audit read one component per file", () => {
+  const root = join(process.cwd(), "__tests__", "fixtures", "shapes")
+  const contract = (id, title) => ({
+    id,
+    contract: { id, title, sources: { code: { path: "card.tsx" } } },
+  })
+
+  function auditHashes(contracts) {
+    const census = extractComponents([join(root, "card.tsx")], {
+      root,
+      titles: componentTitles(contracts),
+    })
+    return census.components.map(component => hashJson(component.props))
+  }
+
+  it.each([
+    ["one contract", [contract("card-header", "CardHeader")]],
+    [
+      "two contracts naming the same file",
+      [contract("card", "Card"), contract("card-header", "CardHeader")],
+    ],
+  ])(
+    "%s: every recorded codeHash is the hash audit computes",
+    (_, contracts) => {
+      const { entities, skipped } = buildEntityStates(contracts, {
+        root,
+        config: {},
+      })
+      expect(skipped).toEqual([])
+      const [auditHash] = auditHashes(contracts)
+      for (const { id } of contracts)
+        expect(entities[`component:${id}`].codeHash).toBe(auditHash)
+    },
+  )
 })

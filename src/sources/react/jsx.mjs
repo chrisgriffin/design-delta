@@ -161,8 +161,8 @@
 
 import { existsSync } from "node:fs"
 
-import { resolveTypeScript, hasExportModifier } from "./extract.mjs"
-import { unwrapHoc } from "./hoc.mjs"
+import { resolveTypeScript } from "./extract.mjs"
+import { componentMissMessage, findComponent } from "./find.mjs"
 import { toPosixRelative } from "../../core/paths.mjs"
 import { compareStrings } from "../../core/text.mjs"
 
@@ -226,122 +226,10 @@ function compilerOptions(ts) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Find the exported component function — deliberately looser than
-//    `extract.mjs`'s `findComponentPropsParam` (no destructured/typed-params
-//    requirement): this module needs the function's BODY, not its props
-//    type, so it recognizes every component `extract.mjs` does plus a few it
-//    doesn't (a plain `(props: Props)` parameter, say) — a superset never a
-//    mismatch, since `modules/anatomy.mjs` only acts on files BOTH censuses
-//    found (a contract's declared code path present in the jsx census).
+// 1. The component function comes from `find.mjs`, the finder this reader
+//    shares with `extract.mjs` (issue #131), so the two never census
+//    different exports of one file. This reader wants the function's BODY.
 // ---------------------------------------------------------------------------
-
-// Find the component this file exports.
-//
-// Measured against a real design system before trusting any one form: of 100
-// components, ZERO used `export function X`, 91 used `export const X = …`, and
-// 55 declared `const X = …` and exported it on the last line via
-// `export default X`. Handling only the inline-export forms — which is what
-// this function originally did — failed to find a component in 69 of those
-// 100 files, so the whole anatomy check would have silently covered under a
-// third of the codebase.
-//
-// So this resolves in three passes, most-specific first, and follows a
-// default export back to its declaration.
-function findComponentFunction(ts, sourceFile) {
-  // Pass 1: inline-exported function or arrow — `export function X`,
-  // `export const X = () => …`, `export default function X`.
-  for (const statement of sourceFile.statements) {
-    if (
-      ts.isFunctionDeclaration(statement) &&
-      hasExportModifier(ts, statement) &&
-      statement.body
-    ) {
-      return statement
-    }
-    if (ts.isVariableStatement(statement) && hasExportModifier(ts, statement)) {
-      const initializer = firstFunctionInitializer(ts, statement)
-      if (initializer) return initializer
-    }
-  }
-
-  // Pass 2: `export default <Identifier>` pointing at a `const X = …`
-  // declared earlier in the file — the dominant real-world shape.
-  const defaultExportName = findDefaultExportName(ts, sourceFile)
-  if (defaultExportName) {
-    for (const statement of sourceFile.statements) {
-      if (!ts.isVariableStatement(statement)) continue
-      for (const declaration of statement.declarationList.declarations) {
-        if (
-          ts.isIdentifier(declaration.name) &&
-          declaration.name.text === defaultExportName
-        ) {
-          const initializer = declaration.initializer
-          if (
-            initializer &&
-            (ts.isArrowFunction(initializer) ||
-              ts.isFunctionExpression(initializer))
-          ) {
-            return initializer
-          }
-          const unwrapped = unwrapHoc(ts, initializer)
-          if (unwrapped) return unwrapped.fn
-        }
-      }
-      if (
-        ts.isFunctionDeclaration(statement) &&
-        statement.name?.text === defaultExportName &&
-        statement.body
-      ) {
-        return statement
-      }
-    }
-    // A default-exported function DECLARATION (`function X() {}` … `export
-    // default X`) is a separate statement kind — check those too.
-    for (const statement of sourceFile.statements) {
-      if (
-        ts.isFunctionDeclaration(statement) &&
-        statement.name?.text === defaultExportName &&
-        statement.body
-      ) {
-        return statement
-      }
-    }
-  }
-
-  return null
-}
-
-// `export default X` -> "X". Only a bare identifier: `export default () => …`
-// is handled by pass 1's own traversal, and anything else (a call, an object)
-// is not a component this walker can follow.
-function findDefaultExportName(ts, sourceFile) {
-  for (const statement of sourceFile.statements) {
-    if (ts.isExportAssignment(statement) && !statement.isExportEquals) {
-      if (ts.isIdentifier(statement.expression))
-        return statement.expression.text
-    }
-  }
-  return null
-}
-
-function firstFunctionInitializer(ts, statement) {
-  for (const declaration of statement.declarationList.declarations) {
-    const initializer = declaration.initializer
-    if (!initializer) continue
-    if (
-      ts.isArrowFunction(initializer) ||
-      ts.isFunctionExpression(initializer)
-    ) {
-      return initializer
-    }
-    // `forwardRef(fn)` / `memo(fn)` — a CALL, not an arrow. Only the wrapped
-    // function matters here: this reader wants the returned element tree, and
-    // the wrapper's type arguments are `extract.mjs`'s concern (`hoc.mjs`).
-    const unwrapped = unwrapHoc(ts, initializer)
-    if (unwrapped) return unwrapped.fn
-  }
-  return null
-}
 
 function isFunctionLike(ts, node) {
   return (
@@ -844,11 +732,13 @@ function resolveBranches(ts, candidates) {
  *   census/diagnostics — defaults to `filePath`
  * @param {string} [options.root] the project root, whose own `typescript`
  *   is tried first (issue #130)
+ * @param {string} [options.title] the PascalCase title of the contract that
+ *   names this file — see `find.mjs`
  * @returns {{ok: boolean, component: object|null, diagnostics: object[]}}
  */
 export function extractJsxComponent(
   filePath,
-  { ts: injectedTs, tsModuleName, fs = defaultFs, label, root } = {},
+  { ts: injectedTs, tsModuleName, fs = defaultFs, label, root, title } = {},
 ) {
   const file = label || filePath
   const loaded = resolveTypeScript({
@@ -888,7 +778,10 @@ export function extractJsxComponent(
       `TypeScript could not load ${file}`,
     )
 
-  const fn = findComponentFunction(ts, sourceFile)
+  const fn = findComponent(ts, sourceFile, {
+    title,
+    fileName: sourceFile.fileName,
+  })?.fn
   if (!fn)
     // Worded IDENTICALLY to `extract.mjs`'s own `no-component-found` (issue
     // #155). Both phases parse the same file and reach this same conclusion
@@ -903,7 +796,7 @@ export function extractJsxComponent(
     return failedResult(
       "no-component-found",
       file,
-      `no exported component is declared in ${file}`,
+      componentMissMessage(ts, sourceFile, file, title),
     )
 
   const candidates = findReturnedCandidates(ts, fn)
@@ -973,11 +866,22 @@ export function extractJsxComponent(
  * @param {string} [options.root] when given, each component's `file` label is
  *   made relative to this and POSIX-normalized
  * @param {{start?: Function, update?: Function, done?: Function, skip?: Function}} [options.onProgress]
+ * @param {Map<string, string>} [options.titles] the contract title naming
+ *   each file, keyed by its label — how the component is chosen in a file
+ *   exporting more than one (issue #131); a file with no entry falls back to
+ *   the finder's own order (`find.mjs`)
  * @returns {{ok: boolean, skipped: boolean, components: object[], diagnostics: object[]}}
  */
 export function extractJsxComponents(
   files,
-  { ts: injectedTs, tsModuleName, fs = defaultFs, root, onProgress } = {},
+  {
+    ts: injectedTs,
+    tsModuleName,
+    fs = defaultFs,
+    root,
+    onProgress,
+    titles,
+  } = {},
 ) {
   // No file, nothing to parse: `typescript` is never needed, so its absence
   // is not a skip (same rule as `extractComponents`).
@@ -1010,7 +914,12 @@ export function extractJsxComponents(
   for (const file of sorted) {
     const label = root ? toPosixRelative(root, file) : file
     onProgress?.update?.("anatomy", label)
-    const result = extractJsxComponent(file, { ts, fs, label })
+    const result = extractJsxComponent(file, {
+      ts,
+      fs,
+      label,
+      title: titles?.get(label),
+    })
     diagnostics.push(...result.diagnostics)
     if (result.ok) components.push(result.component)
   }
