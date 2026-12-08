@@ -60,7 +60,7 @@ import { createRequire } from "node:module"
 import { dirname, isAbsolute, join } from "node:path"
 
 import { resolveConventions, resolvePaths } from "../../core/config.mjs"
-import { findComponent } from "./find.mjs"
+import { componentMissMessage, findComponent } from "./find.mjs"
 import { toPosixRelative } from "../../core/paths.mjs"
 import { compareStrings } from "../../core/text.mjs"
 
@@ -316,8 +316,17 @@ function resolveAliasedSymbol(ts, checker, symbol) {
 // order (typically the component's own local literal) wins over a same-named
 // member reached later via an extended/intersected arm, which keeps output
 // deterministic when a name genuinely appears more than once.
+//
+// Except optionality: every arm reaching this map is intersected (an
+// interface's `extends` cannot loosen a base member either), and a member
+// one arm requires is required in the intersection whatever the others say.
+// `Partial<Base> & Base` requires Base's members; keeping the first arm's
+// `?` would census them optional.
 function recordMember(propsMap, name, member) {
-  if (!propsMap.has(name)) propsMap.set(name, member)
+  const existing = propsMap.get(name)
+  if (!existing) propsMap.set(name, member)
+  else if (existing.questionToken && !member.questionToken)
+    propsMap.set(name, { ...existing, questionToken: false })
 }
 
 // A method signature (`onChange(value: string): void`) is a function prop
@@ -972,7 +981,7 @@ export function extractComponent(
           {
             code: "no-component-found",
             file,
-            message: `no exported component is declared in ${file}`,
+            message: componentMissMessage(ts, sourceFile, file, title),
           },
         ],
       }

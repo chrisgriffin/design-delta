@@ -123,7 +123,8 @@ export const TITLE_PATTERN = /^[A-Z][A-Za-z0-9]*$/
  * casings component files are written in: `SampleButton` matches
  * `sample-button.tsx`, `SampleButton.tsx`, `sample_button.tsx` and
  * `sampleButton.tsx`, and an `index.tsx` matches by its directory's name
- * (`SampleButton/index.tsx`). Matching kebab-case alone missed every
+ * (`SampleButton/index.tsx`) unless that directory also holds a file named
+for the title, which its `index.tsx` then only re-exports. Matching kebab-case alone missed every
  * PascalCase-named file (issue #131). Returns every match rather than the
  * first, so the caller can refuse an ambiguous name instead of silently
  * picking one.
@@ -135,12 +136,28 @@ export const TITLE_PATTERN = /^[A-Z][A-Za-z0-9]*$/
 export function matchComponentFiles(files, title) {
   const squash = text => text.toLowerCase().replace(/[-_]/g, "")
   const target = squash(title)
-  return files.filter(file => {
-    const parts = file.replace(/\\/g, "/").split("/")
-    let base = parts.at(-1).replace(/\.tsx$/, "")
-    if (base === "index" && parts.length > 1) base = parts.at(-2)
-    return squash(base) === target
-  })
+  const matched = files
+    .map(file => {
+      const parts = file.replace(/\\/g, "/").split("/")
+      const own = parts.at(-1).replace(/\.tsx$/, "")
+      const isIndex = own === "index" && parts.length > 1
+      return {
+        file,
+        dir: parts.slice(0, -1).join("/"),
+        isIndex,
+        base: isIndex ? parts.at(-2) : own,
+      }
+    })
+    .filter(entry => squash(entry.base) === target)
+  // An `index.tsx` beside a file named for the title is that directory's
+  // barrel (`export { Button } from "./button"`), not a second component:
+  // the named file is the one (`button/button.tsx` over `button/index.tsx`).
+  const namedDirs = new Set(
+    matched.filter(entry => !entry.isIndex).map(entry => entry.dir),
+  )
+  return matched
+    .filter(entry => !(entry.isIndex && namedDirs.has(entry.dir)))
+    .map(entry => entry.file)
 }
 
 // One selector's `styles` properties (`base`, or one variant's own

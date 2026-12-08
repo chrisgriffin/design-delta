@@ -145,7 +145,8 @@ npx design-delta map --json
 Order it by how much of the codebase each component reaches. `impact` and
 `scaffold` find a component by its file's basename, never by what the file
 exports: the name must equal the basename with case, hyphens and underscores
-ignored, and an `index.tsx` answers to its directory's name. So build
+ignored, and an `index.tsx` answers to its directory's name unless a file
+beside it already does (then it is that file's barrel). So build
 `<Component>` from the basename, capitalizing each hyphen-separated word
 (`button-group.tsx` is `ButtonGroup`, and so is `ButtonGroup.tsx`), and run:
 

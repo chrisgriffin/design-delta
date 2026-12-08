@@ -562,6 +562,33 @@ export function draftStyleProps(propertyDefs, resolveDef, resolveTokenBinding) {
   return { props, todos, tokenBindingCount }
 }
 
+// The prop types a contract may declare (`schema/contract.schema.json`'s
+// prop `type`). The census can answer more than these: `unknown` covers an
+// object type, a union whose arms disagree, an unresolved import. Copying
+// that verbatim wrote a contract that failed validation; such a prop is
+// drafted in a valid shape instead, `code: "unverified"` so no check asserts
+// the guessed type, with a `_scaffold` todo naming what a person decides.
+const CONTRACT_PROP_TYPES = new Set([
+  "boolean",
+  "string",
+  "number",
+  "enum",
+  "slot",
+  "function",
+])
+
+const UNTYPED_PROP_TODO =
+  "the code's type has no contract word (an object type, a union whose members disagree, or an import that did not resolve): set this prop's type, then drop code: unverified"
+
+function draftPropType(type) {
+  if (CONTRACT_PROP_TYPES.has(type)) return { type }
+  return {
+    type: "slot",
+    code: "unverified",
+    _scaffold: { todo: UNTYPED_PROP_TODO },
+  }
+}
+
 /**
  * @param {object} options
  * @param {string} options.title PascalCase component name (the caller
@@ -598,7 +625,7 @@ export function buildScaffoldContract({
 }) {
   const contractProps = {}
   for (const prop of props) {
-    const entry = { type: prop.type }
+    const entry = draftPropType(prop.type)
     if (prop.values) entry.values = prop.values
     if (prop.default !== undefined) entry.default = prop.default
     entry.required = prop.required === true

@@ -366,6 +366,52 @@ export function Close({ label, onClose }: CloseProps) {
 }
 `
 
+describe("design-delta scaffold — a census type with no contract word (issue #131)", () => {
+  // `meta` is an object type and `mode` a union whose members disagree:
+  // both census as `unknown`, which no contract may declare.
+  const GAUGE_TSX = `export type GaugeProps = {
+  label: string
+  meta?: { id: string }
+  mode?: boolean | "auto"
+}
+
+export function Gauge({ label }: GaugeProps) {
+  return null
+}
+`
+
+  it("drafts a schema-valid, unverified prop with a todo instead of copying unknown", async () => {
+    await withSyntheticProject(
+      [{ name: "gauge", dir: "gauge", tsx: GAUGE_TSX, contract: undefined }],
+      async project => {
+        const { code } = await runCapture(["Gauge"], {
+          config: project.configPath,
+        })
+        expect(code).toBe(0)
+        const contract = JSON.parse(
+          readFileSync(
+            join(project.root, SYNTHETIC_PATHS.contractsDir, "gauge.spec.json"),
+            "utf8",
+          ),
+        )
+        for (const name of ["meta", "mode"]) {
+          expect(contract.props[name]).toMatchObject({
+            type: "slot",
+            code: "unverified",
+            required: false,
+            _scaffold: { todo: expect.stringMatching(/set this prop's type/) },
+          })
+        }
+        expect(contract.props.label).toEqual({ type: "string", required: true })
+
+        const result = loadContracts(project.config, { root: project.root })
+        expect(result.diagnostics).toEqual([])
+        expect(result.contracts.map(c => c.id)).toContain("gauge")
+      },
+    )
+  })
+})
+
 describe("design-delta scaffold — its output audits clean (issue #351)", () => {
   async function scaffoldThenAudit(project, componentName) {
     const scaffolded = await runCapture([componentName], {

@@ -595,7 +595,9 @@ requiring hand-authoring from scratch. `<Component>` is the PascalCase
 exported name (`SampleButton`); it must match a `.tsx` file's basename
 under the configured `componentsDir`, with case, hyphens and underscores
 ignored (`SampleButton` → `sample-button.tsx` or `SampleButton.tsx`), or the
-directory of an `index.tsx` (`sample-button/index.tsx`). In that file the
+directory of an `index.tsx` (`sample-button/index.tsx`) when that directory
+holds no file named for it (an `index.tsx` beside `sample-button.tsx` is its
+barrel, not a second match). In that file the
 component is the export named `<Component>`, never simply the first one, so a
 file that exports `CardHeader` above `Card` drafts `Card`.
 
@@ -973,7 +975,8 @@ not a guess.
 
 For a component, `<Component>` resolves exactly like `scaffold <Component>`
 does: the PascalCase name must match one `.tsx` file's basename (case,
-hyphens and underscores ignored, an `index.tsx` by its directory) under the
+hyphens and underscores ignored, an `index.tsx` by its directory unless a
+file there is named for it) under the
 configured `componentsDir`. No match, or more than one match
 (ambiguous — never guesses which), is an error. Resolution needs no
 contract — it reads the componentsDir file tree directly, the same scope

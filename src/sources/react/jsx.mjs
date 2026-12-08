@@ -162,7 +162,7 @@
 import { existsSync } from "node:fs"
 
 import { loadTypeScript } from "./extract.mjs"
-import { findComponent } from "./find.mjs"
+import { componentMissMessage, findComponent } from "./find.mjs"
 import { toPosixRelative } from "../../core/paths.mjs"
 import { compareStrings } from "../../core/text.mjs"
 
@@ -796,7 +796,7 @@ export function extractJsxComponent(
     return failedResult(
       "no-component-found",
       file,
-      `no exported component is declared in ${file}`,
+      componentMissMessage(ts, sourceFile, file, title),
     )
 
   const candidates = findReturnedCandidates(ts, fn)

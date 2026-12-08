@@ -269,3 +269,86 @@ describe("issue #131 — scaffold finds a component file in any casing", () => {
     )
   })
 })
+
+describe("issue #131 — under a title, only that component or the default export is taken", () => {
+  it("never censuses a differently named lone component under the title", () => {
+    const file = fixture("lone-header.tsx")
+    const props = extractComponent(file, { title: "Card" })
+    const tree = extractJsxComponent(file, { title: "Card" })
+    for (const result of [props, tree]) {
+      expect(result.ok).toBe(false)
+      expect(result.diagnostics).toEqual([
+        {
+          code: "no-component-found",
+          file: expect.any(String),
+          message: expect.stringMatching(
+            /no exported component named Card is declared in .*lone-header\.tsx \(it exports CardHeader\)$/,
+          ),
+        },
+      ])
+    }
+    // Both readers word it identically, so the two phases' copies collapse.
+    expect(props.diagnostics[0].message).toBe(tree.diagnostics[0].message)
+    // Its own title still finds it.
+    expect(extractComponent(file, { title: "CardHeader" }).component.name).toBe(
+      "CardHeader",
+    )
+  })
+
+  it("names every component a file does export when none is the title", () => {
+    const { diagnostics } = extractComponent(fixture("select-parts.tsx"), {
+      title: "Select",
+    })
+    expect(diagnostics[0].message).toMatch(
+      /\(it exports SelectRoot, SelectItem\)$/,
+    )
+  })
+
+  it("says no component is declared only when the file declares none", () => {
+    const { diagnostics } = extractComponent(fixture("card.tsx"), {
+      title: "Panel",
+    })
+    expect(diagnostics[0].message).toMatch(/\(it exports CardHeader, Card\)$/)
+  })
+})
+
+describe("issue #131 — a member one intersected arm requires is required", () => {
+  const FILE = fixture("required-wins.tsx")
+  it.each(["PartialFirst", "BaseFirst", "Picked", "Extended"])(
+    "%s: label is required",
+    title => {
+      const props = propsOf(extractComponent(FILE, { title }))
+      expect(props.label).toEqual({ type: "string", required: true })
+      if (props.tone)
+        expect(props.tone).toEqual({
+          type: "enum",
+          values: ["info", "warn"],
+          required: false,
+        })
+    },
+  )
+})
+
+describe("issue #131 — an index.tsx barrel beside the named file is not a second match", () => {
+  it("takes button/button.tsx over its own index.tsx", () => {
+    const files = [
+      "/p/components/button/button.tsx",
+      "/p/components/button/index.tsx",
+    ]
+    expect(matchComponentFiles(files, "Button")).toEqual([files[0]])
+  })
+
+  it("still matches an index.tsx alone in its directory", () => {
+    const files = ["/p/components/button/index.tsx"]
+    expect(matchComponentFiles(files, "Button")).toEqual(files)
+  })
+
+  it("still refuses two named files, or an index.tsx in another directory", () => {
+    expect(
+      matchComponentFiles(["/p/a/Button.tsx", "/p/b/button.tsx"], "Button"),
+    ).toHaveLength(2)
+    expect(
+      matchComponentFiles(["/p/a/button.tsx", "/p/button/index.tsx"], "Button"),
+    ).toHaveLength(2)
+  })
+})

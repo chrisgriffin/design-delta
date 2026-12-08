@@ -28,10 +28,13 @@
  * and stays a candidate.
  *
  * WHICH ONE. When the caller knows the contract's `title`, the component is
- * the export carrying that name (or the default export whose declaration
- * does). Failing that, the default export, then the only candidate there is.
- * File order never decides it: a file exporting two components and neither
- * under the title has no answer, and `null` says so. Without a title — a file
+ * the export carrying that name (or whose declaration does). Failing that,
+ * the default export. Nothing else: a file whose only named component is
+ * `CardHeader` does not declare `Card`, and taking it would compare the Card
+ * contract against CardHeader's API — the issue #131 bug again. File order
+ * never decides it either; a file with no export under the title and no
+ * default has no answer, and `null` says so (`componentMissMessage` says
+ * which components it does export). Without a title — a file
  * no contract names yet — the export named after the file's basename wins,
  * then the default export, then the first candidate in source order, the one
  * place order is all there is to go on.
@@ -290,12 +293,10 @@ export function findComponent(ts, sourceFile, { title, fileName } = {}) {
   if (title) {
     const titled = candidates.find(
       candidate =>
-        candidate.aliases.has(title) ||
-        (candidate.isDefault && candidate.localName === title),
+        candidate.aliases.has(title) || candidate.localName === title,
     )
     if (titled) return pick(titled)
-    if (defaultExport) return pick(defaultExport)
-    return candidates.length === 1 ? pick(candidates[0]) : null
+    return defaultExport ? pick(defaultExport) : null
   }
 
   const base = fileName
@@ -313,4 +314,25 @@ export function findComponent(ts, sourceFile, { title, fileName } = {}) {
         [...candidate.aliases].some(alias => squash(alias) === base),
     )
   return pick(byBasename || defaultExport || candidates[0])
+}
+
+/**
+ * Why `findComponent` found nothing, in one sentence both React readers
+ * report word for word (issue #155: the two phases' diagnostics collapse only
+ * when they agree). A file that exports components, none of them under the
+ * contract's title, is told apart from one that exports none at all.
+ *
+ * @param {object} ts the TypeScript module
+ * @param {object} sourceFile
+ * @param {string} file the path the diagnostic names
+ * @param {string} [title] the contract's title, when a contract names the file
+ * @returns {string}
+ */
+export function componentMissMessage(ts, sourceFile, file, title) {
+  const names = findExportedComponents(ts, sourceFile)
+    .map(candidate => candidate.name)
+    .filter(Boolean)
+  if (!title || names.length === 0)
+    return `no exported component is declared in ${file}`
+  return `no exported component named ${title} is declared in ${file} (it exports ${names.join(", ")})`
 }

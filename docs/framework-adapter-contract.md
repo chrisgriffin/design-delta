@@ -71,8 +71,12 @@ Present only when true.
 **Which component.** A file can export more than one function. Both readers
 take an optional `title` (the whole-set forms a `titles` map, keyed by file
 label) and census the export carrying that name, never simply the first one
-in the file; with no title, the one named after the file. The CLI passes each
-contract's `title`, keyed by its `sources.code.path`.
+in the file, or else the default export, never another export under another
+name; with no title, the one named after the file. A titled miss is
+`no-component-found`, naming the components the file does export. The CLI
+passes each contract's `title`, keyed by its `sources.code.path`, except for a
+file two contracts name under different titles, which gets none, in `audit`
+and `snapshot` alike.
 
 `componentConfirmed` is the answer to a DIFFERENT question than `ok`: whether
 this file declares an exported component AT ALL, independent of whether its
