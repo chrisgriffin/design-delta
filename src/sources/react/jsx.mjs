@@ -5,7 +5,7 @@
  * builds for props, applied to structure instead.
  *
  * Same lazy `typescript` load as `sources/react/extract.mjs` — this module reuses
- * that module's own `loadTypeScript` directly (a sibling import WITHIN
+ * that module's own `resolveTypeScript` directly (a sibling import WITHIN
  * `sources/`, which the layering rule below allows), since "try to require a
  * module by name, return `null` instead of throwing" has no room for a
  * second, divergent implementation to be worth avoiding. `compilerOptions`,
@@ -161,7 +161,7 @@
 
 import { existsSync } from "node:fs"
 
-import { loadTypeScript, hasExportModifier } from "./extract.mjs"
+import { resolveTypeScript, hasExportModifier } from "./extract.mjs"
 import { unwrapHoc } from "./hoc.mjs"
 import { toPosixRelative } from "../../core/paths.mjs"
 import { compareStrings } from "../../core/text.mjs"
@@ -207,9 +207,6 @@ export const CENSUS_NODE_KINDS = Object.freeze([
   "unknown",
   "unresolved",
 ])
-
-const TYPESCRIPT_MISSING_MESSAGE =
-  'install typescript to run the anatomy check (it is an optional peer dependency — "npm install --save-dev typescript")'
 
 function compilerOptions(ts) {
   return {
@@ -845,21 +842,24 @@ function resolveBranches(ts, candidates) {
  *   module's own existence check (default real `node:fs`)
  * @param {string} [options.label] what to call this file in the returned
  *   census/diagnostics — defaults to `filePath`
+ * @param {string} [options.root] the project root, whose own `typescript`
+ *   is tried first (issue #130)
  * @returns {{ok: boolean, component: object|null, diagnostics: object[]}}
  */
 export function extractJsxComponent(
   filePath,
-  { ts: injectedTs, tsModuleName, fs = defaultFs, label } = {},
+  { ts: injectedTs, tsModuleName, fs = defaultFs, label, root } = {},
 ) {
   const file = label || filePath
-  const ts = injectedTs || loadTypeScript(tsModuleName)
+  const loaded = resolveTypeScript({
+    ts: injectedTs,
+    tsModuleName,
+    root,
+    surface: "anatomy",
+  })
+  const { ts } = loaded
 
-  if (!ts)
-    return failedResult(
-      "typescript-not-installed",
-      file,
-      TYPESCRIPT_MISSING_MESSAGE,
-    )
+  if (!ts) return failedResult(loaded.code, file, loaded.message)
 
   if (!fs.existsSync(filePath))
     return failedResult(
@@ -979,19 +979,20 @@ export function extractJsxComponents(
   files,
   { ts: injectedTs, tsModuleName, fs = defaultFs, root, onProgress } = {},
 ) {
-  const ts = injectedTs || loadTypeScript(tsModuleName)
+  const loaded = resolveTypeScript({
+    ts: injectedTs,
+    tsModuleName,
+    root,
+    surface: "anatomy",
+  })
+  const { ts } = loaded
   if (!ts) {
-    onProgress?.skip?.("anatomy", TYPESCRIPT_MISSING_MESSAGE)
+    onProgress?.skip?.("anatomy", loaded.message)
     return {
       ok: false,
       skipped: true,
       components: [],
-      diagnostics: [
-        {
-          code: "typescript-not-installed",
-          message: TYPESCRIPT_MISSING_MESSAGE,
-        },
-      ],
+      diagnostics: [{ code: loaded.code, message: loaded.message }],
     }
   }
 

@@ -53,7 +53,7 @@ JSON has no comments, so any key starting with `_` is yours for notes. The [auth
 npx design-delta verify
 ```
 
-`verify` fails on an invalid contract or an error-level finding. It doesn't need a design tool. `--fail-on` changes the severity that fails the build, and `--fail-below` sets a minimum [health score](./docs/report-structure.md#health-score). There's a [GitHub Action](./docs/github-action.md) too.
+`verify` fails on an invalid contract, an error-level finding, or a run that checked nothing (no contract loaded, or a surface skipped; `--allow-skipped` lets that pass). It doesn't need a design tool. `--fail-on` changes the severity that fails the build, and `--fail-below` sets a minimum [health score](./docs/report-structure.md#health-score). There's a [GitHub Action](./docs/github-action.md) too.
 
 ## Findings
 

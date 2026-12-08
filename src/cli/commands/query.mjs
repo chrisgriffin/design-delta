@@ -179,13 +179,13 @@ export async function runQuery(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta query: ${error}\n`)
     return 1
   }
 
-  const result = await queryRawValues(config, process.cwd(), bus)
+  const result = await queryRawValues(config, root, bus)
   if (result.error) {
     io.stderr.write(`design-delta query: ${result.error}\n`)
     return 1

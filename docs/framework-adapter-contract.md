@@ -220,7 +220,10 @@ stated reason.
   follows the same rule.
 - **A missing `typescript` install is reported once, not per file** —
   `skipped: true` on the whole-set envelope, since nothing in the set COULD
-  extract without it (an optional peer dependency, loaded lazily).
+  extract without it (an optional peer dependency, loaded lazily). It is
+  resolved from the project's `root` first, then from the engine's own
+  install; a major outside the engine's peer range is the same skip, with
+  code `typescript-unsupported-version`, and `verify` fails on either.
 
 ## What's still React-specific here, by design
 
