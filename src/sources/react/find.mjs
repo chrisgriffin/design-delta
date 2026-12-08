@@ -234,7 +234,11 @@ function findExportedComponents(ts, sourceFile) {
     const resolved = entry.resolve()
     if (!resolved) continue
     const name = entry.isDefault ? resolved.localName : entry.exportName
-    if (name !== undefined && !isPascalCase(name)) continue
+    // The case rule reads only the name an importer receives: a lowercase
+    // export name would render as a DOM tag, so it is a helper, not a
+    // component. A default export hands the importer no name at all (it
+    // names it on import), so its declaration's own name is never filtered.
+    if (!entry.isDefault && !isPascalCase(name)) continue
     const existing = byFn.get(resolved.fn)
     if (existing) {
       // Reached again under another name: keep the first entry, but let the

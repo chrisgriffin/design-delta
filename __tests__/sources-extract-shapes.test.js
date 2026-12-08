@@ -352,3 +352,41 @@ describe("issue #131 — an index.tsx barrel beside the named file is not a seco
     ).toHaveLength(2)
   })
 })
+
+describe("issue #131 — the case rule reads only the name an importer receives", () => {
+  // A default export reaches the importer with no name (it is named on
+  // import), so a lowercase declaration behind it is still the component;
+  // every way of default-exporting one is found, by both readers, with and
+  // without a title.
+  const defaults = [
+    "lowercase-default-const.tsx",
+    "lowercase-default-function.tsx",
+    "lowercase-default-specifier.tsx",
+    "lowercase-default-memo.tsx",
+  ]
+
+  it.each(defaults)("finds the lowercase default export in %s", name => {
+    const file = fixture(name)
+    for (const title of [undefined, "Button"]) {
+      const result = extractComponent(file, { title })
+      expect(result.component.name).toBe("button")
+      expect(propsOf(result)).toEqual({
+        label: { type: "string", required: true },
+      })
+      expect(rootTag(file, title)).toBe("button")
+    }
+  })
+
+  it("still never takes a lowercase named export", () => {
+    const file = fixture("lowercase-named-only.tsx")
+    for (const title of [undefined, "Button"]) {
+      const props = extractComponent(file, { title })
+      const tree = extractJsxComponent(file, { title })
+      expect(props.diagnostics.map(d => d.code)).toEqual(["no-component-found"])
+      expect(tree.diagnostics.map(d => d.code)).toEqual(["no-component-found"])
+      expect(props.diagnostics[0].message).toMatch(
+        /no exported component is declared in .*lowercase-named-only\.tsx$/,
+      )
+    }
+  })
+})
