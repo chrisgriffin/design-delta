@@ -118,12 +118,23 @@ element:
 {kind: "unresolved"}
 ```
 
-- `kind: "element"` — a DOM tag (`div`, `button`).
+- `kind: "element"` — a DOM tag (`div`, `button`). A tag the code holds in a
+  local resolves to the element its value names (`const Tag = "h2"`, a
+  polymorphic `as` prop's default, a `const` aliasing a local that names
+  one); a local that may hold an element or a component is `unresolved`,
+  never a component by the local's name. So is a tag bound by `let`, `var`,
+  a parameter, a loop or `catch` variable; only a function or class
+  declaration names a component. A prop
+  with no string default (`({as: Tag})`, `const Tag = props.as`) is whatever
+  the caller passes, so it is `unresolved` too.
 - `kind: "component"` — another component instance, by name.
 - `kind: "expression"` — dynamic content bound to a prop
   (`{props.label}` → `{kind: "expression", prop: "label"}`) — never a name
   filtered out by convention; the parser reads exactly what the JSX
-  interpolates.
+  interpolates. `prop` names the PROP: a local that destructuring renamed
+  (`({label: text}) => {text}`) reports `label`.
+- `kind: "text"` — literal text, as rendered: character references are
+  decoded (`&amp;` → `&`), in text and in attribute strings alike.
 - `kind: "unknown"` — content whose shape the walker declined to interpret
   further (a call expression the walker doesn't special-case, etc.) —
   content-only, doesn't affect the surrounding structure.
@@ -133,7 +144,10 @@ element:
   contents are unknown), and the checker asserts nothing about it. Emit this
   rather than picking a branch.
 
-An `element` node may also carry `attributes` — its DOM attributes by name,
+An `element` node may also carry `attributes` — its DOM attributes by their
+DOM name (`for`, `tabindex`, `class`; never the framework's own spelling;
+lower-cased on an HTML element, `aria-*` and `data-*` included, as the HTML
+DOM records them),
 each a literal string as written (a bare `disabled` is `"true"`), or
 `{unresolved: true}` when the value is computed. A spread onto the element
 (`{...rest}`) sets `attributesResolved: false` on the node: any attribute may

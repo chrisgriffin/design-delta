@@ -1096,6 +1096,31 @@ function processPropertySet(base, declarations, cssVarPrefix, ctx) {
   }
 }
 
+// Every node a contract's styles can bind: the base anatomy's, then each node
+// only a `$variants` entry declares (ADR-002 D3), taken from the first variant
+// by name that declares it so the choice is the same on every run. A node the
+// base declares keeps the base's definition — a variant overrides fields for
+// its own branch's structure, not the element's selector. Without the variant
+// nodes a styled node only one branch renders was never compared at all
+// (issue #132), though the loader accepts styles keyed to it. `$`-prefixed
+// keys are structure, not elements, and `^_` keys are already stripped.
+export function styledNodes(anatomy) {
+  const nodes = new Map()
+  for (const name of Object.keys(anatomy)) {
+    if (!name.startsWith("$")) nodes.set(name, anatomy[name])
+  }
+  const variants = isPlainObject(anatomy.$variants) ? anatomy.$variants : {}
+  for (const variantName of Object.keys(variants).sort(compareEntities)) {
+    const variant = variants[variantName]
+    if (!isPlainObject(variant)) continue
+    for (const name of Object.keys(variant)) {
+      if (name === "when" || name.startsWith("$") || nodes.has(name)) continue
+      nodes.set(name, variant[name])
+    }
+  }
+  return nodes
+}
+
 /**
  * Compare every loaded contract's `styles` against its own censused
  * stylesheet and emit D5 findings. Pure — never reads fs/network, never
@@ -1158,14 +1183,11 @@ export function runStylesCheck(contracts, styleCensus, config = {}) {
       ? locateElementSelector(anatomy.root, "root", fileIndex)
       : null
 
-    // `$`-prefixed keys in `anatomy` are structure, not elements —
-    // `$variants` (ADR-002 D2) is the only one, and it has no selector to map.
-    const elementNames = Object.keys(anatomy)
-      .filter(name => !name.startsWith("$"))
-      .sort(compareEntities)
+    const nodesByName = styledNodes(anatomy)
+    const elementNames = [...nodesByName.keys()].sort(compareEntities)
 
     for (const elementName of elementNames) {
-      const node = anatomy[elementName]
+      const node = nodesByName.get(elementName)
       if (!isPlainObject(node) || node.type === "instance") continue // delegated elsewhere
 
       const elementSelector = locateElementSelector(
