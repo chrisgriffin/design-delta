@@ -214,6 +214,7 @@ import {
   runAnatomyCheck,
   runDesignAnatomyCheck,
 } from "../../modules/anatomy.mjs"
+import { componentTitles } from "../component-titles.mjs"
 import { parseFlags } from "../flags.mjs"
 import { stagedFileScope } from "../staged.mjs"
 
@@ -758,6 +759,7 @@ export async function runAudit(cmdArgv, ctx) {
     census = framework.extractComponents(componentFiles, {
       root,
       onProgress: bus,
+      titles: componentTitles(contractsResult.contracts),
     })
     const usageCensus = censusComponentUsage(config, { root, onProgress: bus })
 
@@ -947,6 +949,7 @@ export async function runAudit(cmdArgv, ctx) {
     jsxCensus = framework.extractJsxComponents(componentFiles, {
       root,
       onProgress: bus,
+      titles: componentTitles(contractsResult.contracts),
     })
 
     // Same "surface skips, it doesn't fail the run" principle as the

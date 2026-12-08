@@ -119,22 +119,45 @@ export const FLAG_SPEC = {
 export const TITLE_PATTERN = /^[A-Z][A-Za-z0-9]*$/
 
 /**
- * Every component file whose basename (kebab-cased) matches the given
- * PascalCase title — `SampleButton` matches `sample-button.tsx`, the
- * convention this repo's own contract fixtures already use. Returns every
- * match rather than the first, so the caller can refuse an ambiguous name
- * instead of silently picking one.
+ * Every component file named for the given PascalCase title, in any of the
+ * casings component files are written in: `SampleButton` matches
+ * `sample-button.tsx`, `SampleButton.tsx`, `sample_button.tsx` and
+ * `sampleButton.tsx`, and an `index.tsx` matches by its directory's name
+ * (`SampleButton/index.tsx`) unless that directory also holds a file named
+for the title, which its `index.tsx` then only re-exports. Matching kebab-case alone missed every
+ * PascalCase-named file (issue #131). Returns every match rather than the
+ * first, so the caller can refuse an ambiguous name instead of silently
+ * picking one.
  *
  * @param {string[]} files absolute paths from `findComponentFiles`
  * @param {string} title PascalCase component name
  * @returns {string[]}
  */
 export function matchComponentFiles(files, title) {
-  const target = kebabCase(title)
-  return files.filter(file => {
-    const base = file.slice(file.lastIndexOf("/") + 1).replace(/\.tsx$/, "")
-    return base.toLowerCase() === target
-  })
+  const squash = text => text.toLowerCase().replace(/[-_]/g, "")
+  const target = squash(title)
+  const matched = files
+    .map(file => {
+      const parts = file.replace(/\\/g, "/").split("/")
+      const own = parts.at(-1).replace(/\.tsx$/, "")
+      const isIndex = own === "index" && parts.length > 1
+      return {
+        file,
+        dir: parts.slice(0, -1).join("/"),
+        isIndex,
+        base: isIndex ? parts.at(-2) : own,
+      }
+    })
+    .filter(entry => squash(entry.base) === target)
+  // An `index.tsx` beside a file named for the title is that directory's
+  // barrel (`export { Button } from "./button"`), not a second component:
+  // the named file is the one (`button/button.tsx` over `button/index.tsx`).
+  const namedDirs = new Set(
+    matched.filter(entry => !entry.isIndex).map(entry => entry.dir),
+  )
+  return matched
+    .filter(entry => !(entry.isIndex && namedDirs.has(entry.dir)))
+    .map(entry => entry.file)
 }
 
 // One selector's `styles` properties (`base`, or one variant's own
@@ -359,6 +382,7 @@ function draftContractForComponent({
   const jsxResult = extractJsxComponent(absFile, {
     label: component.file,
     root,
+    title,
   })
   const jsxComponent = jsxResult.ok ? jsxResult.component : null
   const propNames = new Set(component.props.map(prop => prop.name))
@@ -627,7 +651,13 @@ export async function runScaffold(cmdArgv, ctx) {
     return 1
   }
 
-  const census = extractComponents(matches, { root, onProgress: bus })
+  // The title chooses the component, so a file exporting `CardHeader` before
+  // `Card` drafts Card's API under Card's title (issue #131).
+  const census = extractComponents(matches, {
+    root,
+    onProgress: bus,
+    titles: new Map([[toPosixRelative(root, matches[0]), title]]),
+  })
   if (census.skipped) {
     io.stderr.write(
       `design-delta scaffold: ${census.diagnostics[0]?.message || "components census skipped"}\n`,
