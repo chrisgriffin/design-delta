@@ -121,7 +121,9 @@ element:
 - `kind: "element"` — a DOM tag (`div`, `button`). A tag the code holds in a
   local resolves to the element its value names (`const Tag = "h2"`, a
   polymorphic `as` prop's default); a local that may hold an element or a
-  component is `unresolved`, never a component by the local's name.
+  component is `unresolved`, never a component by the local's name. A prop
+  with no string default (`({as: Tag})`, `const Tag = props.as`) is whatever
+  the caller passes, so it is `unresolved` too.
 - `kind: "component"` — another component instance, by name.
 - `kind: "expression"` — dynamic content bound to a prop
   (`{props.label}` → `{kind: "expression", prop: "label"}`) — never a name

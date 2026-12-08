@@ -245,6 +245,132 @@ describe("#132 — a local tag variable resolves, or the root is unresolved", ()
     )
   })
 
+  // A prop holds whatever the caller passes — an element or a component — so
+  // a tag read from one is unresolved in every form the program can receive
+  // it in, never a component by the local's name. Only a string literal
+  // default (the case above) names the element.
+  it.each([
+    [
+      "a destructured prop with no default",
+      `export function Box({ as: Tag, children }: any) {
+        return <Tag className="b">{children}</Tag>
+      }`,
+    ],
+    [
+      "a destructured prop under its own name",
+      `export function Box({ Tag, children }: any) {
+        return <Tag className="b">{children}</Tag>
+      }`,
+    ],
+    [
+      "a destructured prop with a component default",
+      `import { Fallback } from "./fallback"
+      export function Box({ as: Tag = Fallback, children }: any) {
+        return <Tag className="b">{children}</Tag>
+      }`,
+    ],
+    [
+      "a body const holding a prop local",
+      `export const Box = ({ as, children }: any) => {
+        const Tag = as
+        return <Tag className="b">{children}</Tag>
+      }`,
+    ],
+    [
+      "a body const holding a cast prop local",
+      `export const Box = ({ as, children }: any) => {
+        const Tag = as as React.ElementType
+        return <Tag className="b">{children}</Tag>
+      }`,
+    ],
+    [
+      "a member of the props object",
+      `export function Box(props: any) {
+        const Tag = props.as
+        return <Tag className="b">{props.children}</Tag>
+      }`,
+    ],
+    [
+      "a lookup on the props object",
+      `export function Box(props: any) {
+        const Tag = props["as"]
+        return <Tag className="b">{props.children}</Tag>
+      }`,
+    ],
+    [
+      "a body destructuring of the props object",
+      `export function Box(props: any) {
+        const { as: Tag, children } = props
+        return <Tag className="b">{children}</Tag>
+      }`,
+    ],
+    [
+      "a member of a props rest",
+      `export function Box({ children, ...rest }: any) {
+        const Tag = rest.component
+        return <Tag className="b">{children}</Tag>
+      }`,
+    ],
+    [
+      "a member of a props alias",
+      `export function Box(props: any) {
+        const p = props
+        const Tag = p.as
+        return <Tag className="b">{props.children}</Tag>
+      }`,
+    ],
+    [
+      "a choice between two props",
+      `export function Box({ as, fallback, children }: any) {
+        const Tag = as || fallback
+        return <Tag className="b">{children}</Tag>
+      }`,
+    ],
+  ])("a tag holding %s is an unresolved root, never <Tag/>", (_, source) => {
+    expect(census(source).root.kind).toBe("unresolved")
+    const findings = audit(source, {
+      root: {
+        type: "container",
+        element: "div",
+        content: { $prop: "children" },
+      },
+    })
+    expect(findings).not.toContainEqual(
+      expect.stringContaining("anatomy/element-mismatch"),
+    )
+    expect(findings).toEqual(["anatomy/coverage-partial widget"])
+  })
+
+  // Controls: a name the props do not hold is still read by its shape, and a
+  // local that shadows a prop stops being one.
+  it.each([
+    [
+      "a member of a non-props object",
+      `import { Parts } from "./parts"
+      export function Box({ children }: any) {
+        const Tag = Parts.Root
+        return <Tag>{children}</Tag>
+      }`,
+      "Tag",
+    ],
+    [
+      "a body const shadowing a prop with a component",
+      `import { Fallback } from "./fallback"
+      export function Box({ as, children }: any) {
+        {
+          const as = Fallback
+          const Tag = as
+          return <Tag>{children}</Tag>
+        }
+      }`,
+      "Tag",
+    ],
+  ])("a tag holding %s stays a component", (_, source, name) => {
+    expect(census(source).root).toEqual(
+      expect.objectContaining({ kind: "component", name }),
+    )
+  })
+
   // Controls: a component-shaped value still names a component.
   it.each([
     ["a name", "Fallback", "Tag"],

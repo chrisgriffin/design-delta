@@ -329,6 +329,35 @@ function stringLiteralOf(ts, node) {
   return undefined
 }
 
+// Whether a value is what the component RECEIVES — a prop: a local bound to
+// one (`({as}) =>`, `const {as} = props`), or a member or lookup on the props
+// object, a rest of it or an alias of it (`props.as`, `rest.component`,
+// `props["as"]`). The caller decides what a prop holds, an element or a
+// component, so a tag holding one is unresolved whatever shape it is read in.
+function isPropValue(ts, node, scope) {
+  if (!scope) return false
+  const expr = stripTypeWrappers(ts, node)
+  if (!expr) return false
+  if (ts.isIdentifier(expr))
+    return scope.props.has(expr.text) || scope.propObjects.has(expr.text)
+  if (
+    ts.isPropertyAccessExpression(expr) ||
+    ts.isElementAccessExpression(expr)
+  ) {
+    let root = stripTypeWrappers(ts, expr.expression)
+    while (
+      root &&
+      (ts.isPropertyAccessExpression(root) ||
+        ts.isElementAccessExpression(root))
+    )
+      root = stripTypeWrappers(ts, root.expression)
+    return Boolean(
+      root && ts.isIdentifier(root) && scope.propObjects.has(root.text),
+    )
+  }
+  return false
+}
+
 // Whether a value has a component's shape: a name (`Button`), a member
 // (`Menu.Item`, `motion.div`), a factory or wrapper call (`memo(X)`,
 // `styled("a")`, a tagged template) or a function or class written inline.
@@ -351,15 +380,18 @@ function isComponentShaped(ts, expr) {
 // that DOM element (`const Tag = "h2"`, `as: Tag = "div"`); a component-shaped
 // value (`isComponentShaped`) returns undefined, and the tag stays a component
 // by name; any other value may render an element, so it is UNRESOLVED
-// (`null`) — never `<Tag/>`, a component no file defines. A template string
+// (`null`) — never `<Tag/>`, a component no file defines. A prop
+// (`isPropValue`: `const Tag = as`, `props.as`) is whatever the caller passes,
+// so it is unresolved before its shape is read. A template string
 // (`h${level}`) is always an element, but which one is unknown, so it is
 // unresolved too. A choice (`asChild ? Slot : "button"`, `a ?? "div"`) reads
 // each arm by the same rule: all components, a component by name; one
 // element on every arm, that element; anything else, unresolved.
-function tagBindingOf(ts, initializer) {
+function tagBindingOf(ts, initializer, scope) {
   if (!initializer) return undefined
   const expr = stripTypeWrappers(ts, initializer)
   if (!expr) return undefined
+  if (isPropValue(ts, expr, scope)) return null
   const literal = stringLiteralOf(ts, expr)
   if (literal !== undefined) return literal
   const arms = ts.isConditionalExpression(expr)
@@ -368,7 +400,7 @@ function tagBindingOf(ts, initializer) {
       ? [expr.left, expr.right]
       : null
   if (!arms) return isComponentShaped(ts, expr) ? undefined : null
-  const values = arms.map(arm => tagBindingOf(ts, arm))
+  const values = arms.map(arm => tagBindingOf(ts, arm, scope))
   if (values.every(value => value === undefined)) return undefined
   if (
     values.every(value => typeof value === "string") &&
@@ -396,15 +428,21 @@ function shadow(scope, names) {
   for (const name of names) {
     scope.props.delete(name)
     scope.tags.delete(name)
+    scope.propObjects.delete(name)
   }
 }
 
 // One `{a: b = "x"}` destructuring pattern into the scope: `b` renders prop
-// `a`, and when it is used as a tag, its default says which element.
+// `a`. Used as a tag, a prop holds whatever the caller passes, so it is
+// unresolved — unless a string literal default names the element
+// (`as: Tag = "div"`), the one value the component itself decides. A
+// `...rest` of the props holds props too (`rest.as`).
 function addBindingPattern(ts, pattern, scope, { fromProps }) {
   for (const element of pattern.elements) {
     if (element.dotDotDotToken || !ts.isIdentifier(element.name)) {
       shadow(scope, boundNames(ts, element.name))
+      if (fromProps && element.dotDotDotToken && ts.isIdentifier(element.name))
+        scope.propObjects.add(element.name.text)
       continue
     }
     const local = element.name.text
@@ -419,8 +457,10 @@ function addBindingPattern(ts, pattern, scope, { fromProps }) {
       if (prop !== undefined) scope.props.set(local, prop)
       else scope.props.delete(local)
     } else scope.props.delete(local)
-    const tag = tagBindingOf(ts, element.initializer)
-    if (tag !== undefined) scope.tags.set(local, tag)
+    scope.propObjects.delete(local)
+    const tag = tagBindingOf(ts, element.initializer, scope)
+    if (fromProps) scope.tags.set(local, typeof tag === "string" ? tag : null)
+    else if (tag !== undefined) scope.tags.set(local, tag)
     else scope.tags.delete(local)
   }
 }
@@ -465,7 +505,7 @@ function pathTo(ts, root, target) {
 // What one statement list's own declarations bind (a block, a `case`), in
 // source order. A `const` says what its name stands for; every other
 // declaration shadows the name.
-function addBlockDeclarations(ts, statements, scope, propsName) {
+function addBlockDeclarations(ts, statements, scope) {
   for (const statement of statements) {
     if (
       ts.isFunctionDeclaration(statement) ||
@@ -483,9 +523,9 @@ function addBlockDeclarations(ts, statements, scope, propsName) {
     }
     for (const declaration of list.declarations) {
       if (ts.isObjectBindingPattern(declaration.name)) {
-        const init = unwrapParens(ts, declaration.initializer)
+        const init = stripTypeWrappers(ts, declaration.initializer)
         const fromProps = Boolean(
-          propsName && init && ts.isIdentifier(init) && init.text === propsName,
+          init && ts.isIdentifier(init) && scope.propObjects.has(init.text),
         )
         addBindingPattern(ts, declaration.name, scope, { fromProps })
         continue
@@ -495,8 +535,14 @@ function addBlockDeclarations(ts, statements, scope, propsName) {
         continue
       }
       const name = declaration.name.text
+      const init = stripTypeWrappers(ts, declaration.initializer)
+      const aliasesProps = Boolean(
+        init && ts.isIdentifier(init) && scope.propObjects.has(init.text),
+      )
+      const tag = tagBindingOf(ts, declaration.initializer, scope)
       scope.props.delete(name)
-      const tag = tagBindingOf(ts, declaration.initializer)
+      scope.propObjects.delete(name)
+      if (aliasesProps) scope.propObjects.add(name)
       if (tag !== undefined) scope.tags.set(name, tag)
       else scope.tags.delete(name)
     }
@@ -511,6 +557,9 @@ function addBlockDeclarations(ts, statements, scope, propsName) {
 //     local name the author chose for it is not one (issue #132).
 //   `tags` — a capitalized local -> the DOM element it holds, or `null` when
 //     it may hold more than one thing (see `tagBindingOf`).
+//   `propObjects` — the names that hold the props object itself: the props
+//     parameter, a `...rest` of it, a `const` alias of either. A member of
+//     one is a prop (`isPropValue`).
 //
 // One rule, JavaScript's own: a name means what the INNERMOST declaration
 // visible at `candidate` says. So the scope is built outward-in along the
@@ -520,7 +569,7 @@ function addBlockDeclarations(ts, statements, scope, propsName) {
 // `const` (or a props destructuring) says what a name stands for; any other
 // binding of it shadows what an outer scope said.
 function buildScope(ts, fn, sourceFile, candidate) {
-  const scope = { props: new Map(), tags: new Map() }
+  const scope = { props: new Map(), tags: new Map(), propObjects: new Set() }
 
   for (const statement of sourceFile.statements) {
     if (!ts.isVariableStatement(statement)) continue
@@ -539,6 +588,8 @@ function buildScope(ts, fn, sourceFile, candidate) {
     addBindingPattern(ts, propsParam.name, scope, { fromProps: true })
   else if (propsParam) shadow(scope, boundNames(ts, propsParam.name))
   for (const param of rest) shadow(scope, boundNames(ts, param.name))
+  if (propsName && !rest.some(p => boundNames(ts, p.name).includes(propsName)))
+    scope.propObjects.add(propsName)
 
   if (!ts.isBlock(fn.body)) return scope
 
@@ -549,10 +600,10 @@ function buildScope(ts, fn, sourceFile, candidate) {
   const path = candidate ? pathTo(ts, fn.body, candidate) : [fn.body]
   for (const node of path) {
     if (ts.isBlock(node) || ts.isCaseClause(node) || ts.isDefaultClause(node))
-      addBlockDeclarations(ts, node.statements, scope, propsName)
+      addBlockDeclarations(ts, node.statements, scope)
     else if (ts.isCaseBlock(node))
       for (const clause of node.clauses)
-        addBlockDeclarations(ts, clause.statements, scope, propsName)
+        addBlockDeclarations(ts, clause.statements, scope)
     else if (
       (ts.isForStatement(node) ||
         ts.isForOfStatement(node) ||
