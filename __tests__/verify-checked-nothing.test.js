@@ -9,7 +9,13 @@
  * a configured provider with no snapshot, and a blank `--fail-below`.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 
@@ -18,9 +24,11 @@ import { runContracts } from "../src/cli/commands/contracts.mjs"
 import { runVerify } from "../src/cli/commands/verify.mjs"
 import { resolveRunConfig } from "../src/core/config.mjs"
 import {
+  extractComponents,
   loadTypeScript,
   resolveTypeScript,
 } from "../src/sources/react/extract.mjs"
+import { extractJsxComponents } from "../src/sources/react/jsx.mjs"
 import { createSyntheticProject } from "./helpers/synthetic-project.mjs"
 
 function capture() {
@@ -235,6 +243,46 @@ describe("verify fails when it checked nothing (#130)", () => {
         /FAIL {2}components not checked: typescript 7\.0\.2 is outside the supported range/,
       )
       expect(stdout).toMatch(/FAIL {2}anatomy not checked: typescript 7\.0\.2/)
+    })
+
+    it("does not skip either extractor on an empty file list, whatever typescript is", () => {
+      project = createSyntheticProject()
+      installProjectTypeScript(project.root, "7.0.2")
+      const components = extractComponents([], { root: project.root })
+      expect(components.skipped).toBe(false)
+      expect(components.ok).toBe(true)
+      expect(components.components).toEqual([])
+      const anatomy = extractJsxComponents([], { root: project.root })
+      expect(anatomy.skipped).toBe(false)
+      expect(anatomy.ok).toBe(true)
+      expect(anatomy.components).toEqual([])
+      // The same with no typescript the engine can find at all.
+      const none = { root: project.root, tsModuleName: "no-such-typescript" }
+      expect(extractComponents([], none).skipped).toBe(false)
+      expect(extractJsxComponents([], none).skipped).toBe(false)
+    })
+
+    it("does not fail verify on a typescript skip when there is no component file", async () => {
+      project = createSyntheticProject({
+        rules: { "components/enum-values-mismatch": "off" },
+      })
+      installProjectTypeScript(project.root, "7.0.2")
+      const componentsDir = join(
+        project.root,
+        project.config.paths.componentsDir,
+      )
+      for (const entry of readdirSync(componentsDir, { recursive: true }))
+        if (String(entry).endsWith(".tsx"))
+          rmSync(join(componentsDir, String(entry)))
+      const { stdout } = await run(
+        runVerify,
+        project.root,
+        ["--json"],
+        project.configPath,
+      )
+      const surfaces = JSON.parse(stdout).unchecked.map(u => u.surface)
+      expect(surfaces).not.toContain("components")
+      expect(surfaces).not.toContain("anatomy")
     })
   })
 

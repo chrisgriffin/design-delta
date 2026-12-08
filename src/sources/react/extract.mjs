@@ -1059,6 +1059,19 @@ export function extractComponents(
   files,
   { ts: injectedTs, tsModuleName, fs = defaultFs, root, onProgress } = {},
 ) {
+  // No file means nothing to parse, so `typescript` is never needed: a
+  // missing or unsupported install is not a skip here (a tokens-only
+  // project, or `--staged` with no component file staged).
+  if (files.length === 0) {
+    onProgress?.done?.("components", "0 component(s)")
+    return {
+      ok: true,
+      skipped: false,
+      components: [],
+      unreadableProps: [],
+      diagnostics: [],
+    }
+  }
   const loaded = resolveTypeScript({ ts: injectedTs, tsModuleName, root })
   const { ts } = loaded
   if (!ts) {

@@ -979,6 +979,12 @@ export function extractJsxComponents(
   files,
   { ts: injectedTs, tsModuleName, fs = defaultFs, root, onProgress } = {},
 ) {
+  // No file, nothing to parse: `typescript` is never needed, so its absence
+  // is not a skip (same rule as `extractComponents`).
+  if (files.length === 0) {
+    onProgress?.done?.("anatomy", "0 component(s)")
+    return { ok: true, skipped: false, components: [], diagnostics: [] }
+  }
   const loaded = resolveTypeScript({
     ts: injectedTs,
     tsModuleName,

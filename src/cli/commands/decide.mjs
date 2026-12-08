@@ -485,7 +485,14 @@ export async function runDecide(cmdArgv, ctx) {
 
   if (opts.noServe) {
     const target = opts.out ? String(opts.out) : join(reportDir, PAGE_FILE)
-    const targetAbs = opts.out ? resolve(target) : join(root, target)
+    // `--out` is typed on the command line, so it resolves against the
+    // working directory; `paths.reportDir` against the config's folder,
+    // unless it is already absolute.
+    const targetAbs = opts.out
+      ? resolve(target)
+      : isAbsolute(target)
+        ? target
+        : join(root, target)
     try {
       mkdirSync(dirname(targetAbs), { recursive: true })
       writeFileSync(targetAbs, page("static"))
