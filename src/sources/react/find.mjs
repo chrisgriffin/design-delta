@@ -223,9 +223,10 @@ const squash = text => text.toLowerCase().replace(/[^a-z0-9]/g, "")
  * component, reached under two names, and is reported once (the first way it
  * is exported).
  *
- * @returns {Array<{fn: object, propsTypeNode: object|null, name: string|undefined, isDefault: boolean, namedExport: boolean}>}
+ * @returns {Array<{fn: object, propsTypeNode: object|null, name: string|undefined, localName: string|undefined, aliases: Set<string>}>}
  *   `name` is the exported identifier for a named export and the declaration's
- *   own name for a default one (undefined when anonymous)
+ *   own name for a default one (undefined when anonymous); `aliases` holds
+ *   every name the module exports it under, `default` included
  */
 function findExportedComponents(ts, sourceFile) {
   const declarations = localDeclarations(ts, sourceFile)
@@ -244,7 +245,6 @@ function findExportedComponents(ts, sourceFile) {
       // Reached again under another name: keep the first entry, but let the
       // component answer to every name it is exported under.
       existing.aliases.add(entry.exportName)
-      if (entry.isDefault) existing.isDefault = true
       continue
     }
     byFn.set(resolved.fn, {
@@ -252,8 +252,6 @@ function findExportedComponents(ts, sourceFile) {
       propsTypeNode: resolved.propsTypeNode,
       name,
       localName: resolved.localName,
-      isDefault: entry.isDefault,
-      namedExport: !entry.isDefault,
       aliases: new Set([entry.exportName]),
     })
   }
@@ -275,32 +273,25 @@ export function findComponent(ts, sourceFile, { title, fileName } = {}) {
   const candidates = findExportedComponents(ts, sourceFile)
   if (candidates.length === 0) return null
 
-  const pick = candidate => {
-    if (!candidate) return null
-    // Under a title, the census reports the component by that title whenever
-    // the file exports it as one — `export { ButtonImpl as Button }` is
-    // `Button`.
-    const name =
-      title && (candidate.aliases.has(title) || candidate.localName === title)
-        ? title
-        : candidate.name
-    return {
-      fn: candidate.fn,
-      propsTypeNode: candidate.propsTypeNode,
-      name,
-      namedExport:
-        candidate.namedExport || Boolean(title && candidate.aliases.has(title)),
-    }
-  }
-  const defaultExport = candidates.find(candidate => candidate.isDefault)
+  // One rule for every choice below: a component is chosen by a name the
+  // module exports, and is reported by that export. A declaration's local
+  // name is never an export (`export { Select as Root }` exports Root, not
+  // Select); it names the component only through `default`, which hands the
+  // importer no name of its own.
+  const pick = (candidate, exportName) => ({
+    fn: candidate.fn,
+    propsTypeNode: candidate.propsTypeNode,
+    name: exportName === "default" ? candidate.localName : exportName,
+    namedExport: exportName !== "default",
+  })
+  const exportedAs = name =>
+    candidates.find(candidate => candidate.aliases.has(name))
 
   if (title) {
-    const titled = candidates.find(
-      candidate =>
-        candidate.aliases.has(title) || candidate.localName === title,
-    )
-    if (titled) return pick(titled)
-    return defaultExport ? pick(defaultExport) : null
+    const titled = exportedAs(title)
+    if (titled) return pick(titled, title)
+    const defaultExport = exportedAs("default")
+    return defaultExport ? pick(defaultExport, "default") : null
   }
 
   const base = fileName
@@ -310,14 +301,16 @@ export function findComponent(ts, sourceFile, { title, fileName } = {}) {
           .replace(/\.[^.]+$/, ""),
       )
     : null
-  const byBasename =
-    base &&
-    candidates.find(
-      candidate =>
-        (candidate.name && squash(candidate.name) === base) ||
-        [...candidate.aliases].some(alias => squash(alias) === base),
-    )
-  return pick(byBasename || defaultExport || candidates[0])
+  if (base)
+    for (const candidate of candidates)
+      for (const exportName of candidate.aliases) {
+        const name = exportName === "default" ? candidate.localName : exportName
+        if (name && squash(name) === base) return pick(candidate, exportName)
+      }
+  const defaultExport = exportedAs("default")
+  if (defaultExport) return pick(defaultExport, "default")
+  const [first] = candidates
+  return pick(first, first.aliases.values().next().value)
 }
 
 /**

@@ -390,3 +390,90 @@ describe("issue #131 — the case rule reads only the name an importer receives"
     }
   })
 })
+
+describe("issue #131 — a component is chosen and named only by what the module exports", () => {
+  // A declaration's local name is never an export: the census names a
+  // component by the export it was found through, and reports a named export
+  // only when that export is a named one, so a binding imports what exists.
+  const cases = [
+    {
+      why: "a local name exported under another name is not the title",
+      file: "local-renamed.tsx",
+      title: "Select",
+      miss: /\(it exports Root, Item\)$/,
+    },
+    {
+      why: "the renamed export is found by its exported name",
+      file: "local-renamed.tsx",
+      title: "Root",
+      name: "Root",
+      namedExport: true,
+      tag: "select",
+      props: { label: { type: "string", required: true } },
+    },
+    {
+      why: "with no title, the first export is reported by its exported name",
+      file: "local-renamed.tsx",
+      title: undefined,
+      name: "Root",
+      namedExport: true,
+      tag: "select",
+      props: { label: { type: "string", required: true } },
+    },
+    {
+      why: "the export named for the title wins over a local of that name",
+      file: "local-shadowed.tsx",
+      title: "Button",
+      name: "Button",
+      namedExport: true,
+      tag: "a",
+      props: { other: { type: "number", required: true } },
+    },
+    {
+      why: "a local name reached through default is a default import",
+      file: "local-default-and-alias.tsx",
+      title: "Select",
+      name: "Select",
+      namedExport: false,
+      tag: "select",
+      props: { label: { type: "string", required: true } },
+    },
+    {
+      why: "the same function reached through its named alias is a named import",
+      file: "local-default-and-alias.tsx",
+      title: "Root",
+      name: "Root",
+      namedExport: true,
+      tag: "select",
+      props: { label: { type: "string", required: true } },
+    },
+    {
+      why: "with no title and no basename match, default is a default import",
+      file: "local-default-and-alias.tsx",
+      title: undefined,
+      name: "Select",
+      namedExport: false,
+      tag: "select",
+      props: { label: { type: "string", required: true } },
+    },
+  ]
+
+  it.each(cases)("$file, title $title: $why", c => {
+    const file = fixture(c.file)
+    const props = extractComponent(file, { title: c.title })
+    if (c.miss) {
+      const tree = extractJsxComponent(file, { title: c.title })
+      for (const result of [props, tree]) {
+        expect(result.diagnostics.map(d => d.code)).toEqual([
+          "no-component-found",
+        ])
+        expect(result.diagnostics[0].message).toMatch(c.miss)
+      }
+      return
+    }
+    expect(propsOf(props)).toEqual(c.props)
+    expect(props.component.name).toBe(c.name)
+    expect(props.component.namedExport).toBe(c.namedExport)
+    expect(rootTag(file, c.title)).toBe(c.tag)
+  })
+})
