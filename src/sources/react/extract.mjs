@@ -85,10 +85,24 @@ const requireFromHere = createRequire(import.meta.url)
  * (pointing at a module name that cannot possibly resolve) without needing to
  * actually uninstall the real dependency.
  *
+ * With a `root`, the PROJECT's own install is tried first (issue #130): the
+ * engine reads the project's types, so it has to read them with the
+ * project's compiler. Resolving only from the engine's own install meant an
+ * `npx` or global run found no compiler at all, or a different major than
+ * the project builds with. The engine's own install is the fallback.
+ *
  * @param {string} [moduleName]
+ * @param {{root?: string}} [options]
  * @returns {object|null}
  */
-export function loadTypeScript(moduleName = "typescript") {
+export function loadTypeScript(moduleName = "typescript", { root } = {}) {
+  if (root) {
+    try {
+      return createRequire(join(root, "package.json"))(moduleName)
+    } catch {
+      // Not in the project: fall through to the engine's own install.
+    }
+  }
   try {
     return requireFromHere(moduleName)
   } catch {
@@ -96,8 +110,60 @@ export function loadTypeScript(moduleName = "typescript") {
   }
 }
 
-const TYPESCRIPT_MISSING_MESSAGE =
-  'install typescript to run the components check (it is an optional peer dependency — "npm install --save-dev typescript")'
+// The majors the engine's `peerDependencies` range admits, read from its own
+// package.json so the range has one home. `null` when the range is not the
+// `>=A... <B...` form, which admits any version rather than guess.
+function supportedMajors() {
+  try {
+    const range = requireFromHere("../../../package.json").peerDependencies
+      ?.typescript
+    const match = /^>=\s*(\d+)[^<]*<\s*(\d+)/.exec(range || "")
+    if (!match) return null
+    return { range, min: Number(match[1]), below: Number(match[2]) }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The compiler this run reads types with, or why there is none (issue #130).
+ * A `typescript` whose major falls outside the engine's peer range is not
+ * used: TypeScript 7 loads, then fails on every file, and every contract read
+ * as "no component found". It is a stated skip instead, which `verify`
+ * fails on.
+ *
+ * @param {{ts?: object, tsModuleName?: string, root?: string, surface?: string}} [options]
+ * @returns {{ts: object} | {ts: null, code: string, message: string}}
+ */
+export function resolveTypeScript({
+  ts: injectedTs,
+  tsModuleName,
+  root,
+  surface = "components",
+} = {}) {
+  if (injectedTs) return { ts: injectedTs }
+  const ts = loadTypeScript(tsModuleName, { root })
+  if (!ts)
+    return {
+      ts: null,
+      code: "typescript-not-installed",
+      message: `install typescript to run the ${surface} check (it is an optional peer dependency — "npm install --save-dev typescript")`,
+    }
+  const supported = supportedMajors()
+  const major = Number.parseInt(String(ts.version), 10)
+  if (
+    supported &&
+    (!Number.isInteger(major) ||
+      major < supported.min ||
+      major >= supported.below)
+  )
+    return {
+      ts: null,
+      code: "typescript-unsupported-version",
+      message: `typescript ${ts.version} is outside the supported range ${supported.range}, so the ${surface} check did not run — install a typescript in that range in the project`,
+    }
+  return { ts }
+}
 
 // Read `baseUrl`/`paths` out of the project's own tsconfig.
 //
@@ -792,19 +858,14 @@ export function extractComponent(
   { ts: injectedTs, tsModuleName, fs = defaultFs, label, root } = {},
 ) {
   const file = label || filePath
-  const ts = injectedTs || loadTypeScript(tsModuleName)
+  const loaded = resolveTypeScript({ ts: injectedTs, tsModuleName, root })
+  const { ts } = loaded
 
   if (!ts) {
     return {
       ok: false,
       component: null,
-      diagnostics: [
-        {
-          code: "typescript-not-installed",
-          file,
-          message: TYPESCRIPT_MISSING_MESSAGE,
-        },
-      ],
+      diagnostics: [{ code: loaded.code, file, message: loaded.message }],
     }
   }
 
@@ -998,20 +1059,29 @@ export function extractComponents(
   files,
   { ts: injectedTs, tsModuleName, fs = defaultFs, root, onProgress } = {},
 ) {
-  const ts = injectedTs || loadTypeScript(tsModuleName)
+  // No file means nothing to parse, so `typescript` is never needed: a
+  // missing or unsupported install is not a skip here (a tokens-only
+  // project, or `--staged` with no component file staged).
+  if (files.length === 0) {
+    onProgress?.done?.("components", "0 component(s)")
+    return {
+      ok: true,
+      skipped: false,
+      components: [],
+      unreadableProps: [],
+      diagnostics: [],
+    }
+  }
+  const loaded = resolveTypeScript({ ts: injectedTs, tsModuleName, root })
+  const { ts } = loaded
   if (!ts) {
-    onProgress?.skip?.("components", TYPESCRIPT_MISSING_MESSAGE)
+    onProgress?.skip?.("components", loaded.message)
     return {
       ok: false,
       skipped: true,
       components: [],
       unreadableProps: [],
-      diagnostics: [
-        {
-          code: "typescript-not-installed",
-          message: TYPESCRIPT_MISSING_MESSAGE,
-        },
-      ],
+      diagnostics: [{ code: loaded.code, message: loaded.message }],
     }
   }
 

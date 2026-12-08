@@ -55,7 +55,7 @@ export function runMcp(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta mcp: ${error}\n`)
     return 1
@@ -63,7 +63,7 @@ export function runMcp(cmdArgv, ctx) {
 
   const server = createMcpServer({
     config,
-    root: process.cwd(),
+    root,
     packageVersion: packageVersion(),
     globalOpts,
   })

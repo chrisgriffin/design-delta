@@ -62,13 +62,12 @@ export async function runMovers(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta movers: ${error}\n`)
     return 1
   }
 
-  const root = process.cwd()
   const { stateFile } = resolvePaths(config)
   const stateAbs = join(root, stateFile)
 

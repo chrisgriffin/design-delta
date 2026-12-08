@@ -280,9 +280,10 @@ the gate**: it fails only an invalid contract, so a new `error` merges green.
 Wire it anyway, since it holds every contract valid, but say outright that it
 guards no drift, and make that the first line of the report's Gate section.
 If even `none`
-fails, `contracts.ok` is `false`: fix that contract through the authoring
-skill before wiring anything, since a gate that is red on the day it lands
-is a gate someone turns off.
+fails, `contracts.ok` is `false` or `unchecked` is not empty: fix that
+contract through the authoring skill, or the cause each `unchecked` entry
+names, before wiring anything, since a gate that is red on the day it lands
+is a gate someone turns off. Never add `--allow-skipped` to get it green.
 
 Never pick a stricter level than the one that passed, and never change a
 rule, an exemption or the config to make a stricter one pass.

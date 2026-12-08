@@ -81,7 +81,7 @@ export async function runLint(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta lint: ${error}\n`)
     return 1
@@ -109,7 +109,6 @@ export async function runLint(cmdArgv, ctx) {
     return 1
   }
 
-  const root = process.cwd()
   const findings = []
   const diagnostics = []
 

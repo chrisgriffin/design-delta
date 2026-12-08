@@ -435,7 +435,7 @@ export async function runAudit(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta audit: ${error}\n`)
     return 1
@@ -465,7 +465,6 @@ export async function runAudit(cmdArgv, ctx) {
     return 1
   }
 
-  const root = process.cwd()
   const scopes = resolveScopes(opts)
 
   // `--staged` — see the module docblock. A `null` scope means "everything",
@@ -607,13 +606,21 @@ export async function runAudit(cmdArgv, ctx) {
     }
   }
 
+  // A configured provider whose snapshot is not there compared nothing on the
+  // design side. That is said, as a diagnostic and a skip, never left to read
+  // as a design side with no drift (issue #130).
+  const missingSnapshot = (file, flag) =>
+    `no ${file} under ${snapshotDir}: the "${configuredProviderName}" provider is configured, so the design side was not compared — run \`design-delta gather${flag}\` then \`design-delta ingest${flag}\` to write it`
   let designSnapshotResult = { present: false, snapshot: null }
+  let designSnapshotMissing = null
   if (needsDesignComponents && designProvider) {
     designSnapshotResult = readDesignSnapshot(
       join(root, snapshotDir, "design-components.json"),
       designProvider.validateDesignComponents,
     )
     designReason = designReason || designSnapshotResult.reason
+    if (!designSnapshotResult.present)
+      designSnapshotMissing = missingSnapshot("design-components.json", "")
   }
   // The provider's private components (issue #460) are censused — a
   // contract may still address one, and prop parity still runs — but flagged
@@ -683,12 +690,18 @@ export async function runAudit(cmdArgv, ctx) {
 
   let designTokenSnapshotResult = { present: false, snapshot: null }
   let designTokensReason
+  let designTokenSnapshotMissing = null
   if (scopes.tokens && designProvider) {
     designTokenSnapshotResult = readDesignSnapshot(
       join(root, snapshotDir, "design-tokens.json"),
       designProvider.validateDesignTokens,
     )
     designTokensReason = designTokenSnapshotResult.reason
+    if (!designTokenSnapshotResult.present)
+      designTokenSnapshotMissing = missingSnapshot(
+        "design-tokens.json",
+        " --tokens",
+      )
   }
   // A snapshot normalized by an engine older than the provider's
   // `normalizationSince` for that snapshot (issue #458): its stored values
@@ -1069,9 +1082,13 @@ export async function runAudit(cmdArgv, ctx) {
     ...(scopes.anatomy && jsxCensus.skipped
       ? { anatomy: jsxCensus.diagnostics[0]?.message }
       : {}),
-    ...(designReason ? { design: designReason } : {}),
+    ...(designReason || designSnapshotMissing
+      ? { design: designReason || designSnapshotMissing }
+      : {}),
     ...(designBindingsSkipped ? { designBindings: designBindingsSkipped } : {}),
-    ...(designTokensReason ? { designTokens: designTokensReason } : {}),
+    ...(designTokensReason || designTokenSnapshotMissing
+      ? { designTokens: designTokensReason || designTokenSnapshotMissing }
+      : {}),
     ...(designAnatomyReason ? { designAnatomy: designAnatomyReason } : {}),
     ...Object.fromEntries(
       [...stagedSkipped].map(ruleId => [ruleId, STAGED_SKIP_REASON]),
@@ -1216,6 +1233,24 @@ export async function runAudit(cmdArgv, ctx) {
                   file: globalOpts.config || DEFAULT_CONFIG_PATH,
                   message: designReason,
                 },
+          ]
+        : []),
+      ...(designSnapshotMissing && !designReason
+        ? [
+            {
+              code: "design-snapshot-missing",
+              file: join(snapshotDir, "design-components.json"),
+              message: designSnapshotMissing,
+            },
+          ]
+        : []),
+      ...(designTokenSnapshotMissing
+        ? [
+            {
+              code: "design-token-snapshot-missing",
+              file: join(snapshotDir, "design-tokens.json"),
+              message: designTokenSnapshotMissing,
+            },
           ]
         : []),
       ...(designOptionsReason

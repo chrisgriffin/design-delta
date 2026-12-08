@@ -348,7 +348,10 @@ describe("core/config — resolveRunConfig (the CLI's shared config step)", () =
     const cwd = process.cwd()
     process.chdir(dir)
     try {
-      expect(resolveRunConfig(undefined)).toEqual({ config: {} })
+      expect(resolveRunConfig(undefined)).toEqual({
+        config: {},
+        root: process.cwd(),
+      })
     } finally {
       process.chdir(cwd)
       rmSync(dir, { recursive: true, force: true })

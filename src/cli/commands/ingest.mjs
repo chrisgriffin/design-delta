@@ -263,14 +263,14 @@ function carryForwardBindings(root, config, provider, components) {
 // Component path (ADR-003 Phase 5.1) — one raw file per addressed FILE KEY,
 // every entry kept (no dedup: two different nodes are two different
 // components, even when a raw file is malformed the same way twice).
-function ingestComponents(root, rawPaths, provider, config) {
+function ingestComponents(cwd, root, rawPaths, provider, config) {
   const components = []
   const skipped = []
   const ingested = []
   let filesIngested = 0
 
   for (const rawPath of rawPaths) {
-    const { envelope, error: readError } = readEnvelope(root, rawPath)
+    const { envelope, error: readError } = readEnvelope(cwd, rawPath)
     if (readError) {
       skipped.push({ file: rawPath, reason: readError })
       continue
@@ -415,7 +415,7 @@ function ingestTokens(root, rawPaths, provider) {
 // layer tree costs no extra gather target; the per-file shape carries an
 // already-walked answer instead, so it merges `usedVars`/`variantCombinations`
 // and leaves `layers` to whatever an earlier gather recorded.
-function ingestBindings(root, rawPaths, provider, config) {
+function ingestBindings(cwd, root, rawPaths, provider, config) {
   const { snapshot, error } = readComponentsSnapshot(root, config)
   if (error) {
     // The other half of issue #418's guard: this gather covers only the
@@ -477,7 +477,7 @@ function ingestBindings(root, rawPaths, provider, config) {
   }
 
   for (const rawPath of [...rawPaths].sort(compareStrings)) {
-    const { envelope, error: readError } = readEnvelope(root, rawPath)
+    const { envelope, error: readError } = readEnvelope(cwd, rawPath)
     if (readError) {
       skipped.push({ file: rawPath, reason: readError })
       continue
@@ -579,7 +579,7 @@ export async function runIngest(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta ingest: ${error}\n`)
     return 1
@@ -592,12 +592,15 @@ export async function runIngest(cmdArgv, ctx) {
   }
   const { provider } = loaded
 
-  const root = process.cwd()
+  // Raw files are typed on the command line, so they resolve against the
+  // working directory; the snapshot is a `paths.*` value, read and written
+  // under the config's folder (issue #130).
+  const cwd = process.cwd()
   const ingested = opts.bindings
-    ? ingestBindings(root, rawPaths, provider, config)
+    ? ingestBindings(cwd, root, rawPaths, provider, config)
     : opts.tokens
-      ? ingestTokens(root, rawPaths, provider)
-      : ingestComponents(root, rawPaths, provider, config)
+      ? ingestTokens(cwd, rawPaths, provider)
+      : ingestComponents(cwd, root, rawPaths, provider, config)
 
   // A partial gather this command structurally cannot complete (issue #418):
   // nothing is written, so the previous snapshot survives intact.

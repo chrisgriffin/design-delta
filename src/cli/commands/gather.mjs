@@ -40,9 +40,10 @@
  * plan's one consumer is an agent, not a person reading a terminal.
  */
 
-import { join } from "node:path"
+import { resolve } from "node:path"
 
 import { resolveConfig, resolveRunConfig } from "../../core/config.mjs"
+import { toPosixRelative } from "../../core/paths.mjs"
 import { loadContracts } from "../../spec/contracts.mjs"
 import { loadProvider } from "../../providers/index.mjs"
 import { parseFlags } from "../flags.mjs"
@@ -68,7 +69,7 @@ export async function runGather(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta gather: ${error}\n`)
     return 1
@@ -81,10 +82,16 @@ export async function runGather(cmdArgv, ctx) {
   }
   const { provider } = loaded
 
-  const root = process.cwd()
   const contractsResult = loadContracts(config, { root, onProgress: bus })
   const { paths } = resolveConfig(config)
-  const rawDir = join(paths.snapshotDir, "raw")
+  // The plan names where to save each raw file, and `ingest` reads that
+  // path from the working directory, so it is written relative to the working
+  // directory; it sits under `paths.snapshotDir`, which resolves from the
+  // config's folder (issue #130). The same label as before when both agree.
+  const rawDir = toPosixRelative(
+    process.cwd(),
+    resolve(root, paths.snapshotDir, "raw"),
+  )
 
   // `design.files` (issue #413): config-listed files JOIN the contract-
   // derived scope — additive, never a replacement, so ADR-003's orphan-proof
