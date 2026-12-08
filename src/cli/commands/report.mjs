@@ -135,7 +135,7 @@ export async function runReport(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta report: ${error}\n`)
     return 1
@@ -205,7 +205,6 @@ export async function runReport(cmdArgv, ctx) {
       : { generatedAt: formatTimestamp(reportConfig.timeZone || "UTC") }),
   }
 
-  const root = process.cwd()
   const written = []
 
   for (const name of requested) {
@@ -218,7 +217,11 @@ export async function runReport(cmdArgv, ctx) {
     }
 
     const target = opts.out ? String(opts.out) : join(reportDir, format.file)
-    const absolute = isAbsolute(target) ? target : join(root, target)
+    // `--out` is typed on the command line, so it resolves against the
+    // working directory; `paths.reportDir` against the config's folder.
+    const absolute = isAbsolute(target)
+      ? target
+      : join(opts.out ? process.cwd() : root, target)
     try {
       mkdirSync(dirname(absolute), { recursive: true })
       writeFileSync(absolute, `${body}\n`)

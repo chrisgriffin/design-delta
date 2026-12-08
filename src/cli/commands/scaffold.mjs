@@ -381,6 +381,7 @@ function draftContractForComponent({
   // what the census read rather than refuse to guess (issue #431).
   const jsxResult = extractJsxComponent(absFile, {
     label: component.file,
+    root,
     title,
   })
   const jsxComponent = jsxResult.ok ? jsxResult.component : null
@@ -598,13 +599,11 @@ export async function runScaffold(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta scaffold: ${error}\n`)
     return 1
   }
-
-  const root = process.cwd()
 
   // Built once per run (issue #261) — see `buildTokenBindingResolver`. A
   // missing/invalid `tokens.json` degrades to zero matches for every var,

@@ -405,7 +405,7 @@ export async function runDecide(cmdArgv, ctx) {
   if (!Number.isInteger(port) || port < 0 || port > 65535)
     return fail(`--port must be a port number, got "${opts.port}"`)
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) return fail(error)
 
   const audit = await capture(runAudit, ["--json"], ctx)
@@ -413,11 +413,14 @@ export async function runDecide(cmdArgv, ctx) {
   const lint = await capture(runLint, ["--json"], ctx)
   if (!lint) return fail("lint produced no readable result")
 
-  const root = process.cwd()
-  const resolve = path => (isAbsolute(path) ? path : join(root, path))
+  // A path typed on the command line resolves against the working directory;
+  // a `paths.*` value against the config file's folder (issue #130).
+  const resolve = path => (isAbsolute(path) ? path : join(process.cwd(), path))
   const { decisionsFile: decisionsLabel, reportDir } = resolvePaths(config)
   const configLabel = globalOpts.config ?? DEFAULT_CONFIG_PATH
-  const decisionsPath = resolve(decisionsLabel)
+  const decisionsPath = isAbsolute(decisionsLabel)
+    ? decisionsLabel
+    : join(root, decisionsLabel)
   const read = readDecisionsFile(decisionsPath)
   if (read.error) return fail(read.error)
 
@@ -482,9 +485,17 @@ export async function runDecide(cmdArgv, ctx) {
 
   if (opts.noServe) {
     const target = opts.out ? String(opts.out) : join(reportDir, PAGE_FILE)
+    // `--out` is typed on the command line, so it resolves against the
+    // working directory; `paths.reportDir` against the config's folder,
+    // unless it is already absolute.
+    const targetAbs = opts.out
+      ? resolve(target)
+      : isAbsolute(target)
+        ? target
+        : join(root, target)
     try {
-      mkdirSync(dirname(resolve(target)), { recursive: true })
-      writeFileSync(resolve(target), page("static"))
+      mkdirSync(dirname(targetAbs), { recursive: true })
+      writeFileSync(targetAbs, page("static"))
     } catch (err) {
       return fail(`could not write ${target}: ${err.message}`)
     }

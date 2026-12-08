@@ -72,7 +72,8 @@ the checkers, resolve each finding's severity against the project's config, and
 print the result. `verify` is `audit` composed into a CI gate — it also runs the
 `lint` pass to compute the run's health score, and it exits non-zero on an
 invalid contract, on a finding at or above `--fail-on`'s threshold (`error` by
-default), or on a score below `--fail-below` when that is given. `report` writes
+default), on a score below `--fail-below` when that is given, or on a run that
+checked nothing: no contract loaded, or a configured surface skipped. `report` writes
 the same findings out as markdown, SARIF or a PR comment.
 
 The design side takes an extra step, because the engine has no agent inside it

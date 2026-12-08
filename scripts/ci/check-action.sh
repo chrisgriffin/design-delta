@@ -109,12 +109,24 @@ if ! grep -q '"version": "2.1.0"' drift-report.sarif; then
 fi
 echo "OK    drift-report.sarif written"
 
+# A vacuous config loads no contract, so verify checked nothing and must say
+# so by failing (issue #130); `--allow-skipped` is the one way past it.
 echo "==> design-delta ${VERIFY_CMD[*]} (action.yml's verify step)"
-if ! npx --yes design-delta "${VERIFY_CMD[@]}"; then
-  echo "::error::verify exited non-zero against a vacuous config" >&2
+if VERIFY_OUT="$(npx --yes design-delta "${VERIFY_CMD[@]}")"; then
+  echo "::error::verify exited 0 against a vacuous config that loads no contract" >&2
   exit 1
 fi
-echo "OK    verify passed"
+if ! printf '%s\n' "$VERIFY_OUT" | grep -q "contracts not checked: no contract loaded"; then
+  echo "::error::verify failed on a vacuous config without naming the missing contracts" >&2
+  printf '%s\n' "$VERIFY_OUT" >&2
+  exit 1
+fi
+echo "OK    verify failed, naming that no contract loaded"
+if ! npx --yes design-delta "${VERIFY_CMD[@]}" --allow-skipped; then
+  echo "::error::verify --allow-skipped exited non-zero against a vacuous config" >&2
+  exit 1
+fi
+echo "OK    verify --allow-skipped passed"
 
 echo "==> design-delta ${DOCK_CMD[*]} (action.yml's check-skills step)"
 if npx --yes design-delta "${DOCK_CMD[@]}" >/dev/null; then

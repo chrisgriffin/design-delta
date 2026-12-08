@@ -4,7 +4,14 @@
  * back into the project.
  */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { runAudit } from "../src/cli/commands/audit.mjs"
@@ -271,6 +278,26 @@ describe("design-delta decide", () => {
     expect(html).toMatch(/^<!doctype html>/)
     expect(html).not.toMatch(/\b(src|href)=["']?(https?:)?\/\//i)
     expect(html).not.toContain('"token"')
+  })
+
+  it("--no-serve writes the page under an absolute paths.reportDir as given, not under the config's folder", async () => {
+    const reportDir = mkdtempSync(join(tmpdir(), "design-delta-reports-"))
+    try {
+      const config = readConfig(project)
+      config.paths.reportDir = reportDir
+      writeFileSync(project.configPath, JSON.stringify(config))
+      const { code, stderr } = await decide(project, [
+        "--no-serve",
+        "--no-timestamp",
+      ])
+      expect(code).toBe(0)
+      const page = join(reportDir, "decisions.html")
+      expect(stderr).toContain(`wrote ${page}`)
+      expect(readFileSync(page, "utf8")).toMatch(/^<!doctype html>/)
+      expect(existsSync(join(project.root, reportDir))).toBe(false)
+    } finally {
+      rmSync(reportDir, { recursive: true, force: true })
+    }
   })
 
   it("serves on 127.0.0.1 only, refuses a post without the token, and exits 0 after a valid save", async () => {
