@@ -329,31 +329,52 @@ function stringLiteralOf(ts, node) {
   return undefined
 }
 
+// Whether a value has a component's shape: a name (`Button`), a member
+// (`Menu.Item`, `motion.div`), a factory or wrapper call (`memo(X)`,
+// `styled("a")`, a tagged template) or a function or class written inline.
+// Only these keep a tag a component by name; every other value (a template
+// string, a lookup like `TAGS[level]`, a concatenation) may hold an element.
+function isComponentShaped(ts, expr) {
+  return Boolean(
+    ts.isIdentifier(expr) ||
+    ts.isPropertyAccessExpression(expr) ||
+    ts.isCallExpression(expr) ||
+    ts.isTaggedTemplateExpression(expr) ||
+    ts.isArrowFunction(expr) ||
+    ts.isFunctionExpression(expr) ||
+    ts.isClassExpression(expr),
+  )
+}
+
 // What a capitalized name used as a JSX tag stands for, read from the value
-// it was given: a string literal is that DOM element (`const Tag = "h2"`,
-// `as: Tag = "div"`); a choice with a string literal among its arms
-// (`asChild ? Slot : "button"`) may render an element or a component, so it is
-// UNRESOLVED (`null`) — never `<Comp/>`, a component no file defines. Anything
-// else is not this reader's to interpret, and returns undefined: the tag stays
-// a component by name, exactly as before.
+// it was given, one rule for every shape (issue #132): a string literal is
+// that DOM element (`const Tag = "h2"`, `as: Tag = "div"`); a component-shaped
+// value (`isComponentShaped`) returns undefined, and the tag stays a component
+// by name; any other value may render an element, so it is UNRESOLVED
+// (`null`) — never `<Tag/>`, a component no file defines. A template string
+// (`h${level}`) is always an element, but which one is unknown, so it is
+// unresolved too. A choice (`asChild ? Slot : "button"`, `a ?? "div"`) reads
+// each arm by the same rule: all components, a component by name; one
+// element on every arm, that element; anything else, unresolved.
 function tagBindingOf(ts, initializer) {
   if (!initializer) return undefined
-  const literal = stringLiteralOf(ts, initializer)
-  if (literal !== undefined) return literal
   const expr = stripTypeWrappers(ts, initializer)
+  if (!expr) return undefined
+  const literal = stringLiteralOf(ts, expr)
+  if (literal !== undefined) return literal
   const arms = ts.isConditionalExpression(expr)
     ? [expr.whenTrue, expr.whenFalse]
     : isLogicalConditional(ts, expr)
       ? [expr.left, expr.right]
       : null
-  if (!arms) return undefined
-  const literals = arms.map(arm => stringLiteralOf(ts, arm))
-  if (literals.every(value => value === undefined)) return undefined
+  if (!arms) return isComponentShaped(ts, expr) ? undefined : null
+  const values = arms.map(arm => tagBindingOf(ts, arm))
+  if (values.every(value => value === undefined)) return undefined
   if (
-    literals.every(value => value !== undefined) &&
-    literals[0] === literals[1]
+    values.every(value => typeof value === "string") &&
+    values[0] === values[1]
   )
-    return literals[0]
+    return values[0]
   return null
 }
 

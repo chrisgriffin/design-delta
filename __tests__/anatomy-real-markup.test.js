@@ -212,6 +212,58 @@ describe("#132 — a local tag variable resolves, or the root is unresolved", ()
     ).toEqual(["anatomy/coverage-partial widget"])
   })
 
+  // A value that is not component-shaped may render an element, so a tag
+  // holding one is unresolved — never a component by the local's name — and
+  // correct markup gets no element or content error. A template string is
+  // always an element, but which one is unknown.
+  it.each([
+    ["a template string", "`h${level}`"],
+    ["a cast template string", "`h${level}` as keyof JSX.IntrinsicElements"],
+    ["a lookup", "TAGS[level]"],
+    ["an optional lookup", "TAGS?.[level]"],
+    ["a concatenation", `"h" + level`],
+    ["a choice with a lookup arm", "level ? TAGS[level] : Fallback"],
+    ["a fallback to a lookup", "Override ?? TAGS[level]"],
+    ["a nested choice", `level > 2 ? "h3" : level > 1 ? TAGS[level] : "h1"`],
+  ])("a tag holding %s is an unresolved root, never <Tag/>", (_, value) => {
+    const source = `
+      import { Fallback } from "./fallback"
+      const TAGS: any = { 1: "h1", 2: "h2" }
+      export const Heading = ({ level, label, Override }: any) => {
+        const Tag = ${value}
+        return <Tag className="heading">{label}</Tag>
+      }`
+    expect(census(source).root.kind).toBe("unresolved")
+    const findings = audit(source, {
+      root: { type: "text", element: "h2", content: { $prop: "label" } },
+    })
+    expect(findings).not.toContainEqual(
+      expect.stringContaining("anatomy/element-mismatch"),
+    )
+    expect(findings).not.toContainEqual(
+      expect.stringContaining("anatomy/content-unbound"),
+    )
+  })
+
+  // Controls: a component-shaped value still names a component.
+  it.each([
+    ["a name", "Fallback", "Tag"],
+    ["a member", "Fallback.Inner", "Tag"],
+    ["a wrapper call", "memo(Fallback)", "Tag"],
+    ["a choice of components", "level ? Fallback : Fallback.Inner", "Tag"],
+  ])("a tag holding %s stays a component", (_, value, name) => {
+    const component = census(`
+      import { memo } from "react"
+      import { Fallback } from "./fallback"
+      export const Heading = ({ level, label }: any) => {
+        const Tag = ${value}
+        return <Tag>{label}</Tag>
+      }`)
+    expect(component.root).toEqual(
+      expect.objectContaining({ kind: "component", name }),
+    )
+  })
+
   it.each([
     ["an `as` cast", `"h2" as const`],
     ["`satisfies`", `("h2" satisfies string)`],
