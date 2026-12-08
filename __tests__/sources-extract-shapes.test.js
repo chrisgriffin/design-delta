@@ -477,3 +477,67 @@ describe("issue #131 — a component is chosen and named only by what the module
     expect(rootTag(file, c.title)).toBe(c.tag)
   })
 })
+
+describe("round-4 findings on #156 — numeric cva keys and per-export props types", () => {
+  const GRID = fixture("cva-numeric.tsx")
+  const SHARED = fixture("shared-inner.tsx")
+
+  it("censuses a numeric cva key as the number VariantProps gives, a quoted one as a string", () => {
+    const viaCva = propsOf(extractComponent(GRID, { title: "Grid" }))
+    const typed = propsOf(extractComponent(GRID, { title: "TypedGrid" }))
+    expect(viaCva).toEqual({
+      cols: { type: "enum", values: [1, 2], required: false },
+      gap: { type: "enum", values: ["1", "2"], required: false },
+    })
+    // The cva form and the hand-written union census the same values.
+    expect(viaCva).toEqual(typed)
+  })
+
+  it("raises no enum-values-mismatch on the cva form for a contract declaring numbers", () => {
+    const { component } = extractComponent(GRID, { title: "Grid" })
+    const contracts = [
+      {
+        id: "grid",
+        file: "grid.contract.json",
+        contract: {
+          id: "grid",
+          title: "Grid",
+          sources: { code: { path: component.file } },
+          props: {
+            cols: { type: "enum", values: [1, 2] },
+            gap: { type: "enum", values: ["1", "2"] },
+          },
+        },
+      },
+    ]
+    const findings = runComponentsCheck(
+      contracts,
+      { ok: true, components: [component] },
+      {},
+    )
+    expect(findings.map(f => f.ruleId)).not.toContain(
+      "components/enum-values-mismatch",
+    )
+  })
+
+  it.each([
+    ["A", "A", { alpha: { type: "string", required: false } }],
+    ["B", "B", { beta: { type: "boolean", required: false } }],
+    // A title no export carries falls back to the default export, which reads
+    // its own wrapper's props type too.
+    ["Missing", "Inner", { gamma: { type: "string", required: true } }],
+  ])(
+    "title %s over one shared function reads that export's own props type",
+    (title, name, props) => {
+      const result = extractComponent(SHARED, { title })
+      expect(result.component.name).toBe(name)
+      expect(propsOf(result)).toEqual(props)
+    },
+  )
+
+  it("the untitled pick (the default export) reads the default's own props type", () => {
+    expect(propsOf(extractComponent(SHARED))).toEqual({
+      gamma: { type: "string", required: true },
+    })
+  })
+})

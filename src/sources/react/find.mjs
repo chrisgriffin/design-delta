@@ -223,10 +223,17 @@ const squash = text => text.toLowerCase().replace(/[^a-z0-9]/g, "")
  * component, reached under two names, and is reported once (the first way it
  * is exported).
  *
- * @returns {Array<{fn: object, propsTypeNode: object|null, name: string|undefined, localName: string|undefined, aliases: Set<string>}>}
+ * Each export keeps its OWN props type and local name. Two exports can wrap
+ * one function under different props types (`export const A =
+ * forwardRef<El, AProps>(Inner)` beside `export const B = forwardRef<El,
+ * BProps>(Inner)`), and the component picked as B must read BProps, not the
+ * type of whichever export came first.
+ *
+ * @returns {Array<{fn: object, propsTypeNode: object|null, name: string|undefined, localName: string|undefined, aliases: Map<string, {propsTypeNode: object|null, localName: string|undefined}>}>}
  *   `name` is the exported identifier for a named export and the declaration's
- *   own name for a default one (undefined when anonymous); `aliases` holds
- *   every name the module exports it under, `default` included
+ *   own name for a default one (undefined when anonymous); `aliases` maps
+ *   every name the module exports it under, `default` included, to what that
+ *   export resolved to
  */
 function findExportedComponents(ts, sourceFile) {
   const declarations = localDeclarations(ts, sourceFile)
@@ -240,11 +247,16 @@ function findExportedComponents(ts, sourceFile) {
     // component. A default export hands the importer no name at all (it
     // names it on import), so its declaration's own name is never filtered.
     if (!entry.isDefault && !isPascalCase(name)) continue
+    const viaExport = {
+      propsTypeNode: resolved.propsTypeNode,
+      localName: resolved.localName,
+    }
     const existing = byFn.get(resolved.fn)
     if (existing) {
-      // Reached again under another name: keep the first entry, but let the
-      // component answer to every name it is exported under.
-      existing.aliases.add(entry.exportName)
+      // Reached again under another name: one component, answering to every
+      // name it is exported under, each with its own props type.
+      if (!existing.aliases.has(entry.exportName))
+        existing.aliases.set(entry.exportName, viaExport)
       continue
     }
     byFn.set(resolved.fn, {
@@ -252,7 +264,7 @@ function findExportedComponents(ts, sourceFile) {
       propsTypeNode: resolved.propsTypeNode,
       name,
       localName: resolved.localName,
-      aliases: new Set([entry.exportName]),
+      aliases: new Map([[entry.exportName, viaExport]]),
     })
   }
   return [...byFn.values()]
@@ -278,12 +290,17 @@ export function findComponent(ts, sourceFile, { title, fileName } = {}) {
   // name is never an export (`export { Select as Root }` exports Root, not
   // Select); it names the component only through `default`, which hands the
   // importer no name of its own.
-  const pick = (candidate, exportName) => ({
-    fn: candidate.fn,
-    propsTypeNode: candidate.propsTypeNode,
-    name: exportName === "default" ? candidate.localName : exportName,
-    namedExport: exportName !== "default",
-  })
+  // The props type and local name are the picked export's own (see
+  // `findExportedComponents`), never the first export's of the same function.
+  const pick = (candidate, exportName) => {
+    const via = candidate.aliases.get(exportName)
+    return {
+      fn: candidate.fn,
+      propsTypeNode: via.propsTypeNode,
+      name: exportName === "default" ? via.localName : exportName,
+      namedExport: exportName !== "default",
+    }
+  }
   const exportedAs = name =>
     candidates.find(candidate => candidate.aliases.has(name))
 
@@ -303,14 +320,14 @@ export function findComponent(ts, sourceFile, { title, fileName } = {}) {
     : null
   if (base)
     for (const candidate of candidates)
-      for (const exportName of candidate.aliases) {
-        const name = exportName === "default" ? candidate.localName : exportName
+      for (const [exportName, via] of candidate.aliases) {
+        const name = exportName === "default" ? via.localName : exportName
         if (name && squash(name) === base) return pick(candidate, exportName)
       }
   const defaultExport = exportedAs("default")
   if (defaultExport) return pick(defaultExport, "default")
   const [first] = candidates
-  return pick(first, first.aliases.values().next().value)
+  return pick(first, first.aliases.keys().next().value)
 }
 
 /**

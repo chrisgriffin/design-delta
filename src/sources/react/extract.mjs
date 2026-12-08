@@ -481,9 +481,13 @@ function cvaVariantMembers(ts, checker, queryNode) {
       return null
     const options = []
     for (const option of variant.initializer.properties) {
+      // A numeric key (`{1: …}`) is the number literal `1` in the type
+      // VariantProps gives the component — the same value `cols?: 1 | 2`
+      // censuses — so it stays a number; a quoted key (`{"1": …}`) is the
+      // string `"1"` there, and stays one.
       const key =
         option.name && ts.isNumericLiteral(option.name)
-          ? option.name.text
+          ? Number(option.name.text)
           : option.name && propertyName(ts, option.name)
       if (key === undefined) return null
       options.push(key)
