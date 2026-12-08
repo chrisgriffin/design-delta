@@ -14,6 +14,7 @@ import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 
 import { runAudit } from "../src/cli/commands/audit.mjs"
+import { runContracts } from "../src/cli/commands/contracts.mjs"
 import { runVerify } from "../src/cli/commands/verify.mjs"
 import { resolveRunConfig } from "../src/core/config.mjs"
 import {
@@ -145,6 +146,48 @@ describe("verify fails when it checked nothing (#130)", () => {
       // The synthetic project carries one error-severity drift, so the run
       // from above fails for the real reason, not an empty one.
       expect(fromParent.code).toBe(1)
+    })
+
+    it("contracts reads the configured folder from a parent folder as from its own", async () => {
+      project = createSyntheticProject()
+      const fromOwn = await run(
+        runContracts,
+        project.root,
+        ["--json"],
+        "design-delta.json",
+      )
+      const fromParent = await run(
+        runContracts,
+        dirname(project.root),
+        ["--json"],
+        join(basename(project.root), "design-delta.json"),
+      )
+      const own = JSON.parse(fromOwn.stdout)
+      const fromAbove = JSON.parse(fromParent.stdout)
+      expect(own.counts.files).toBeGreaterThan(0)
+      expect(fromAbove).toEqual(own)
+      expect(fromParent.code).toBe(fromOwn.code)
+    })
+
+    it("contracts resolves a typed --dir against the working directory, not the config's folder", async () => {
+      project = createSyntheticProject()
+      const fromOwn = await run(
+        runContracts,
+        project.root,
+        ["--json", "--dir", "specs"],
+        "design-delta.json",
+      )
+      const fromParent = await run(
+        runContracts,
+        dirname(project.root),
+        ["--json", "--dir", join(basename(project.root), "specs")],
+        join(basename(project.root), "design-delta.json"),
+      )
+      const own = JSON.parse(fromOwn.stdout)
+      const fromAbove = JSON.parse(fromParent.stdout)
+      expect(own.counts.files).toBeGreaterThan(0)
+      expect(fromAbove.contracts).toEqual(own.contracts)
+      expect(fromParent.code).toBe(fromOwn.code)
     })
 
     it("roots the run at the config's folder, or the working directory with none", () => {
