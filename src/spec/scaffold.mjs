@@ -122,7 +122,7 @@ function makeNamer() {
  * The DOM attributes `scaffold` drafts into `anatomy.<node>.attributes`
  * (issue #376): the ones that carry meaning to a user or to assistive
  * technology, never the ones that carry meaning to the framework. Stated as
- * a list, not a pattern, so the judgment is readable. `className`, `style`,
+ * a list, not a pattern, so the judgment is readable. `class`, `style`,
  * `key`, `ref`, event handlers and `data-*` are deliberately absent — a
  * contract that pinned those would be asserting implementation, not
  * intent. A value the census could not resolve (`{unresolved: true}`) is
@@ -133,10 +133,8 @@ export const SCAFFOLD_ATTRIBUTES = Object.freeze([
   "role",
   "type",
   "tabindex",
-  "tabIndex",
   "alt",
   "for",
-  "htmlFor",
   "lang",
   "title",
 ])
@@ -351,6 +349,83 @@ function sameDraftedNode(a, b) {
   )
 }
 
+// A variant is read as a FIELD-LEVEL override of the base (ADR-002 D3,
+// `modules/anatomy.mjs`'s `declaredShapes`): a node a variant names keeps
+// every base field it does not restate. So a drafted node written whole was
+// not the node the checker compared — the base's `attributes` or `content`
+// came back on a branch that renders neither, and the scaffold failed its own
+// audit (issue #132). Two fields have an empty value that says "none here"
+// and are restated as it; the rest have no such value.
+const CLEARABLE_FIELDS = Object.freeze({ children: [], attributes: {} })
+
+// The base fields a drafted node lacks and cannot restate as empty.
+function unmergeableFields(baseNode, node) {
+  if (baseNode === null || typeof baseNode !== "object") return []
+  return Object.keys(baseNode).filter(
+    key =>
+      !key.startsWith("_") &&
+      !Object.hasOwn(node, key) &&
+      !Object.hasOwn(CLEARABLE_FIELDS, key),
+  )
+}
+
+// The drafted node as an override: itself, plus an empty restatement of each
+// clearable field the base carries and this branch does not.
+function overrideFor(baseNode, node) {
+  const override = { ...node }
+  if (baseNode === null || typeof baseNode !== "object") return override
+  for (const [key, empty] of Object.entries(CLEARABLE_FIELDS)) {
+    if (Object.hasOwn(baseNode, key) && !Object.hasOwn(node, key))
+      override[key] = Array.isArray(empty) ? [] : {}
+  }
+  return override
+}
+
+// A non-root node no override can express — it lacks a base field such as
+// `content` — is given a name the base does not use, and its parent's
+// `children` follows. The variant's node then inherits nothing, which is what
+// the branch renders; the base node of the old name is simply not in this
+// branch's tree.
+function renameUnmergeable(base, drafted) {
+  const taken = new Set([...Object.keys(base), ...Object.keys(drafted)])
+  const renames = new Map()
+  for (const name of Object.keys(drafted)) {
+    if (name === "root") continue
+    if (unmergeableFields(base[name], drafted[name]).length === 0) continue
+    let n = 2
+    while (taken.has(`${name}${n}`)) n++
+    taken.add(`${name}${n}`)
+    renames.set(name, `${name}${n}`)
+  }
+  if (renames.size === 0) return drafted
+
+  const out = {}
+  for (const [name, node] of Object.entries(drafted)) {
+    const renamed = { ...node }
+    if (Array.isArray(node.children))
+      renamed.children = node.children.map(child => renames.get(child) ?? child)
+    out[renames.get(name) ?? name] = renamed
+  }
+  return out
+}
+
+// `root` cannot be renamed. When a variant's root renders no `content` while
+// the base root does, the base's binding would come back on that branch, so
+// it is taken off the base and said so — a binding the contract does not
+// state is not checked, one it states wrongly is an error.
+function dropUnmergeableRootFields(base, draftedRoot) {
+  const fields = unmergeableFields(base.root, draftedRoot).filter(
+    key => key === "content",
+  )
+  if (fields.length === 0) return
+  const dropped = JSON.stringify(base.root.content)
+  delete base.root.content
+  base.root._scaffold = {
+    ...base.root._scaffold,
+    todo: `this root's content (${dropped}) was not drafted: a variant's root renders none, and a variant inherits every base field it does not restate (design-delta's ADR-002 D3) — fill in by hand if every branch should be held to it`,
+  }
+}
+
 /**
  * Draft an `anatomy` block for a component the structural census declined as
  * `divergent-roots` — it renders several trees with DIFFERENT roots, so no
@@ -400,11 +475,15 @@ export function buildScaffoldAnatomyVariants(branches, propNames) {
     }
     claimed.add(label)
 
-    const drafted = buildScaffoldAnatomy(branch, propNames)
+    const drafted = renameUnmergeable(
+      anatomy,
+      buildScaffoldAnatomy(branch, propNames),
+    )
+    dropUnmergeableRootFields(anatomy, drafted.root)
     const overrides = {}
     for (const name of Object.keys(drafted)) {
       if (sameDraftedNode(drafted[name], anatomy[name])) continue
-      overrides[name] = drafted[name]
+      overrides[name] = overrideFor(anatomy[name], drafted[name])
     }
     variants[claimName(variantNameFor(label))] = {
       when: VARIANT_WHEN_PLACEHOLDER,

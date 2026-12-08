@@ -79,7 +79,13 @@
  * which is deliberately what makes `{children}` fall out for free (it is
  * just `{kind: "expression", prop: "children"}`, never a name filtered out by
  * convention — matching how `extract.mjs`'s own docblock describes
- * `children` falling out of its intersection walk). "unknown" is any other
+ * `children` falling out of its intersection walk). The name is the PROP's:
+ * a local renamed by destructuring the props (`({label: text})`) reports
+ * `label` (issue #132). Literal text is recorded as rendered, character
+ * references decoded, and an element's attributes by their DOM names
+ * (`htmlFor` -> `for`). A capitalized tag held in a local resolves through
+ * it: a string literal is that element, and a value that may be an element
+ * or a component is an `unresolved` position (see `buildScope`). "unknown" is any other
  * expression child (`{formatPrice(x)}`, `{props.label}`, a template literal,
  * …) — NOT a decline reason on its own (see below); it just means
  * `modules/anatomy.mjs`'s content-binding check has nothing it can safely
@@ -161,8 +167,10 @@
 
 import { existsSync } from "node:fs"
 
+import { domAttributeName } from "./dom-attributes.mjs"
 import { resolveTypeScript, hasExportModifier } from "./extract.mjs"
 import { unwrapHoc } from "./hoc.mjs"
+import { decodeJsxEntities } from "./jsx-entities.mjs"
 import { toPosixRelative } from "../../core/paths.mjs"
 import { compareStrings } from "../../core/text.mjs"
 
@@ -402,6 +410,148 @@ function isJsxElementLike(ts, node) {
 }
 
 // ---------------------------------------------------------------------------
+// 1b. What the component's own names stand for (issue #132).
+// ---------------------------------------------------------------------------
+
+// The string literal an expression is, or undefined.
+function stringLiteralOf(ts, node) {
+  const expr = unwrapParens(ts, node)
+  if (!expr) return undefined
+  if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr))
+    return expr.text
+  if (ts.isAsExpression?.(expr) || ts.isSatisfiesExpression?.(expr))
+    return stringLiteralOf(ts, expr.expression)
+  return undefined
+}
+
+// What a capitalized name used as a JSX tag stands for, read from the value
+// it was given: a string literal is that DOM element (`const Tag = "h2"`,
+// `as: Tag = "div"`); a choice with a string literal among its arms
+// (`asChild ? Slot : "button"`) may render an element or a component, so it is
+// UNRESOLVED (`null`) — never `<Comp/>`, a component no file defines. Anything
+// else is not this reader's to interpret, and returns undefined: the tag stays
+// a component by name, exactly as before.
+function tagBindingOf(ts, initializer) {
+  if (!initializer) return undefined
+  const literal = stringLiteralOf(ts, initializer)
+  if (literal !== undefined) return literal
+  const expr = unwrapParens(ts, initializer)
+  const arms = ts.isConditionalExpression(expr)
+    ? [expr.whenTrue, expr.whenFalse]
+    : isLogicalConditional(ts, expr)
+      ? [expr.left, expr.right]
+      : null
+  if (!arms) return undefined
+  const literals = arms.map(arm => stringLiteralOf(ts, arm))
+  if (literals.every(value => value === undefined)) return undefined
+  if (
+    literals.every(value => value !== undefined) &&
+    literals[0] === literals[1]
+  )
+    return literals[0]
+  return null
+}
+
+// One `{a: b = "x"}` destructuring pattern into the scope: `b` renders prop
+// `a`, and when it is used as a tag, its default says which element.
+function addBindingPattern(ts, pattern, scope, { fromProps }) {
+  for (const element of pattern.elements) {
+    if (element.dotDotDotToken || !ts.isIdentifier(element.name)) continue
+    const local = element.name.text
+    if (fromProps) {
+      const key = element.propertyName
+      const prop =
+        key === undefined
+          ? local
+          : ts.isIdentifier(key) || ts.isStringLiteral(key)
+            ? key.text
+            : undefined
+      if (prop !== undefined) scope.props.set(local, prop)
+      else scope.props.delete(local)
+    }
+    const tag = tagBindingOf(ts, element.initializer)
+    if (tag !== undefined) scope.tags.set(local, tag)
+    else scope.tags.delete(local)
+  }
+}
+
+// Every `const` declared in `node`'s own scope, in source order — never inside
+// a nested function, whose names are not the ones this component's markup
+// reads.
+function collectConstDeclarations(ts, node, out) {
+  if (!node) return
+  if (isFunctionLike(ts, node)) return
+  if (
+    ts.isVariableDeclarationList(node) &&
+    (node.flags & ts.NodeFlags.Const) !== 0
+  ) {
+    out.push(...node.declarations)
+    return
+  }
+  ts.forEachChild(node, child => collectConstDeclarations(ts, child, out))
+}
+
+// The names a component's markup reads, and what each stands for:
+//
+//   `props` — local name -> the prop it holds, from destructuring the props
+//     parameter (`({label: text})`) or the props object in the body
+//     (`const {label: text} = props`). Content is bound to a PROP, and the
+//     local name the author chose for it is not one (issue #132).
+//   `tags` — a capitalized local -> the DOM element it holds, or `null` when
+//     it may hold more than one thing (see `tagBindingOf`).
+//
+// Module-level `const`s are read first and the component's own names after,
+// so a name the component declares wins. A name declared twice in the body
+// (two blocks) says two things, so it is dropped rather than one winning.
+function buildScope(ts, fn, sourceFile) {
+  const scope = { props: new Map(), tags: new Map() }
+
+  for (const statement of sourceFile.statements) {
+    if (!ts.isVariableStatement(statement)) continue
+    if ((statement.declarationList.flags & ts.NodeFlags.Const) === 0) continue
+    for (const declaration of statement.declarationList.declarations) {
+      if (!ts.isIdentifier(declaration.name)) continue
+      const tag = tagBindingOf(ts, declaration.initializer)
+      if (tag !== undefined) scope.tags.set(declaration.name.text, tag)
+    }
+  }
+
+  const [propsParam] = fn.parameters || []
+  const propsName =
+    propsParam && ts.isIdentifier(propsParam.name) ? propsParam.name.text : null
+  if (propsParam && ts.isObjectBindingPattern(propsParam.name))
+    addBindingPattern(ts, propsParam.name, scope, { fromProps: true })
+
+  if (ts.isBlock(fn.body)) {
+    const declarations = []
+    collectConstDeclarations(ts, fn.body, declarations)
+    const seen = new Set()
+    for (const declaration of declarations) {
+      if (ts.isObjectBindingPattern(declaration.name)) {
+        const init = unwrapParens(ts, declaration.initializer)
+        const fromProps = Boolean(
+          propsName && init && ts.isIdentifier(init) && init.text === propsName,
+        )
+        addBindingPattern(ts, declaration.name, scope, { fromProps })
+        continue
+      }
+      if (!ts.isIdentifier(declaration.name)) continue
+      const name = declaration.name.text
+      scope.props.delete(name)
+      if (seen.has(name)) {
+        scope.tags.delete(name)
+        continue
+      }
+      seen.add(name)
+      const tag = tagBindingOf(ts, declaration.initializer)
+      if (tag !== undefined) scope.tags.set(name, tag)
+      else scope.tags.delete(name)
+    }
+  }
+  return scope
+}
+
+// ---------------------------------------------------------------------------
 // 2. The tree walk — see the module docblock's "DECLINE REASONS".
 // ---------------------------------------------------------------------------
 
@@ -469,7 +619,10 @@ function classifyExpressionChild(ts, jsxExpression, declineRef) {
   }
 
   if (ts.isIdentifier(unwrapped))
-    return { kind: "expression", prop: unwrapped.text }
+    return {
+      kind: "expression",
+      prop: declineRef.scope?.props.get(unwrapped.text) ?? unwrapped.text,
+    }
 
   if (
     ts.isStringLiteral(unwrapped) ||
@@ -487,8 +640,11 @@ function buildChildren(ts, children, declineRef) {
     if (declineRef.reason) return { nodes: out, variableCount }
 
     if (ts.isJsxText(child)) {
+      // Decoded AFTER collapsing whitespace, so `&nbsp;` survives as the
+      // character it names rather than being collapsed with the spaces.
       const normalized = normalizeJsxWhitespace(child.text)
-      if (normalized !== "") out.push({ kind: "text", value: normalized })
+      if (normalized !== "")
+        out.push({ kind: "text", value: decodeJsxEntities(normalized) })
       continue
     }
 
@@ -530,6 +686,20 @@ function tagNameText(ts, tagNameNode) {
   return "unknown"
 }
 
+// What a tag renders, once a capitalized local holding a value is read
+// through (issue #132): `{tag}` for a DOM element, `{name}` for a component,
+// or `{unresolved: true}` when the local may hold either. A lowercase name is
+// a DOM element by JSX's own rule and is never looked up.
+function resolveTag(ts, tagNameNode, scope) {
+  const text = tagNameText(ts, tagNameNode)
+  if (ts.isIdentifier(tagNameNode) && scope?.tags.has(text)) {
+    const bound = scope.tags.get(text)
+    return bound === null ? { unresolved: true } : { tag: bound }
+  }
+  const isComponent = /^[A-Z]/.test(text) || text.includes(".")
+  return isComponent ? { name: text } : { tag: text }
+}
+
 // A returned expression that renders NOTHING — `return null`, `return
 // undefined`, or a bare `return;`. Such a branch contributes no structure, so
 // it is not a competing tree and must not be counted as one (issue #156).
@@ -549,15 +719,18 @@ function rendersNothing(ts, candidate) {
 // The root tag of a returned branch, or null when the branch is not a plain
 // JSX element (a ternary, a call, a fragment) and therefore has no single root
 // this can name.
-function rootTagOf(ts, candidate) {
+function rootTagOf(ts, candidate, scope) {
   const expr = unwrapParens(ts, candidate)
   if (!isJsxElementLike(ts, expr)) return null
-  return tagNameText(
+  const resolved = resolveTag(
     ts,
     ts.isJsxSelfClosingElement(expr)
       ? expr.tagName
       : expr.openingElement.tagName,
+    scope,
   )
+  if (resolved.unresolved) return null
+  return resolved.tag ?? resolved.name
 }
 
 // How a genuinely multi-tree component is handled (issue #156). Three answers:
@@ -572,8 +745,8 @@ function rootTagOf(ts, candidate) {
 //     matched against (ADR-002 D5).
 //   "multiple-returns" — some branch has no nameable root (a ternary, a call).
 //     Neither claim can be made about it, so the weaker, older reason stands.
-function classifyMultiTree(ts, candidates) {
-  const roots = candidates.map(candidate => rootTagOf(ts, candidate))
+function classifyMultiTree(ts, candidates, scope) {
+  const roots = candidates.map(candidate => rootTagOf(ts, candidate, scope))
   if (roots.some(root => root === null)) return "multiple-returns"
   return new Set(roots).size > 1 ? "divergent-roots" : "intersectable"
 }
@@ -662,7 +835,10 @@ function intersectNodes(a, b) {
 // The literal a JSX attribute initializer carries, or `{unresolved: true}`.
 function literalAttributeValue(ts, initializer) {
   if (initializer === undefined) return "true" // bare `disabled`
-  if (ts.isStringLiteral(initializer)) return initializer.text
+  // A JSX attribute string decodes entities exactly as JSX text does; a
+  // `{"…"}` expression below is a plain string and does not.
+  if (ts.isStringLiteral(initializer))
+    return decodeJsxEntities(initializer.text)
   if (ts.isJsxExpression(initializer) && initializer.expression) {
     const expr = initializer.expression
     if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr))
@@ -679,17 +855,24 @@ function buildNode(ts, node, declineRef) {
 
   const isSelfClosing = ts.isJsxSelfClosingElement(node)
   const tagNameNode = isSelfClosing ? node.tagName : node.openingElement.tagName
-  const tagText = tagNameText(ts, tagNameNode)
-  const isComponent = /^[A-Z]/.test(tagText) || tagText.includes(".")
+  const resolved = resolveTag(ts, tagNameNode, declineRef.scope)
+  const isComponent = resolved.name !== undefined
 
   const { nodes: children, variableCount } = isSelfClosing
     ? { nodes: [], variableCount: false }
     : buildChildren(ts, node.children, declineRef)
   if (declineRef.reason) return null
 
+  // A tag held in a local that may be an element or a component
+  // (`asChild ? Slot : "button"`): the position is real and nothing about
+  // what renders there is known, which is exactly what `unresolved` says
+  // (issue #132). The children were still walked, so a decline inside them
+  // still declines.
+  if (resolved.unresolved) return { kind: "unresolved" }
+
   const built = isComponent
-    ? { kind: "component", name: tagText, children }
-    : { kind: "element", tag: tagText, children }
+    ? { kind: "component", name: resolved.name, children }
+    : { kind: "element", tag: resolved.tag, children }
 
   // DOM attributes (issue #364) — on ELEMENTS only; a component's props are
   // its own contract's business. A literal value is recorded as written; a
@@ -709,9 +892,11 @@ function buildNode(ts, node, declineRef) {
         continue
       }
       if (!ts.isJsxAttribute(attr)) continue
+      // Recorded by its DOM name (`htmlFor` -> `for`), the vocabulary
+      // contracts and the census share (issue #132).
       const name = ts.isJsxNamespacedName?.(attr.name)
         ? `${attr.name.namespace.text}:${attr.name.name.text}`
-        : attr.name.text
+        : domAttributeName(attr.name.text)
       attributes[name] = literalAttributeValue(ts, attr.initializer)
     }
     if (Object.keys(attributes).length > 0) built.attributes = attributes
@@ -796,7 +981,7 @@ function failedResult(code, file, message) {
 // standard just because it has siblings.
 //
 // @returns {{root: object}|{reason: string}}
-function resolveBranch(ts, candidate) {
+function resolveBranch(ts, candidate, scope) {
   const expr = unwrapParens(ts, candidate)
 
   if (ts.isConditionalExpression(expr) || isLogicalConditional(ts, expr))
@@ -804,7 +989,9 @@ function resolveBranch(ts, candidate) {
   if (ts.isJsxFragment(expr)) return { reason: "fragment" }
   if (!isJsxElementLike(ts, expr)) return { reason: "unsupported-shape" }
 
-  const declineRef = { reason: null }
+  // `scope` rides on the walk's shared slot: every node reads it, and no node
+  // changes it.
+  const declineRef = { reason: null, scope }
   const root = buildNode(ts, expr, declineRef)
   if (declineRef.reason) return { reason: declineRef.reason }
   return { root }
@@ -817,10 +1004,10 @@ function resolveBranch(ts, candidate) {
 // component's whole set of branches.
 //
 // @returns {{trees: object[]}|{reason: string}}
-function resolveBranches(ts, candidates) {
+function resolveBranches(ts, candidates, scope) {
   const trees = []
   for (const candidate of candidates) {
-    const branch = resolveBranch(ts, candidate)
+    const branch = resolveBranch(ts, candidate, scope)
     if (branch.reason) return { reason: branch.reason }
     trees.push(branch.root)
   }
@@ -907,6 +1094,7 @@ export function extractJsxComponent(
     )
 
   const candidates = findReturnedCandidates(ts, fn)
+  const scope = buildScope(ts, fn, sourceFile)
   if (candidates.length === 0) return declinedResult(file, "no-jsx-returned")
 
   // Branches that render nothing are dropped BEFORE counting, so an early
@@ -917,7 +1105,7 @@ export function extractJsxComponent(
   )
   if (rendering.length === 0) return declinedResult(file, "no-jsx-returned")
   if (rendering.length > 1) {
-    const kind = classifyMultiTree(ts, rendering)
+    const kind = classifyMultiTree(ts, rendering, scope)
 
     // The roots DIFFER, so there is still no single tree to hand
     // `modules/anatomy.mjs` and the decline stands unchanged. The candidate
@@ -927,7 +1115,7 @@ export function extractJsxComponent(
     // branch cannot be resolved on its own, NOTHING is carried — see
     // `resolveBranches` — since a partial list would read as the whole set.
     if (kind === "divergent-roots") {
-      const resolved = resolveBranches(ts, rendering)
+      const resolved = resolveBranches(ts, rendering, scope)
       return declinedResult(
         file,
         kind,
@@ -942,14 +1130,14 @@ export function extractJsxComponent(
     // nested Fragment) declines the whole component, exactly as a single
     // return would, since nothing is gained by intersecting a tree this
     // module could not resolve in the first place.
-    const resolved = resolveBranches(ts, rendering)
+    const resolved = resolveBranches(ts, rendering, scope)
     if (resolved.reason) return declinedResult(file, resolved.reason)
 
     const root = resolved.trees.reduce((acc, tree) => intersectNodes(acc, tree))
     return resolvedResult(file, root)
   }
 
-  const only = resolveBranch(ts, rendering[0])
+  const only = resolveBranch(ts, rendering[0], scope)
   if (only.reason) return declinedResult(file, only.reason)
   return resolvedResult(file, only.root)
 }

@@ -483,13 +483,16 @@ variant (`anatomy.$variants.asLink.root.children[1]`). Because a variant
 resolves to the base tree with its own nodes layered over it, `styles` keys
 and `children` references resolve against the **union** of the base and every
 variant's nodes: a node only one branch renders is still a real node, so
-styling it or parenting it is legitimate.
+styling it or parenting it is legitimate, and `styles` bound to such a node
+are compared like any other.
 
 **A variant overrides the base field by field.** A node the variant names
 keeps every field of the base node it does not restate, which is why
 `asLink` above changes `root`'s `element` without repeating the `children`
 list the base declares. A node the variant does not name at all is inherited
-whole.
+whole. To say a branch has none of a base field, restate it empty
+(`"children": []`, `"attributes": {}`); a field with no empty form, such as
+`content`, needs a node of its own name, which is what `scaffold` writes.
 
 **Writing the block turns the check on.** Each rendered branch is matched to
 the shape claiming its root element — the base anatomy, or one of the
@@ -538,6 +541,8 @@ literal already seen, `anatomy` accepts: `text`, `glyph`, `vector`, `slot`,
   drift — and a value the code computes is `review`, never an `error`; a
   spread onto the element makes every declared attribute `review`, since
   anything may arrive through it. A bare boolean attribute is `"true"`.
+  Names are the DOM's (`for`, `tabindex`, `class`), whatever spelling the
+  framework uses for them in code.
 - `presentIf` — the prop name that conditionally renders this node at all.
 - `designLayer` — the design-tool layer name, when it differs from the
   node's own name (tool-neutral naming — v1 named this field after its one

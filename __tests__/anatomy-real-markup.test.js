@@ -1,0 +1,387 @@
+/**
+ * anatomy-real-markup.test.js — `anatomy/*` raises no error on correct markup
+ * (issue #132).
+ *
+ * Every other anatomy test hands `modules/anatomy.mjs` a hand-built census.
+ * That is how the false errors this file covers stayed hidden: each one comes
+ * from the gap between what real markup censuses to and what the checker
+ * assumed it would. So every case here writes a small, generic `.tsx` file,
+ * runs it through the framework adapter, and runs the result through the
+ * checker against a contract that describes the markup correctly. A correct
+ * contract must audit clean. Each group also keeps one control, so a fix that
+ * silenced the rule outright would fail here too.
+ */
+
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { runAnatomyCheck } from "../src/modules/anatomy.mjs"
+import { runStylesCheck } from "../src/modules/styles.mjs"
+import { censusStylesheetText } from "../src/sources/styles.mjs"
+import { extractJsxComponent } from "../src/sources/react/jsx.mjs"
+import { loadContract } from "../src/spec/contracts.mjs"
+import {
+  buildScaffoldAnatomyVariants,
+  buildScaffoldContract,
+} from "../src/spec/scaffold.mjs"
+
+const CODE_PATH = "widget.tsx"
+
+let dir
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "anatomy-real-markup-"))
+})
+afterAll(() => {
+  rmSync(dir, { recursive: true, force: true })
+})
+
+let counter = 0
+function census(source) {
+  counter += 1
+  const file = join(dir, `widget-${counter}.tsx`)
+  writeFileSync(file, source)
+  const result = extractJsxComponent(file, { label: CODE_PATH })
+  expect(result.ok).toBe(true)
+  return result.component
+}
+
+function contractFor(anatomy, extra = {}) {
+  return {
+    id: "widget",
+    file: "widget.contract.json",
+    contract: {
+      id: "widget",
+      title: "Widget",
+      sources: { code: { path: CODE_PATH } },
+      anatomy,
+      ...extra,
+    },
+  }
+}
+
+function audit(source, anatomy) {
+  const component = census(source)
+  const findings = runAnatomyCheck(
+    [contractFor(anatomy)],
+    { components: [component] },
+    {},
+  )
+  return findings.map(f => `${f.ruleId} ${f.entity}`)
+}
+
+// ---------------------------------------------------------------------------
+// 1. A child rendered through an expression.
+// ---------------------------------------------------------------------------
+
+describe("#132 — absence under a parent with expression children is unproven", () => {
+  it("a child passed in as an element prop (`<button>{icon}</button>`) is not missing", () => {
+    const source = `
+      export const Widget = ({ icon }: { icon: any }) => (
+        <button type="button">{icon}</button>
+      )`
+    const anatomy = {
+      root: { type: "container", element: "button", children: ["icon"] },
+      icon: { type: "instance", instanceOf: "Icon" },
+    }
+    expect(audit(source, anatomy)).toEqual([])
+  })
+
+  it("a child rendered by a call (`{renderError()}`) is not missing", () => {
+    const source = `
+      function renderError() { return <p className="error">Failed</p> }
+      export function Widget() {
+        return <div className="field">{renderError()}</div>
+      }`
+    const anatomy = {
+      root: { type: "container", element: "div", children: ["error"] },
+      error: { type: "text", element: "p", content: "Failed" },
+    }
+    expect(audit(source, anatomy)).toEqual([])
+  })
+
+  it("control: a parent holding only literal text still reports the child missing", () => {
+    const source = `
+      export const Widget = () => <div className="field">Plain</div>`
+    const anatomy = {
+      root: { type: "container", element: "div", children: ["error"] },
+      error: { type: "text", element: "p" },
+    }
+    expect(audit(source, anatomy)).toEqual([
+      "anatomy/node-missing widget.error",
+    ])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 2. A root tag held in a variable.
+// ---------------------------------------------------------------------------
+
+describe("#132 — a local tag variable resolves, or the root is unresolved", () => {
+  it('a polymorphic `as: Tag = "div"` prop resolves to its default element', () => {
+    const source = `
+      export const Widget = ({ as: Tag = "div", children }: any) => (
+        <Tag className="box">{children}</Tag>
+      )`
+    const component = census(source)
+    expect(component.root).toEqual(
+      expect.objectContaining({ kind: "element", tag: "div" }),
+    )
+    expect(
+      audit(source, {
+        root: {
+          type: "container",
+          element: "div",
+          content: { $prop: "children" },
+        },
+      }),
+    ).toEqual([])
+  })
+
+  it('a `const Tag = "h2"` in the body resolves to its literal', () => {
+    const source = `
+      export function Widget({ title }: { title: string }) {
+        const Tag = "h2"
+        return <Tag>{title}</Tag>
+      }`
+    expect(
+      audit(source, {
+        root: {
+          type: "text",
+          element: "h2",
+          content: { $prop: "title" },
+        },
+      }),
+    ).toEqual([])
+  })
+
+  it('`const Comp = asChild ? Slot : "button"` is an unresolved root, never <Comp/>', () => {
+    const source = `
+      import { Slot } from "./slot"
+      export const Widget = ({ asChild, children }: any) => {
+        const Comp = asChild ? Slot : "button"
+        return <Comp className="trigger">{children}</Comp>
+      }`
+    const component = census(source)
+    expect(component.root.kind).toBe("unresolved")
+    const findings = audit(source, {
+      root: {
+        type: "container",
+        element: "button",
+        content: { $prop: "children" },
+      },
+    })
+    expect(findings).not.toContainEqual(
+      expect.stringContaining("anatomy/element-mismatch"),
+    )
+    expect(findings).toEqual(["anatomy/coverage-partial widget"])
+  })
+
+  it("control: an imported component root is still a component", () => {
+    const source = `
+      import { Card } from "./card"
+      export const Widget = () => <Card />`
+    expect(census(source).root).toEqual(
+      expect.objectContaining({ kind: "component", name: "Card" }),
+    )
+    expect(
+      audit(source, { root: { type: "container", element: "div" } }),
+    ).toEqual(["anatomy/element-mismatch widget.root"])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 3. Content: bound through props destructuring, and entity-decoded.
+// ---------------------------------------------------------------------------
+
+describe("#132 — content binds through destructuring and decodes entities", () => {
+  it("a renamed destructured prop (`{label: text}`) binds to the prop", () => {
+    const source = `
+      export const Widget = ({ label: text }: { label: string }) => (
+        <label>{text}</label>
+      )`
+    expect(
+      audit(source, {
+        root: { type: "text", element: "label", content: { $prop: "label" } },
+      }),
+    ).toEqual([])
+  })
+
+  it("a renamed prop destructured in the body binds to the prop", () => {
+    const source = `
+      export function Widget(props: { label: string }) {
+        const { label: text } = props
+        return <span>{text}</span>
+      }`
+    expect(
+      audit(source, {
+        root: { type: "text", element: "span", content: { $prop: "label" } },
+      }),
+    ).toEqual([])
+  })
+
+  it("literal text is entity-decoded (`&amp;`, `&#169;`)", () => {
+    const source = `
+      export const Widget = () => <span>Save &amp; close &#169;</span>`
+    expect(
+      audit(source, {
+        root: { type: "text", element: "span", content: "Save & close ©" },
+      }),
+    ).toEqual([])
+  })
+
+  it("control: content that differs is still unbound", () => {
+    const source = `
+      export const Widget = () => <span>Save &amp; close</span>`
+    expect(
+      audit(source, {
+        root: { type: "text", element: "span", content: "Save and close" },
+      }),
+    ).toEqual(["anatomy/content-unbound widget.root"])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 4. DOM attribute names.
+// ---------------------------------------------------------------------------
+
+describe("#132 — the adapter emits DOM attribute names", () => {
+  const source = `
+    export const Widget = () => (
+      <label htmlFor="email" tabIndex={0} aria-live="polite" className="x">Email</label>
+    )`
+
+  it("`htmlFor` and `tabIndex` census as `for` and `tabindex`", () => {
+    expect(census(source).root.attributes).toEqual({
+      for: "email",
+      tabindex: "0",
+      "aria-live": "polite",
+      class: "x",
+    })
+  })
+
+  it("a contract written with DOM names audits clean", () => {
+    expect(
+      audit(source, {
+        root: {
+          type: "text",
+          element: "label",
+          content: "Email",
+          attributes: { for: "email", tabindex: "0", "aria-live": "polite" },
+        },
+      }),
+    ).toEqual([])
+  })
+
+  it("control: a wrong value is still a mismatch", () => {
+    expect(
+      audit(source, {
+        root: {
+          type: "text",
+          element: "label",
+          content: "Email",
+          attributes: { for: "name" },
+        },
+      }),
+    ).toEqual(["anatomy/attribute-mismatch widget.root"])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 5. Scaffolded `$variants`, and styles on a variant-only node.
+// ---------------------------------------------------------------------------
+
+describe("#132 — a scaffolded contract with variants audits clean", () => {
+  function scaffoldAndAudit(source, propNames) {
+    const component = census(source)
+    expect(component.reason).toBe("divergent-roots")
+    const anatomy = buildScaffoldAnatomyVariants(
+      component.branches,
+      new Set(propNames),
+    )
+    const drafted = buildScaffoldContract({
+      title: "Widget",
+      id: "widget",
+      codePath: CODE_PATH,
+      props: propNames.map(name => ({
+        name,
+        type: "string",
+        required: false,
+      })),
+      anatomy,
+    })
+    counter += 1
+    const file = join(dir, `widget-${counter}.contract.json`)
+    writeFileSync(file, JSON.stringify(drafted, null, 2))
+    const loaded = loadContract(file, { label: "widget.contract.json" })
+    expect(loaded.diagnostics).toEqual([])
+    expect(loaded.ok).toBe(true)
+    const findings = runAnatomyCheck(
+      [
+        {
+          id: "widget",
+          file: "widget.contract.json",
+          contract: loaded.contract,
+        },
+      ],
+      { components: [component] },
+      {},
+    )
+    return { anatomy, findings: findings.map(f => `${f.ruleId} ${f.entity}`) }
+  }
+
+  it("a variant root that drops the base root's attributes and content", () => {
+    const source = `
+      export function Widget({ href, label }: { href?: string; label: string }) {
+        if (href) return <a href={href}><span>{label}</span></a>
+        return <button type="button">Go</button>
+      }`
+    expect(scaffoldAndAudit(source, ["href", "label"]).findings).toEqual([])
+  })
+
+  it("a variant child that drops a field the same-named base child carries", () => {
+    const source = `
+      export function Widget({ href }: { href?: string }) {
+        if (href) return <a href={href}><span title="t" /></a>
+        return <div><span>One</span></div>
+      }`
+    expect(scaffoldAndAudit(source, ["href"]).findings).toEqual([])
+  })
+})
+
+describe("#132 — a node only a variant declares gets style checks", () => {
+  it("styles bound to a variant-only node are compared", () => {
+    const contracts = [
+      contractFor(
+        {
+          root: { type: "container", element: "button" },
+          $variants: {
+            asLink: {
+              when: "href is set",
+              root: { type: "container", element: "a", children: ["external"] },
+              external: { type: "glyph", element: "span" },
+            },
+          },
+        },
+        {
+          sources: { code: { path: CODE_PATH, styles: "widget.css" } },
+          styles: {
+            external: { base: { color: { token: "acme.color.fg" } } },
+          },
+        },
+      ),
+    ]
+    const styleCensus = {
+      files: [
+        {
+          file: "widget.css",
+          selectors: censusStylesheetText(".root {}\n.external { top: 0; }\n"),
+        },
+      ],
+    }
+    const findings = runStylesCheck(contracts, styleCensus, {})
+    expect(findings.map(f => `${f.ruleId} ${f.entity}`)).toEqual([
+      "styles/binding-missing widget.external",
+    ])
+  })
+})

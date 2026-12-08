@@ -81,7 +81,9 @@
  *     applies to box-grammar properties, ported to children); and code
  *     renders ZERO structural children at all while the contract declares
  *     some (every declared child is then unambiguously absent outright —
- *     `anatomy/node-missing` fires for each, still honoring `presentIf`).
+ *     `anatomy/node-missing` fires for each, still honoring `presentIf` —
+ *     unless an expression child sits there, which may render an element
+ *     the census cannot see, so absence is unproven and stays silent).
  *     Only when BOTH counts are non-zero and DIFFERENT — the genuinely
  *     ambiguous case, a `presentIf` sibling rendering being the common cause
  *     but not the only one — does this module stay SILENT for that node's
@@ -533,6 +535,14 @@ function compareNode(anatomy, elementName, codeNode, ctx) {
     // since there is nothing to align against. Recursing with `undefined`
     // reuses the same presentIf-skip the direct-absence branch above already
     // applies.
+    //
+    // EXCEPT under an expression child (issue #132). `{icon}` or
+    // `{renderError()}` may well render an element — a prop holding one, a
+    // helper returning one — and the census cannot see which, so it records
+    // content, not a position. Absence is then unproven, and unproven is never
+    // reported as missing. Literal text cannot render an element, so it keeps
+    // the finding.
+    if (contentChildrenOf(codeNode).some(child => child.kind !== "text")) return
     for (const childName of declaredChildren) {
       compareNode(anatomy, childName, undefined, ctx)
     }
