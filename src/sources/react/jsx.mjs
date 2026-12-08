@@ -580,7 +580,11 @@ function tagNameText(ts, tagNameNode) {
 // a DOM element by JSX's own rule and is never looked up.
 function resolveTag(ts, tagNameNode, scope) {
   const text = tagNameText(ts, tagNameNode)
-  if (ts.isIdentifier(tagNameNode) && scope?.tags.has(text)) {
+  if (
+    ts.isIdentifier(tagNameNode) &&
+    /^[A-Z]/.test(text) &&
+    scope?.tags.has(text)
+  ) {
     const bound = scope.tags.get(text)
     return bound === null ? { unresolved: true } : { tag: bound }
   }

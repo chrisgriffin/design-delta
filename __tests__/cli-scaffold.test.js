@@ -1136,6 +1136,95 @@ describe("design-delta scaffold — styles (issue #236)", () => {
   })
 })
 
+// Divergent roots whose second (`<a>`) branch renders a child the first
+// (`<button>`) does not: that child is a node only `$variants` declares. Its
+// selector binds
+// the one token the synthetic `tokens.json` matches, so a draft that skipped
+// it would leave the styles check a bound class with no contract styles.
+const VARIANT_ONLY_STYLED_TSX = `export type LinkCtaProps = {
+  href?: string
+  label: string
+}
+
+export function LinkCta({ href, label }: LinkCtaProps) {
+  if (!href) return <button className="acmeLinkCta">{label}</button>
+  return (
+    <a className="acmeLinkCta" href={href}>
+      <span className="span">{label}</span>
+    </a>
+  )
+}
+`
+
+const VARIANT_ONLY_STYLED_STYLES = `.acmeLinkCta {
+  .span {
+    color: var(--acme-color-fg);
+  }
+}
+`
+
+describe("design-delta scaffold — styles on a variant-only node (issue #132)", () => {
+  it("drafts styles for a node only a variant declares, so its first styles audit is clean", async () => {
+    await withSyntheticProject(
+      customComponents([
+        {
+          name: "link-cta",
+          dir: "link-cta",
+          tsx: VARIANT_ONLY_STYLED_TSX,
+          styles: VARIANT_ONLY_STYLED_STYLES,
+          contract: undefined,
+        },
+      ]),
+      async project => {
+        const scaffolded = await runCapture(["LinkCta"], {
+          config: project.configPath,
+        })
+        expect(scaffolded.code).toBe(0)
+
+        const contract = JSON.parse(
+          readFileSync(
+            join(
+              project.root,
+              SYNTHETIC_PATHS.contractsDir,
+              "link-cta.spec.json",
+            ),
+            "utf8",
+          ),
+        )
+        const variantOnly = Object.values(contract.anatomy.$variants).flatMap(
+          variant =>
+            Object.keys(variant).filter(
+              name =>
+                name !== "when" &&
+                !/^[$_]/.test(name) &&
+                !(name in contract.anatomy),
+            ),
+        )
+        expect(variantOnly.length).toBeGreaterThan(0)
+        for (const name of variantOnly) {
+          expect(contract.styles?.[name]?.base?.color).toEqual({
+            token: "acme.color.fg",
+          })
+        }
+
+        const writes = []
+        const code = await run(
+          ["audit", "--styles", "--json", "--config", project.configPath],
+          {
+            stdout: { write: c => writes.push(c) },
+            stderr: { write: () => {} },
+          },
+        )
+        expect(code).toBe(0)
+        const payload = JSON.parse(writes.join(""))
+        expect(
+          payload.findings.filter(f => f.entity.startsWith("link-cta")),
+        ).toEqual([])
+      },
+    )
+  })
+})
+
 describe("design-delta scaffold — refuses rather than guesses", () => {
   it("refuses when no <Component> argument is given", async () => {
     await withSyntheticProject(undefined, async project => {

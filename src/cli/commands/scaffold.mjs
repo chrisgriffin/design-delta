@@ -86,6 +86,7 @@ import {
   locateVariantSelector,
   PROPERTY_DEFS,
   resolveCssFinest,
+  styledNodes,
 } from "../../modules/styles.mjs"
 import { candidateVarNames } from "../../modules/tokens.mjs"
 import {
@@ -413,8 +414,11 @@ function draftContractForComponent({
       const fileCensus = styleCensus.files[0]
       stylesPath = fileCensus.file
       if (anatomyNodeMap) {
+        // The same node set the styles check compares (base plus every
+        // variant-only node), or a node only one branch renders is drafted no
+        // styles and the scaffolded contract fails its own first audit.
         const drafted = draftStyles(
-          anatomyNodeMap,
+          Object.fromEntries(styledNodes(anatomy)),
           buildFileIndex(fileCensus),
           component.props,
           resolveTokenBinding,

@@ -177,6 +177,42 @@ describe("#132 — a local tag variable resolves, or the root is unresolved", ()
     expect(findings).toEqual(["anatomy/coverage-partial widget"])
   })
 
+  // A lowercase tag is a DOM element by JSX's own rule, so a same-named
+  // local, from any of the three places a scope reads one, never changes it.
+  it.each([
+    [
+      "a destructured prop default",
+      `export function Widget({ title = "Close" }: any) {
+        return <svg><title>{title}</title></svg>
+      }`,
+    ],
+    [
+      "a body const that may hold more than one value",
+      `export function Widget(props: any) {
+        const title = props.title ?? "Close"
+        return <svg><title>{title}</title></svg>
+      }`,
+    ],
+    [
+      "a module-level const",
+      `const title = "Close"
+      export function Widget() {
+        return <svg><title>{title}</title></svg>
+      }`,
+    ],
+  ])("a lowercase tag is never read through %s", (_, source) => {
+    const child = census(source).root.children[0]
+    expect(child).toEqual(
+      expect.objectContaining({ kind: "element", tag: "title" }),
+    )
+    expect(
+      audit(source, {
+        root: { type: "container", element: "svg", children: ["title"] },
+        title: { type: "text", element: "title" },
+      }),
+    ).not.toContainEqual(expect.stringContaining("anatomy/element-mismatch"))
+  })
+
   it("control: an imported component root is still a component", () => {
     const source = `
       import { Card } from "./card"

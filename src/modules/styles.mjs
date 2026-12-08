@@ -1104,7 +1104,7 @@ function processPropertySet(base, declarations, cssVarPrefix, ctx) {
 // nodes a styled node only one branch renders was never compared at all
 // (issue #132), though the loader accepts styles keyed to it. `$`-prefixed
 // keys are structure, not elements, and `^_` keys are already stripped.
-function styledNodes(anatomy) {
+export function styledNodes(anatomy) {
   const nodes = new Map()
   for (const name of Object.keys(anatomy)) {
     if (!name.startsWith("$")) nodes.set(name, anatomy[name])
