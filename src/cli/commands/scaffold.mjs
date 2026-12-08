@@ -119,21 +119,27 @@ export const FLAG_SPEC = {
 export const TITLE_PATTERN = /^[A-Z][A-Za-z0-9]*$/
 
 /**
- * Every component file whose basename (kebab-cased) matches the given
- * PascalCase title — `SampleButton` matches `sample-button.tsx`, the
- * convention this repo's own contract fixtures already use. Returns every
- * match rather than the first, so the caller can refuse an ambiguous name
- * instead of silently picking one.
+ * Every component file named for the given PascalCase title, in any of the
+ * casings component files are written in: `SampleButton` matches
+ * `sample-button.tsx`, `SampleButton.tsx`, `sample_button.tsx` and
+ * `sampleButton.tsx`, and an `index.tsx` matches by its directory's name
+ * (`SampleButton/index.tsx`). Matching kebab-case alone missed every
+ * PascalCase-named file (issue #131). Returns every match rather than the
+ * first, so the caller can refuse an ambiguous name instead of silently
+ * picking one.
  *
  * @param {string[]} files absolute paths from `findComponentFiles`
  * @param {string} title PascalCase component name
  * @returns {string[]}
  */
 export function matchComponentFiles(files, title) {
-  const target = kebabCase(title)
+  const squash = text => text.toLowerCase().replace(/[-_]/g, "")
+  const target = squash(title)
   return files.filter(file => {
-    const base = file.slice(file.lastIndexOf("/") + 1).replace(/\.tsx$/, "")
-    return base.toLowerCase() === target
+    const parts = file.replace(/\\/g, "/").split("/")
+    let base = parts.at(-1).replace(/\.tsx$/, "")
+    if (base === "index" && parts.length > 1) base = parts.at(-2)
+    return squash(base) === target
   })
 }
 
@@ -356,7 +362,10 @@ function draftContractForComponent({
   // drafts is a component carrying its candidate trees (`divergent-roots`,
   // ADR-002 D5): those are a variant-keyed anatomy, so omitting would discard
   // what the census read rather than refuse to guess (issue #431).
-  const jsxResult = extractJsxComponent(absFile, { label: component.file })
+  const jsxResult = extractJsxComponent(absFile, {
+    label: component.file,
+    title,
+  })
   const jsxComponent = jsxResult.ok ? jsxResult.component : null
   const propNames = new Set(component.props.map(prop => prop.name))
   const anatomy =
@@ -626,7 +635,13 @@ export async function runScaffold(cmdArgv, ctx) {
     return 1
   }
 
-  const census = extractComponents(matches, { root, onProgress: bus })
+  // The title chooses the component, so a file exporting `CardHeader` before
+  // `Card` drafts Card's API under Card's title (issue #131).
+  const census = extractComponents(matches, {
+    root,
+    onProgress: bus,
+    titles: new Map([[toPosixRelative(root, matches[0]), title]]),
+  })
   if (census.skipped) {
     io.stderr.write(
       `design-delta scaffold: ${census.diagnostics[0]?.message || "components census skipped"}\n`,

@@ -747,10 +747,16 @@ describe("the adopt skill's component names", () => {
     }
   })
 
-  it("is right that a PascalCase basename resolves under no PascalCase name", () => {
-    expect(adopt.text).toContain("`ButtonGroup.tsx`")
+  // A PascalCase basename resolved under no name until issue #131.
+  it("is right that a PascalCase basename resolves under the same name", () => {
+    expect(adopt.text).toContain("so is `ButtonGroup.tsx`")
     const file = "/project/components/ButtonGroup.tsx"
-    expect(matchComponentFiles([file], "ButtonGroup")).toEqual([])
+    expect(matchComponentFiles([file], "ButtonGroup")).toEqual([file])
+  })
+
+  it("is right that an index.tsx answers to its directory's name", () => {
+    const file = "/project/components/button-group/index.tsx"
+    expect(matchComponentFiles([file], "ButtonGroup")).toEqual([file])
   })
 })
 

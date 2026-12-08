@@ -1,0 +1,271 @@
+/**
+ * sources-extract-shapes.test.js — issue #131: the React adapter finds the
+ * contracted component, and every prop it declares, in the component shapes
+ * real codebases write.
+ *
+ * Each fixture under `fixtures/shapes/` is one shape the adapter used to miss
+ * or misread. Every case asserts the props actually read, not merely that a
+ * component was found, and runs BOTH readers: they share one finder
+ * (`src/sources/react/find.mjs`), so a file must never census one export's
+ * props beside another export's markup.
+ */
+
+import { join } from "node:path"
+
+import { extractComponent } from "../src/sources/react/extract.mjs"
+import { extractJsxComponent } from "../src/sources/react/jsx.mjs"
+import { runComponentsCheck } from "../src/modules/components.mjs"
+import { matchComponentFiles } from "../src/cli/commands/scaffold.mjs"
+
+const SHAPES = join(process.cwd(), "__tests__", "fixtures", "shapes")
+const fixture = name => join(SHAPES, name)
+
+function propsOf(result) {
+  expect(result.diagnostics).toEqual([])
+  expect(result.ok).toBe(true)
+  return Object.fromEntries(
+    result.component.props.map(({ name, ...rest }) => [name, rest]),
+  )
+}
+
+function rootTag(file, title) {
+  const { ok, component } = extractJsxComponent(file, { title })
+  expect(ok).toBe(true)
+  expect(component.resolvable).toBe(true)
+  return component.root.tag
+}
+
+describe("issue #131 — every shape is found as the contracted component", () => {
+  const cases = [
+    {
+      shape: "`function X(){}` + `export { X }`",
+      file: "named-later.tsx",
+      title: "Button",
+      name: "Button",
+      namedExport: true,
+      tag: "button",
+      props: {
+        disabled: { type: "boolean", required: false },
+        label: { type: "string", required: true },
+      },
+    },
+    {
+      shape: "`export { X as Y }`",
+      file: "export-alias.tsx",
+      title: "Link",
+      name: "Link",
+      namedExport: true,
+      tag: "a",
+      props: { href: { type: "string", required: true } },
+    },
+    {
+      shape: "`export default memo(Chip)`",
+      file: "default-memo.tsx",
+      title: "Chip",
+      name: "Chip",
+      namedExport: false,
+      tag: "span",
+      props: { text: { type: "string", required: true } },
+    },
+    {
+      shape: "`memo(forwardRef(...))`",
+      file: "memo-forward-ref.tsx",
+      title: "Toggle",
+      name: "Toggle",
+      namedExport: true,
+      tag: "button",
+      props: {
+        pressed: { type: "boolean", required: false, default: false },
+      },
+    },
+    {
+      shape: "`forwardRef(Inner)`",
+      file: "forward-ref-identifier.tsx",
+      title: "Field",
+      name: "Field",
+      namedExport: true,
+      tag: "input",
+      props: {
+        name: { type: "string", required: true },
+        size: { type: "enum", values: ["sm", "md"], required: false },
+      },
+    },
+    {
+      shape: "`Object.assign(Root, {...})`",
+      file: "object-assign.tsx",
+      title: "Menu",
+      name: "Menu",
+      namedExport: true,
+      tag: "ul",
+      props: { open: { type: "boolean", required: false, default: false } },
+    },
+    {
+      shape: "a default-exported arrow",
+      file: "default-arrow.tsx",
+      title: "Badge",
+      name: undefined,
+      namedExport: false,
+      tag: "span",
+      props: { count: { type: "number", required: true } },
+    },
+    {
+      shape: "a `React.FC<P>` annotation",
+      file: "fc-annotation.tsx",
+      title: "Tag",
+      name: "Tag",
+      namedExport: true,
+      tag: "em",
+      props: { label: { type: "string", required: true } },
+    },
+  ]
+
+  it.each(cases)(
+    "$shape: props read off the component",
+    ({ file, title, name, namedExport, props }) => {
+      const result = extractComponent(fixture(file), { title })
+      expect(propsOf(result)).toEqual(props)
+      expect(result.component.name).toBe(name)
+      expect(result.component.namedExport).toBe(namedExport)
+    },
+  )
+
+  it.each(cases)(
+    "$shape: the tree reader finds the same component",
+    ({ file, title, tag }) => {
+      expect(rootTag(fixture(file), title)).toBe(tag)
+    },
+  )
+
+  it.each(cases)(
+    "$shape: found without a title too (the file has one component)",
+    ({ file, props }) => {
+      expect(propsOf(extractComponent(fixture(file)))).toEqual(props)
+    },
+  )
+})
+
+describe("issue #131 — the component is chosen by the contract's title, never by file order", () => {
+  const CARD = fixture("card.tsx")
+
+  it("takes the titled export, past a hook, a helper and another component above it", () => {
+    const result = extractComponent(CARD, { title: "Card" })
+    expect(result.component.name).toBe("Card")
+    expect(propsOf(result)).toEqual({
+      elevated: { type: "boolean", required: false, default: false },
+    })
+    expect(rootTag(CARD, "Card")).toBe("article")
+  })
+
+  it("takes the other export when the contract titles that one", () => {
+    const result = extractComponent(CARD, { title: "CardHeader" })
+    expect(result.component.name).toBe("CardHeader")
+    expect(propsOf(result)).toEqual({
+      heading: { type: "string", required: true },
+    })
+    expect(rootTag(CARD, "CardHeader")).toBe("header")
+  })
+
+  it("never takes a hook or a lowercase helper, even with no title: the basename decides", () => {
+    expect(extractComponent(CARD).component.name).toBe("Card")
+    expect(rootTag(CARD)).toBe("article")
+  })
+
+  it("finds nothing rather than guess when the title names none of several components", () => {
+    const props = extractComponent(CARD, { title: "Panel" })
+    const tree = extractJsxComponent(CARD, { title: "Panel" })
+    expect(props.diagnostics.map(d => d.code)).toEqual(["no-component-found"])
+    expect(tree.diagnostics.map(d => d.code)).toEqual(["no-component-found"])
+  })
+})
+
+describe("issue #131 — props from type arguments, helper types and method signatures", () => {
+  const HELPERS = fixture("props-helpers.tsx")
+
+  it("censuses Omit<>, PropsWithChildren<>, VariantProps<typeof cva> and method signatures", () => {
+    const result = extractComponent(HELPERS, { title: "Action" })
+    expect(propsOf(result)).toEqual({
+      block: { type: "boolean", required: false },
+      children: { type: "slot", required: false },
+      icon: { type: "string", required: false },
+      label: { type: "string", required: true },
+      onBlur: { type: "function", required: false },
+      onChange: { type: "function", required: true },
+      size: { type: "enum", values: ["sm", "md"], required: false },
+      tone: { type: "enum", values: ["info", "warn"], required: false },
+    })
+    // Every arm was read, so absence from this list is evidence.
+    expect(result.component.partialProps).toBeUndefined()
+  })
+
+  it("reads Pick<> and Partial<>, and marks the census partial for a library arm", () => {
+    const result = extractComponent(HELPERS, { title: "NativeAction" })
+    expect(propsOf(result)).toEqual({
+      label: { type: "string", required: true },
+      tone: { type: "enum", values: ["info", "warn"], required: false },
+    })
+    expect(result.component.partialProps).toBe(true)
+  })
+
+  it("never raises prop-missing for a prop only an unreadable arm could declare", () => {
+    const { component } = extractComponent(HELPERS, { title: "NativeAction" })
+    const contracts = [
+      {
+        id: "native-action",
+        file: "native-action.contract.json",
+        contract: {
+          id: "native-action",
+          title: "NativeAction",
+          sources: { code: { path: component.file } },
+          props: {
+            label: { type: "string", required: true },
+            tone: { type: "enum", values: ["info", "warn"] },
+            disabled: { type: "boolean" },
+          },
+        },
+      },
+    ]
+    const findings = runComponentsCheck(
+      contracts,
+      { ok: true, components: [component] },
+      {},
+    )
+    expect(findings.map(f => f.ruleId)).not.toContain("components/prop-missing")
+
+    // The same census with every arm read still reports it.
+    const complete = { ...component, partialProps: undefined }
+    const strict = runComponentsCheck(
+      contracts,
+      { ok: true, components: [complete] },
+      {},
+    )
+    expect(strict.map(f => f.ruleId)).toContain("components/prop-missing")
+  })
+})
+
+describe("issue #131 — a type the classifier does not know is unknown, not slot", () => {
+  it("classifies boolean unions, template literals, slots and object types", () => {
+    expect(propsOf(extractComponent(fixture("classifier.tsx")))).toEqual({
+      align: { type: "string", required: false },
+      checked: { type: "unknown", required: false },
+      footer: { type: "slot", required: false },
+      icon: { type: "slot", required: false },
+      meta: { type: "unknown", required: false },
+      render: { type: "function", required: false },
+      width: { type: "string", required: false },
+    })
+  })
+})
+
+describe("issue #131 — scaffold finds a component file in any casing", () => {
+  it("matches PascalCase, kebab-case and an index.tsx by its directory", () => {
+    const files = [
+      "/p/components/SampleButton.tsx",
+      "/p/components/sample-button.tsx",
+      "/p/components/sample-button/index.tsx",
+      "/p/components/sample-buttons.tsx",
+    ]
+    expect(matchComponentFiles(files, "SampleButton")).toEqual(
+      files.slice(0, 3),
+    )
+  })
+})

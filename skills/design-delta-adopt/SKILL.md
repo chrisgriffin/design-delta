@@ -144,17 +144,19 @@ npx design-delta map --json
 
 Order it by how much of the codebase each component reaches. `impact` and
 `scaffold` find a component by its file's basename, never by what the file
-exports: the name, kebab-cased, must equal the basename lowercased. So build
+exports: the name must equal the basename with case, hyphens and underscores
+ignored, and an `index.tsx` answers to its directory's name. So build
 `<Component>` from the basename, capitalizing each hyphen-separated word
-(`button-group.tsx` is `ButtonGroup`), and run:
+(`button-group.tsx` is `ButtonGroup`, and so is `ButtonGroup.tsx`), and run:
 
 ```
 npx design-delta impact <Component> --json
 ```
 
-A basename that is not lowercase kebab-case (`ButtonGroup.tsx`), or that
-names no component (`index.tsx`), has no name either command resolves: it
-goes to the end of the list with that as its reason.
+A file whose basename names no component (`utils.tsx`), or an `index.tsx`
+whose directory's name is shared with another file, has no name either
+command resolves to it alone: it goes to the end of the list with that as its
+reason.
 
 `usedBy` counts only imports from inside `paths.componentsDir`, and only
 relative ones (`./`, `../`, a relative dynamic `import()`), each against the

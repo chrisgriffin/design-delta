@@ -42,15 +42,17 @@ type ∈ boolean | string | number | enum | slot | function | unknown
 - `values` — present only when `type: "enum"`, the canonical values in code
   casing.
 - `type: "slot"` — arbitrary renderable content (React's `ReactNode`, roughly).
+  A claim, made only for a type that says so.
 - `type: "unknown"` — the type could not be resolved (an unresolvable import,
-  a path alias with no tsconfig, …). **Not `"slot"`** — the parity check
-  declines the comparison for an unknown-typed prop rather than inventing a
-  mismatch against whatever the contract declares.
+  a path alias with no tsconfig, …), or it is one the vocabulary has no word
+  for (an object type, `boolean | "indeterminate"`). **Not `"slot"`** — the
+  parity check declines the comparison for an unknown-typed prop rather than
+  inventing a mismatch against whatever the contract declares.
 
 **Per-component envelope** (`extractComponent`):
 
 ```
-{ ok: true,  component: {file, props, name?, namedExport}, diagnostics: [] }
+{ ok: true,  component: {file, props, name?, namedExport, partialProps?}, diagnostics: [] }
 { ok: false, componentConfirmed: true,  component: null, diagnostics: [...] }  // component found, props unreadable
 { ok: false, componentConfirmed: false, component: null, diagnostics: [...] }  // no component here at all
 ```
@@ -59,6 +61,18 @@ type ∈ boolean | string | number | enum | slot | function | unknown
 `namedExport` says whether it is a NAMED export (`export const X`,
 `export function X`) rather than the file's default export — what a
 generated import of the component has to match.
+
+`partialProps: true` says some part of the props type could not be read — a
+third-party or unresolvable type, a mapped type — so a prop missing from
+`props` may still exist. The parity check then never reports a contracted
+prop as missing from code; absence is evidence only when every part was read.
+Present only when true.
+
+**Which component.** A file can export more than one function. Both readers
+take an optional `title` (the whole-set forms a `titles` map, keyed by file
+label) and census the export carrying that name, never simply the first one
+in the file; with no title, the one named after the file. The CLI passes each
+contract's `title`, keyed by its `sources.code.path`.
 
 `componentConfirmed` is the answer to a DIFFERENT question than `ok`: whether
 this file declares an exported component AT ALL, independent of whether its
@@ -224,9 +238,13 @@ stated reason.
 
 ## What's still React-specific here, by design
 
-The higher-order-component unwrapping (`forwardRef`/`memo`, and which type
-argument carries the props type for each) lives in
-[`src/sources/react/hoc.mjs`](../src/sources/react/hoc.mjs) — genuinely React
-vocabulary, not part of the adapter CONTRACT above. A second adapter's own
+Finding the component — every way a file exports a function, the wrappers
+around it, and the choice by title — lives in
+[`src/sources/react/find.mjs`](../src/sources/react/find.mjs), the one finder
+both React readers share. The higher-order-component unwrapping it uses
+(`forwardRef`/`memo`/`Object.assign`, and which type argument carries the
+props type for each) lives in
+[`src/sources/react/hoc.mjs`](../src/sources/react/hoc.mjs). Both are
+genuinely React vocabulary, not part of the adapter CONTRACT above. A second adapter's own
 equivalent (Angular has no analog; a web component might) is that adapter's
 own concern, not something this document prescribes.

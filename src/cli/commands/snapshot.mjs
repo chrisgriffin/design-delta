@@ -58,7 +58,11 @@ export function buildEntityStates(contracts, { root, config, designHashFor }) {
     }
 
     const absPath = join(root, codePath)
-    const result = extractComponent(absPath, { label: codePath, root })
+    const result = extractComponent(absPath, {
+      label: codePath,
+      root,
+      title: contract.title,
+    })
     if (!result.ok) {
       skipped.push({
         id,

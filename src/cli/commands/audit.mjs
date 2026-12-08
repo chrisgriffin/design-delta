@@ -262,6 +262,25 @@ export function contractScope({ id, contract }) {
 // declare `id` — read back for their `id`, since a contract that failed
 // validation is not in the loaded set. A file that is not even JSON is
 // matched by name instead (`<id>.` then the project's contract suffix).
+// Each component file's contract title, keyed by the contract's
+// `sources.code.path` — what the census labels a file by. The adapter picks
+// the component by it, never by the order a file declares its exports in
+// (issue #131). A file two contracts name under different titles is left
+// out: either title would be a guess, and the census holds one entry a file.
+function componentTitles(contracts) {
+  const titles = new Map()
+  const conflicted = new Set()
+  for (const { contract } of contracts) {
+    const path = contract?.sources?.code?.path
+    if (!path || typeof contract.title !== "string") continue
+    if (titles.has(path) && titles.get(path) !== contract.title)
+      conflicted.add(path)
+    titles.set(path, contract.title)
+  }
+  for (const path of conflicted) titles.delete(path)
+  return titles
+}
+
 function failedContractFiles(contractsResult, id, root) {
   const loaded = new Set(contractsResult.contracts.map(entry => entry.file))
   const files = new Set()
@@ -745,6 +764,7 @@ export async function runAudit(cmdArgv, ctx) {
     census = framework.extractComponents(componentFiles, {
       root,
       onProgress: bus,
+      titles: componentTitles(contractsResult.contracts),
     })
     const usageCensus = censusComponentUsage(config, { root, onProgress: bus })
 
@@ -934,6 +954,7 @@ export async function runAudit(cmdArgv, ctx) {
     jsxCensus = framework.extractJsxComponents(componentFiles, {
       root,
       onProgress: bus,
+      titles: componentTitles(contractsResult.contracts),
     })
 
     // Same "surface skips, it doesn't fail the run" principle as the
