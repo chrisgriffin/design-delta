@@ -1225,6 +1225,53 @@ describe("design-delta scaffold — styles on a variant-only node (issue #132)",
   })
 })
 
+describe("design-delta scaffold — a `_scaffold` note is never a style element (issue #132)", () => {
+  // Every drafted variant carries a `_scaffold` todo beside its nodes, and so
+  // may `$variants` itself. The loader strips every `_` key, so the styles
+  // draft and the counts read the anatomy the same way: a note is never a
+  // node, so it is never drafted styles and never counted unmapped.
+  it.each([
+    ["divergent roots, no classes", DIVERGENT_ROOTS_TSX, undefined],
+    [
+      "divergent roots, a variant-only styled node",
+      VARIANT_ONLY_STYLED_TSX,
+      VARIANT_ONLY_STYLED_STYLES,
+    ],
+  ])("%s", async (_, tsx, styles) => {
+    await withSyntheticProject(
+      customComponents([
+        { name: "link-cta", dir: "link-cta", tsx, styles, contract: undefined },
+      ]),
+      async project => {
+        const { code, stdout } = await runCapture(["LinkCta", "--json"], {
+          config: project.configPath,
+        })
+        expect(code).toBe(0)
+        const payload = JSON.parse(stdout)
+        expect(payload.styleUnmappedCount).toBe(0)
+        expect(payload.anatomyVariantCount).toBe(1)
+
+        const contract = JSON.parse(
+          readFileSync(
+            join(
+              project.root,
+              SYNTHETIC_PATHS.contractsDir,
+              "link-cta.spec.json",
+            ),
+            "utf8",
+          ),
+        )
+        expect(JSON.stringify(contract.anatomy)).toContain("_scaffold")
+        expect(
+          Object.keys(contract.styles ?? {}).filter(name =>
+            name.startsWith("_"),
+          ),
+        ).toEqual([])
+      },
+    )
+  })
+})
+
 describe("design-delta scaffold — refuses rather than guesses", () => {
   it("refuses when no <Component> argument is given", async () => {
     await withSyntheticProject(undefined, async project => {

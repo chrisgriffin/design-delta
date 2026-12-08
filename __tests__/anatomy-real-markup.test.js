@@ -278,6 +278,124 @@ describe("#132 — content binds through destructuring and decodes entities", ()
 })
 
 // ---------------------------------------------------------------------------
+// 3b. A name means what the innermost declaration visible at the return says.
+// ---------------------------------------------------------------------------
+
+describe("#132 — names follow the language's own block scoping", () => {
+  // The family: a declaration in a block the return is NOT inside never
+  // changes a name, and a binding this reader does not interpret (`let`,
+  // `var`, a function, a parameter, a loop variable) shadows an outer one.
+  it.each([
+    [
+      "a const in a loop body",
+      `export function Widget({ label: text, items }: any) {
+        for (const x of items) { const text = x }
+        return <p>{text}</p>
+      }`,
+    ],
+    [
+      "a const in an if block",
+      `export function Widget({ label: text, flag }: any) {
+        if (flag) { const text = "other" }
+        return <p>{text}</p>
+      }`,
+    ],
+    [
+      "a const in a nested function",
+      `export function Widget({ label: text }: any) {
+        const onClick = () => { const text = 1 }
+        return <p onClick={onClick}>{text}</p>
+      }`,
+    ],
+  ])("content stays bound to the prop past %s", (_, source) => {
+    expect(
+      audit(source, {
+        root: { type: "text", element: "p", content: { $prop: "label" } },
+      }),
+    ).toEqual([])
+  })
+
+  it.each([
+    [
+      "a top-level let",
+      `import { Link } from "./link"
+      const Wrapper = "section"
+      export function Widget(props: any) {
+        let Wrapper = props.as ?? Link
+        return <Wrapper />
+      }`,
+    ],
+    [
+      "a var in a nested block",
+      `import { Link } from "./link"
+      const Wrapper = "section"
+      export function Widget(props: any) {
+        if (props.as) { var Wrapper = props.as }
+        return <Wrapper />
+      }`,
+    ],
+    [
+      "a function declaration",
+      `const Wrapper = "section"
+      export function Widget() {
+        function Wrapper() { return null }
+        return <Wrapper />
+      }`,
+    ],
+    [
+      "a second parameter",
+      `const Wrapper = "section"
+      export function Widget(props: any, Wrapper: any) {
+        return <Wrapper />
+      }`,
+    ],
+    [
+      "a loop variable",
+      `const Wrapper = "section"
+      export function Widget({ items }: any) {
+        for (const Wrapper of items) return <Wrapper />
+        return null
+      }`,
+    ],
+    [
+      "a nested destructured prop",
+      `const Wrapper = "section"
+      export function Widget({ slots: { Wrapper } }: any) {
+        return <Wrapper />
+      }`,
+    ],
+  ])("a module const tag is shadowed by %s", (_, source) => {
+    expect(census(source).root).not.toEqual(
+      expect.objectContaining({ kind: "element", tag: "section" }),
+    )
+  })
+
+  it("control: a const in the block the return is inside still resolves", () => {
+    const source = `
+      export function Widget({ level }: any) {
+        if (level) {
+          const Tag = "h2"
+          return <Tag />
+        }
+        return <h3 />
+      }`
+    const component = census(source)
+    expect(component.branches.map(branch => branch.tag)).toEqual(["h2", "h3"])
+  })
+
+  it("control: a module const tag with no shadowing still resolves", () => {
+    const source = `
+      const Wrapper = "section"
+      export function Widget() {
+        return <Wrapper />
+      }`
+    expect(census(source).root).toEqual(
+      expect.objectContaining({ kind: "element", tag: "section" }),
+    )
+  })
+})
+
+// ---------------------------------------------------------------------------
 // 4. DOM attribute names.
 // ---------------------------------------------------------------------------
 

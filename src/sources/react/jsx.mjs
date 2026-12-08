@@ -340,11 +340,35 @@ function tagBindingOf(ts, initializer) {
   return null
 }
 
+// Every name a binding name binds: `a`, or each name inside `{a, b: [c]}`.
+function boundNames(ts, name, out = []) {
+  if (!name) return out
+  if (ts.isIdentifier(name)) out.push(name.text)
+  else if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name))
+    for (const element of name.elements)
+      if (!ts.isOmittedExpression(element)) boundNames(ts, element.name, out)
+  return out
+}
+
+// A name bound to something this reader does not interpret — a `let`, a
+// `var`, a function or class, a parameter, a loop or `catch` variable —
+// shadows whatever an outer scope said it was: from here on it is neither a
+// prop nor an element.
+function shadow(scope, names) {
+  for (const name of names) {
+    scope.props.delete(name)
+    scope.tags.delete(name)
+  }
+}
+
 // One `{a: b = "x"}` destructuring pattern into the scope: `b` renders prop
 // `a`, and when it is used as a tag, its default says which element.
 function addBindingPattern(ts, pattern, scope, { fromProps }) {
   for (const element of pattern.elements) {
-    if (element.dotDotDotToken || !ts.isIdentifier(element.name)) continue
+    if (element.dotDotDotToken || !ts.isIdentifier(element.name)) {
+      shadow(scope, boundNames(ts, element.name))
+      continue
+    }
     const local = element.name.text
     if (fromProps) {
       const key = element.propertyName
@@ -356,30 +380,92 @@ function addBindingPattern(ts, pattern, scope, { fromProps }) {
             : undefined
       if (prop !== undefined) scope.props.set(local, prop)
       else scope.props.delete(local)
-    }
+    } else scope.props.delete(local)
     const tag = tagBindingOf(ts, element.initializer)
     if (tag !== undefined) scope.tags.set(local, tag)
     else scope.tags.delete(local)
   }
 }
 
-// Every `const` declared in `node`'s own scope, in source order — never inside
-// a nested function, whose names are not the ones this component's markup
-// reads.
-function collectConstDeclarations(ts, node, out) {
-  if (!node) return
-  if (isFunctionLike(ts, node)) return
+// Every `var` in `node`'s own function scope, at any block depth — `var` is
+// hoisted to the function, so it shadows everywhere in it — never inside a
+// nested function.
+function collectVarNames(ts, node, out) {
+  if (!node || isFunctionLike(ts, node)) return
   if (
     ts.isVariableDeclarationList(node) &&
-    (node.flags & ts.NodeFlags.Const) !== 0
-  ) {
-    out.push(...node.declarations)
-    return
-  }
-  ts.forEachChild(node, child => collectConstDeclarations(ts, child, out))
+    (node.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) === 0
+  )
+    for (const declaration of node.declarations)
+      boundNames(ts, declaration.name, out)
+  ts.forEachChild(node, child => collectVarNames(ts, child, out))
 }
 
-// The names a component's markup reads, and what each stands for:
+// The nodes from `root` down to the one that contains `target`, outermost
+// first, `root` included — never past a nested function.
+function pathTo(ts, root, target) {
+  const path = []
+  let node = root
+  while (node) {
+    path.push(node)
+    if (node === target) break
+    let next
+    ts.forEachChild(node, child => {
+      if (
+        !next &&
+        child.pos <= target.pos &&
+        target.end <= child.end &&
+        !isFunctionLike(ts, child)
+      )
+        next = child
+    })
+    node = next
+  }
+  return path
+}
+
+// What one statement list's own declarations bind (a block, a `case`), in
+// source order. A `const` says what its name stands for; every other
+// declaration shadows the name.
+function addBlockDeclarations(ts, statements, scope, propsName) {
+  for (const statement of statements) {
+    if (
+      ts.isFunctionDeclaration(statement) ||
+      ts.isClassDeclaration(statement)
+    ) {
+      if (statement.name) shadow(scope, [statement.name.text])
+      continue
+    }
+    if (!ts.isVariableStatement(statement)) continue
+    const list = statement.declarationList
+    if ((list.flags & ts.NodeFlags.Const) === 0) {
+      for (const declaration of list.declarations)
+        shadow(scope, boundNames(ts, declaration.name))
+      continue
+    }
+    for (const declaration of list.declarations) {
+      if (ts.isObjectBindingPattern(declaration.name)) {
+        const init = unwrapParens(ts, declaration.initializer)
+        const fromProps = Boolean(
+          propsName && init && ts.isIdentifier(init) && init.text === propsName,
+        )
+        addBindingPattern(ts, declaration.name, scope, { fromProps })
+        continue
+      }
+      if (!ts.isIdentifier(declaration.name)) {
+        shadow(scope, boundNames(ts, declaration.name))
+        continue
+      }
+      const name = declaration.name.text
+      scope.props.delete(name)
+      const tag = tagBindingOf(ts, declaration.initializer)
+      if (tag !== undefined) scope.tags.set(name, tag)
+      else scope.tags.delete(name)
+    }
+  }
+}
+
+// The names one returned branch's markup reads, and what each stands for:
 //
 //   `props` — local name -> the prop it holds, from destructuring the props
 //     parameter (`({label: text})`) or the props object in the body
@@ -388,10 +474,14 @@ function collectConstDeclarations(ts, node, out) {
 //   `tags` — a capitalized local -> the DOM element it holds, or `null` when
 //     it may hold more than one thing (see `tagBindingOf`).
 //
-// Module-level `const`s are read first and the component's own names after,
-// so a name the component declares wins. A name declared twice in the body
-// (two blocks) says two things, so it is dropped rather than one winning.
-function buildScope(ts, fn, sourceFile) {
+// One rule, JavaScript's own: a name means what the INNERMOST declaration
+// visible at `candidate` says. So the scope is built outward-in along the
+// path from the module to the branch — module `const`s, the parameters, the
+// function's hoisted `var`s, then each enclosing block's own declarations —
+// and a declaration in a block the branch is not inside is never read. Only a
+// `const` (or a props destructuring) says what a name stands for; any other
+// binding of it shadows what an outer scope said.
+function buildScope(ts, fn, sourceFile, candidate) {
   const scope = { props: new Map(), tags: new Map() }
 
   for (const statement of sourceFile.statements) {
@@ -404,37 +494,38 @@ function buildScope(ts, fn, sourceFile) {
     }
   }
 
-  const [propsParam] = fn.parameters || []
+  const [propsParam, ...rest] = fn.parameters || []
   const propsName =
     propsParam && ts.isIdentifier(propsParam.name) ? propsParam.name.text : null
   if (propsParam && ts.isObjectBindingPattern(propsParam.name))
     addBindingPattern(ts, propsParam.name, scope, { fromProps: true })
+  else if (propsParam) shadow(scope, boundNames(ts, propsParam.name))
+  for (const param of rest) shadow(scope, boundNames(ts, param.name))
 
-  if (ts.isBlock(fn.body)) {
-    const declarations = []
-    collectConstDeclarations(ts, fn.body, declarations)
-    const seen = new Set()
-    for (const declaration of declarations) {
-      if (ts.isObjectBindingPattern(declaration.name)) {
-        const init = unwrapParens(ts, declaration.initializer)
-        const fromProps = Boolean(
-          propsName && init && ts.isIdentifier(init) && init.text === propsName,
-        )
-        addBindingPattern(ts, declaration.name, scope, { fromProps })
-        continue
-      }
-      if (!ts.isIdentifier(declaration.name)) continue
-      const name = declaration.name.text
-      scope.props.delete(name)
-      if (seen.has(name)) {
-        scope.tags.delete(name)
-        continue
-      }
-      seen.add(name)
-      const tag = tagBindingOf(ts, declaration.initializer)
-      if (tag !== undefined) scope.tags.set(name, tag)
-      else scope.tags.delete(name)
-    }
+  if (!ts.isBlock(fn.body)) return scope
+
+  const vars = []
+  collectVarNames(ts, fn.body, vars)
+  shadow(scope, vars)
+
+  const path = candidate ? pathTo(ts, fn.body, candidate) : [fn.body]
+  for (const node of path) {
+    if (ts.isBlock(node) || ts.isCaseClause(node) || ts.isDefaultClause(node))
+      addBlockDeclarations(ts, node.statements, scope, propsName)
+    else if (ts.isCaseBlock(node))
+      for (const clause of node.clauses)
+        addBlockDeclarations(ts, clause.statements, scope, propsName)
+    else if (
+      (ts.isForStatement(node) ||
+        ts.isForOfStatement(node) ||
+        ts.isForInStatement(node)) &&
+      node.initializer &&
+      ts.isVariableDeclarationList(node.initializer)
+    )
+      for (const declaration of node.initializer.declarations)
+        shadow(scope, boundNames(ts, declaration.name))
+    else if (ts.isCatchClause(node) && node.variableDeclaration)
+      shadow(scope, boundNames(ts, node.variableDeclaration.name))
   }
   return scope
 }
@@ -611,7 +702,7 @@ function rendersNothing(ts, candidate) {
 // The root tag of a returned branch, or null when the branch is not a plain
 // JSX element (a ternary, a call, a fragment) and therefore has no single root
 // this can name.
-function rootTagOf(ts, candidate, scope) {
+function rootTagOf(ts, candidate, scopeOf) {
   const expr = unwrapParens(ts, candidate)
   if (!isJsxElementLike(ts, expr)) return null
   const resolved = resolveTag(
@@ -619,7 +710,7 @@ function rootTagOf(ts, candidate, scope) {
     ts.isJsxSelfClosingElement(expr)
       ? expr.tagName
       : expr.openingElement.tagName,
-    scope,
+    scopeOf(candidate),
   )
   if (resolved.unresolved) return null
   return resolved.tag ?? resolved.name
@@ -637,8 +728,8 @@ function rootTagOf(ts, candidate, scope) {
 //     matched against (ADR-002 D5).
 //   "multiple-returns" — some branch has no nameable root (a ternary, a call).
 //     Neither claim can be made about it, so the weaker, older reason stands.
-function classifyMultiTree(ts, candidates, scope) {
-  const roots = candidates.map(candidate => rootTagOf(ts, candidate, scope))
+function classifyMultiTree(ts, candidates, scopeOf) {
+  const roots = candidates.map(candidate => rootTagOf(ts, candidate, scopeOf))
   if (roots.some(root => root === null)) return "multiple-returns"
   return new Set(roots).size > 1 ? "divergent-roots" : "intersectable"
 }
@@ -873,7 +964,7 @@ function failedResult(code, file, message) {
 // standard just because it has siblings.
 //
 // @returns {{root: object}|{reason: string}}
-function resolveBranch(ts, candidate, scope) {
+function resolveBranch(ts, candidate, scopeOf) {
   const expr = unwrapParens(ts, candidate)
 
   if (ts.isConditionalExpression(expr) || isLogicalConditional(ts, expr))
@@ -883,7 +974,7 @@ function resolveBranch(ts, candidate, scope) {
 
   // `scope` rides on the walk's shared slot: every node reads it, and no node
   // changes it.
-  const declineRef = { reason: null, scope }
+  const declineRef = { reason: null, scope: scopeOf(candidate) }
   const root = buildNode(ts, expr, declineRef)
   if (declineRef.reason) return { reason: declineRef.reason }
   return { root }
@@ -896,10 +987,10 @@ function resolveBranch(ts, candidate, scope) {
 // component's whole set of branches.
 //
 // @returns {{trees: object[]}|{reason: string}}
-function resolveBranches(ts, candidates, scope) {
+function resolveBranches(ts, candidates, scopeOf) {
   const trees = []
   for (const candidate of candidates) {
-    const branch = resolveBranch(ts, candidate, scope)
+    const branch = resolveBranch(ts, candidate, scopeOf)
     if (branch.reason) return { reason: branch.reason }
     trees.push(branch.root)
   }
@@ -991,7 +1082,8 @@ export function extractJsxComponent(
     )
 
   const candidates = findReturnedCandidates(ts, fn)
-  const scope = buildScope(ts, fn, sourceFile)
+  // Each branch reads the names visible where it is returned.
+  const scopeOf = candidate => buildScope(ts, fn, sourceFile, candidate)
   if (candidates.length === 0) return declinedResult(file, "no-jsx-returned")
 
   // Branches that render nothing are dropped BEFORE counting, so an early
@@ -1002,7 +1094,7 @@ export function extractJsxComponent(
   )
   if (rendering.length === 0) return declinedResult(file, "no-jsx-returned")
   if (rendering.length > 1) {
-    const kind = classifyMultiTree(ts, rendering, scope)
+    const kind = classifyMultiTree(ts, rendering, scopeOf)
 
     // The roots DIFFER, so there is still no single tree to hand
     // `modules/anatomy.mjs` and the decline stands unchanged. The candidate
@@ -1012,7 +1104,7 @@ export function extractJsxComponent(
     // branch cannot be resolved on its own, NOTHING is carried — see
     // `resolveBranches` — since a partial list would read as the whole set.
     if (kind === "divergent-roots") {
-      const resolved = resolveBranches(ts, rendering, scope)
+      const resolved = resolveBranches(ts, rendering, scopeOf)
       return declinedResult(
         file,
         kind,
@@ -1027,14 +1119,14 @@ export function extractJsxComponent(
     // nested Fragment) declines the whole component, exactly as a single
     // return would, since nothing is gained by intersecting a tree this
     // module could not resolve in the first place.
-    const resolved = resolveBranches(ts, rendering, scope)
+    const resolved = resolveBranches(ts, rendering, scopeOf)
     if (resolved.reason) return declinedResult(file, resolved.reason)
 
     const root = resolved.trees.reduce((acc, tree) => intersectNodes(acc, tree))
     return resolvedResult(file, root)
   }
 
-  const only = resolveBranch(ts, rendering[0], scope)
+  const only = resolveBranch(ts, rendering[0], scopeOf)
   if (only.reason) return declinedResult(file, only.reason)
   return resolvedResult(file, only.root)
 }

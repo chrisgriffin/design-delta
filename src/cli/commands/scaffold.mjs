@@ -93,6 +93,7 @@ import {
   ANATOMY_VARIANTS_KEY,
   anatomyNodes,
   loadContracts,
+  stripCommentKeys,
 } from "../../spec/contracts.mjs"
 import {
   buildScaffoldAnatomy,
@@ -393,11 +394,14 @@ function draftContractForComponent({
       : buildScaffoldAnatomyVariants(jsxComponent?.branches, propNames)
   const anatomyPartial = jsxComponent?.partial === true
   // `$variants` sits in the same map as the nodes but is NOT one (ADR-002 D2),
-  // so everything reading the map as a list of elements — the styles pass, the
-  // reported node count — reads it through the loader's own stripping rule
-  // rather than a second definition of "which keys are nodes".
-  const anatomyNodeMap = anatomy ? anatomyNodes(anatomy) : null
-  const anatomyVariants = anatomy?.[ANATOMY_VARIANTS_KEY]
+  // and a drafted `_scaffold` note sits beside them but is not one either, so
+  // everything reading the map as a list of elements — the styles pass, the
+  // reported node and variant counts — reads the anatomy as the loader will
+  // (`stripCommentKeys`, then `anatomyNodes`) rather than a second definition
+  // of "which keys are nodes".
+  const loadedAnatomy = anatomy ? stripCommentKeys(anatomy) : null
+  const anatomyNodeMap = loadedAnatomy ? anatomyNodes(loadedAnatomy) : null
+  const anatomyVariants = loadedAnatomy?.[ANATOMY_VARIANTS_KEY]
 
   // Styles (issue #236) — see the module docblock. Never a refusal reason,
   // same as anatomy: no configured suffix, no style file on disk, or no
@@ -418,7 +422,7 @@ function draftContractForComponent({
         // variant-only node), or a node only one branch renders is drafted no
         // styles and the scaffolded contract fails its own first audit.
         const drafted = draftStyles(
-          Object.fromEntries(styledNodes(anatomy)),
+          Object.fromEntries(styledNodes(loadedAnatomy)),
           buildFileIndex(fileCensus),
           component.props,
           resolveTokenBinding,
@@ -445,11 +449,10 @@ function draftContractForComponent({
   const anatomyNodeCount = anatomyNodeMap
     ? Object.keys(anatomyNodeMap).length
     : 0
-  // A `_scaffold` note sits alongside the variants (it names the branches that
-  // could not be drafted), so it is stripped out of the count the same way the
-  // loader strips it out of the contract.
+  // A `_scaffold` note beside the variants is already gone from
+  // `loadedAnatomy`, the same way the loader strips it out of the contract.
   const anatomyVariantCount = anatomyVariants
-    ? Object.keys(anatomyVariants).filter(name => !name.startsWith("_")).length
+    ? Object.keys(anatomyVariants).length
     : 0
   const styleElementCount = styles ? Object.keys(styles).length : 0
 
