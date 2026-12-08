@@ -514,6 +514,62 @@ describe("#132 — the adapter emits DOM attribute names", () => {
       }),
     ).toEqual(["anatomy/attribute-mismatch widget.root"])
   })
+
+  it("every SVG and XML name React renames censuses as its DOM name", () => {
+    const renamed = {
+      xmlnsXlink: "xmlns:xlink",
+      xlinkActuate: "xlink:actuate",
+      xlinkArcrole: "xlink:arcrole",
+      xlinkHref: "xlink:href",
+      xlinkRole: "xlink:role",
+      xlinkShow: "xlink:show",
+      xlinkTitle: "xlink:title",
+      xlinkType: "xlink:type",
+      xmlBase: "xml:base",
+      xmlLang: "xml:lang",
+      xmlSpace: "xml:space",
+      fontVariant: "font-variant",
+      fontStretch: "font-stretch",
+      fontSizeAdjust: "font-size-adjust",
+      colorRendering: "color-rendering",
+      unicodeBidi: "unicode-bidi",
+      glyphOrientationVertical: "glyph-orientation-vertical",
+      horizAdvX: "horiz-adv-x",
+      vertOriginY: "vert-origin-y",
+      panose1: "panose-1",
+      xHeight: "x-height",
+    }
+    const jsx = Object.keys(renamed)
+      .map(name => `${name}="v"`)
+      .join(" ")
+    const attributes = census(
+      `export const Widget = () => <svg ${jsx} viewBox="0 0 1 1" />`,
+    ).root.attributes
+    const expected = Object.fromEntries(
+      Object.values(renamed).map(dom => [dom, "v"]),
+    )
+    expect(attributes).toEqual({ ...expected, viewBox: "0 0 1 1" })
+  })
+
+  it("an exported SVG's `xmlnsXlink` matches a contract's `xmlns:xlink`", () => {
+    expect(
+      audit(
+        `export const Widget = () => (
+          <svg xmlnsXlink="http://www.w3.org/1999/xlink" viewBox="0 0 1 1" />
+        )`,
+        {
+          root: {
+            type: "frame",
+            element: "svg",
+            attributes: {
+              "xmlns:xlink": "http://www.w3.org/1999/xlink",
+              viewBox: "0 0 1 1",
+            },
+          },
+        },
+      ),
+    ).toEqual([])
+  })
 })
 
 // ---------------------------------------------------------------------------

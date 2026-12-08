@@ -11,8 +11,10 @@
  *
  * Stated as a table, not a rule: `viewBox` and `preserveAspectRatio` are
  * camelCase in the DOM too, so lower-casing every camelCase name would break
- * the SVG attributes that were right already. A name not in the table is
- * already its DOM name (`aria-*`, `data-*`, `role`, `type`, …) and passes
+ * the SVG attributes that were right already. The SVG and XML rows are every
+ * name React's DOM bindings alias (`getAttributeAlias`), so the table is
+ * complete for the attributes React renames; a name not in it is already its
+ * DOM name (`aria-*`, `data-*`, `role`, `type`, `viewBox`, …) and passes
  * through unchanged.
  */
 
@@ -71,33 +73,53 @@ const REACT_TO_DOM = Object.freeze({
   srcSet: "srcset",
   tabIndex: "tabindex",
   useMap: "usemap",
-  // SVG presentation attributes, hyphenated in the DOM
+  // SVG attributes, hyphenated in the DOM: React's own alias list
+  accentHeight: "accent-height",
   alignmentBaseline: "alignment-baseline",
+  arabicForm: "arabic-form",
   baselineShift: "baseline-shift",
+  capHeight: "cap-height",
   clipPath: "clip-path",
   clipRule: "clip-rule",
   colorInterpolation: "color-interpolation",
   colorInterpolationFilters: "color-interpolation-filters",
+  colorProfile: "color-profile",
+  colorRendering: "color-rendering",
   dominantBaseline: "dominant-baseline",
+  enableBackground: "enable-background",
   fillOpacity: "fill-opacity",
   fillRule: "fill-rule",
   floodColor: "flood-color",
   floodOpacity: "flood-opacity",
   fontFamily: "font-family",
   fontSize: "font-size",
+  fontSizeAdjust: "font-size-adjust",
+  fontStretch: "font-stretch",
   fontStyle: "font-style",
+  fontVariant: "font-variant",
   fontWeight: "font-weight",
+  glyphName: "glyph-name",
+  glyphOrientationHorizontal: "glyph-orientation-horizontal",
+  glyphOrientationVertical: "glyph-orientation-vertical",
+  horizAdvX: "horiz-adv-x",
+  horizOriginX: "horiz-origin-x",
   imageRendering: "image-rendering",
   letterSpacing: "letter-spacing",
   lightingColor: "lighting-color",
   markerEnd: "marker-end",
   markerMid: "marker-mid",
   markerStart: "marker-start",
+  overlinePosition: "overline-position",
+  overlineThickness: "overline-thickness",
   paintOrder: "paint-order",
+  panose1: "panose-1",
   pointerEvents: "pointer-events",
+  renderingIntent: "rendering-intent",
   shapeRendering: "shape-rendering",
   stopColor: "stop-color",
   stopOpacity: "stop-opacity",
+  strikethroughPosition: "strikethrough-position",
+  strikethroughThickness: "strikethrough-thickness",
   strokeDasharray: "stroke-dasharray",
   strokeDashoffset: "stroke-dashoffset",
   strokeLinecap: "stroke-linecap",
@@ -109,12 +131,34 @@ const REACT_TO_DOM = Object.freeze({
   textDecoration: "text-decoration",
   textRendering: "text-rendering",
   transformOrigin: "transform-origin",
+  underlinePosition: "underline-position",
+  underlineThickness: "underline-thickness",
+  unicodeBidi: "unicode-bidi",
+  unicodeRange: "unicode-range",
+  unitsPerEm: "units-per-em",
+  vAlphabetic: "v-alphabetic",
+  vHanging: "v-hanging",
+  vIdeographic: "v-ideographic",
+  vMathematical: "v-mathematical",
   vectorEffect: "vector-effect",
+  vertAdvY: "vert-adv-y",
+  vertOriginX: "vert-origin-x",
+  vertOriginY: "vert-origin-y",
   wordSpacing: "word-spacing",
   writingMode: "writing-mode",
+  xHeight: "x-height",
+  // XML-namespaced attributes, colon-separated in the DOM
+  xlinkActuate: "xlink:actuate",
+  xlinkArcrole: "xlink:arcrole",
   xlinkHref: "xlink:href",
+  xlinkRole: "xlink:role",
+  xlinkShow: "xlink:show",
+  xlinkTitle: "xlink:title",
+  xlinkType: "xlink:type",
+  xmlBase: "xml:base",
   xmlLang: "xml:lang",
   xmlSpace: "xml:space",
+  xmlnsXlink: "xmlns:xlink",
 })
 
 /**
