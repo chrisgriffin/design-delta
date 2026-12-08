@@ -167,7 +167,7 @@
 
 import { existsSync } from "node:fs"
 
-import { domAttributeName } from "./dom-attributes.mjs"
+import { domAttributeName, elementNamespace } from "./dom-attributes.mjs"
 import { resolveTypeScript } from "./extract.mjs"
 import { componentMissMessage, findComponent } from "./find.mjs"
 import { decodeJsxEntities } from "./jsx-entities.mjs"
@@ -301,14 +301,31 @@ function isJsxElementLike(ts, node) {
 // 1b. What the component's own names stand for (issue #132).
 // ---------------------------------------------------------------------------
 
+// The value an expression holds once every wrapper that changes only its TYPE
+// is peeled: parentheses, `as`, `satisfies`, a `<T>x` assertion and a `x!`
+// non-null assertion, in any order and nesting. None of them exists at run
+// time, so what a tag renders is read from what is left — one rule for every
+// shape a binding's value can be written in, rather than one per shape.
+function stripTypeWrappers(ts, node) {
+  let current = node
+  while (
+    current &&
+    (ts.isParenthesizedExpression(current) ||
+      ts.isAsExpression?.(current) ||
+      ts.isSatisfiesExpression?.(current) ||
+      ts.isTypeAssertionExpression?.(current) ||
+      ts.isNonNullExpression?.(current))
+  )
+    current = current.expression
+  return current
+}
+
 // The string literal an expression is, or undefined.
 function stringLiteralOf(ts, node) {
-  const expr = unwrapParens(ts, node)
+  const expr = stripTypeWrappers(ts, node)
   if (!expr) return undefined
   if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr))
     return expr.text
-  if (ts.isAsExpression?.(expr) || ts.isSatisfiesExpression?.(expr))
-    return stringLiteralOf(ts, expr.expression)
   return undefined
 }
 
@@ -323,7 +340,7 @@ function tagBindingOf(ts, initializer) {
   if (!initializer) return undefined
   const literal = stringLiteralOf(ts, initializer)
   if (literal !== undefined) return literal
-  const expr = unwrapParens(ts, initializer)
+  const expr = stripTypeWrappers(ts, initializer)
   const arms = ts.isConditionalExpression(expr)
     ? [expr.whenTrue, expr.whenFalse]
     : isLogicalConditional(ts, expr)
@@ -845,9 +862,20 @@ function buildNode(ts, node, declineRef) {
   const resolved = resolveTag(ts, tagNameNode, declineRef.scope)
   const isComponent = resolved.name !== undefined
 
+  // The namespace decides how an attribute's name reaches the DOM (HTML
+  // lower-cases it, SVG keeps its case), and it is the enclosing elements'
+  // to decide: children inherit it; a component's or an unresolved tag's
+  // children are rendered somewhere this reader cannot see, so it is unknown.
+  const parentNamespace = declineRef.namespace
+  const namespace =
+    isComponent || resolved.unresolved
+      ? undefined
+      : elementNamespace(resolved.tag, parentNamespace)
+  declineRef.namespace = namespace?.children
   const { nodes: children, variableCount } = isSelfClosing
     ? { nodes: [], variableCount: false }
     : buildChildren(ts, node.children, declineRef)
+  declineRef.namespace = parentNamespace
   if (declineRef.reason) return null
 
   // A tag held in a local that may be an element or a component
@@ -883,7 +911,7 @@ function buildNode(ts, node, declineRef) {
       // contracts and the census share (issue #132).
       const name = ts.isJsxNamespacedName?.(attr.name)
         ? `${attr.name.namespace.text}:${attr.name.name.text}`
-        : domAttributeName(attr.name.text)
+        : domAttributeName(attr.name.text, { svg: namespace.svg })
       attributes[name] = literalAttributeValue(ts, attr.initializer)
     }
     if (Object.keys(attributes).length > 0) built.attributes = attributes

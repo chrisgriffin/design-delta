@@ -180,6 +180,53 @@ describe("#132 — a local tag variable resolves, or the root is unresolved", ()
     expect(findings).toEqual(["anatomy/coverage-partial widget"])
   })
 
+  // Wrappers that change only a value's type are gone at run time, so a cast,
+  // `satisfies`, non-null assertion or extra parentheses around the binding —
+  // or around either arm — never turns the choice into a component.
+  it.each([
+    ["an `as` cast", `(asChild ? Slot : "button") as React.ElementType`],
+    ["`satisfies`", `(asChild ? Slot : "button") satisfies unknown`],
+    ["a non-null assertion", `(asChild ? Slot : "button")!`],
+    [
+      "nested casts and parens",
+      `((asChild ? Slot : "button") as any) as React.ElementType`,
+    ],
+    ["a cast arm", `asChild ? (Slot as any) : ("button" as const)`],
+    ["a cast logical", `(asChild && Slot || "button") as React.ElementType`],
+  ])("a choice under %s is an unresolved root, never <Comp/>", (_, value) => {
+    const source = `
+      import { Slot } from "./slot"
+      export const Widget = ({ asChild, children }: any) => {
+        const Comp = ${value}
+        return <Comp className="trigger">{children}</Comp>
+      }`
+    expect(census(source).root.kind).toBe("unresolved")
+    expect(
+      audit(source, {
+        root: {
+          type: "container",
+          element: "button",
+          content: { $prop: "children" },
+        },
+      }),
+    ).toEqual(["anatomy/coverage-partial widget"])
+  })
+
+  it.each([
+    ["an `as` cast", `"h2" as const`],
+    ["`satisfies`", `("h2" satisfies string)`],
+    ["a non-null assertion", `("h2" as any)!`],
+  ])("a literal under %s resolves to its element", (_, value) => {
+    const component = census(`
+      export const Widget = ({ children }: any) => {
+        const Tag = ${value}
+        return <Tag>{children}</Tag>
+      }`)
+    expect(component.root).toEqual(
+      expect.objectContaining({ kind: "element", tag: "h2" }),
+    )
+  })
+
   // A lowercase tag is a DOM element by JSX's own rule, so a same-named
   // local, from any of the three places a scope reads one, never changes it.
   it.each([
@@ -549,6 +596,80 @@ describe("#132 — the adapter emits DOM attribute names", () => {
       Object.values(renamed).map(dom => [dom, "v"]),
     )
     expect(attributes).toEqual({ ...expected, viewBox: "0 0 1 1" })
+  })
+
+  // HTML attribute names are case-insensitive and the DOM records them
+  // lower-cased; any camelCase prop React passes through unrenamed is that.
+  it("a camelCase HTML prop outside the table censuses lower-cased", () => {
+    const names = [
+      "imageSrcSet",
+      "imageSizes",
+      "autoCorrect",
+      "autoSave",
+      "classID",
+      "radioGroup",
+      "disablePictureInPicture",
+      "disableRemotePlayback",
+    ]
+    const jsx = names.map(name => `${name}="v"`).join(" ")
+    expect(
+      census(
+        `export const Widget = () => <link ${jsx} aria-hidden="true" data-fooBar="x" onClick={go} defaultValue="d" />`,
+      ).root.attributes,
+    ).toEqual({
+      ...Object.fromEntries(names.map(name => [name.toLowerCase(), "v"])),
+      "aria-hidden": "true",
+      "data-fooBar": "x",
+      onClick: { unresolved: true },
+      defaultValue: "d",
+    })
+  })
+
+  it("a contract declaring `imagesrcset` audits clean", () => {
+    expect(
+      audit(`export const Widget = () => <link imageSrcSet="a.png" />`, {
+        root: {
+          type: "frame",
+          element: "link",
+          attributes: { imagesrcset: "a.png" },
+        },
+      }),
+    ).toEqual([])
+  })
+
+  // The namespace is the enclosing elements': SVG keeps case down the tree,
+  // `foreignObject`'s children are HTML again, and an SVG-only tag with no
+  // enclosing element (a component's root) is SVG.
+  it("SVG descendants keep case; foreignObject children return to HTML", () => {
+    const root = census(`
+      export const Widget = () => (
+        <svg viewBox="0 0 1 1">
+          <a requiredExtensions="v"><path pathLength="1" /></a>
+          <foreignObject requiredExtensions="v"><div autoCorrect="off" /></foreignObject>
+        </svg>
+      )`).root
+    expect(root.attributes).toEqual({ viewBox: "0 0 1 1" })
+    const [link, foreign] = root.children
+    expect(link.attributes).toEqual({ requiredExtensions: "v" })
+    expect(link.children[0].attributes).toEqual({ pathLength: "1" })
+    expect(foreign.attributes).toEqual({ requiredExtensions: "v" })
+    expect(foreign.children[0].attributes).toEqual({ autocorrect: "off" })
+  })
+
+  it("an SVG-only root keeps case; an ambiguous root reads as HTML", () => {
+    expect(
+      census(`export const Widget = () => <path pathLength="1" />`).root
+        .attributes,
+    ).toEqual({ pathLength: "1" })
+    expect(
+      census(
+        `export const Widget = () => <a referrerPolicy="no-referrer" hrefLang="en" itemProp="url" />`,
+      ).root.attributes,
+    ).toEqual({
+      referrerpolicy: "no-referrer",
+      hreflang: "en",
+      itemprop: "url",
+    })
   })
 
   it("an exported SVG's `xmlnsXlink` matches a contract's `xmlns:xlink`", () => {

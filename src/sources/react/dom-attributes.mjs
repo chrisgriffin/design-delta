@@ -9,13 +9,19 @@
  * This adapter is the one place allowed to know React's spelling, so the
  * translation lives here and the census carries DOM names only.
  *
- * Stated as a table, not a rule: `viewBox` and `preserveAspectRatio` are
- * camelCase in the DOM too, so lower-casing every camelCase name would break
- * the SVG attributes that were right already. The SVG and XML rows are every
- * name React's DOM bindings alias (`getAttributeAlias`), so the table is
- * complete for the attributes React renames; a name not in it is already its
- * DOM name (`aria-*`, `data-*`, `role`, `type`, `viewBox`, …) and passes
- * through unchanged.
+ * Two steps, matching what the DOM does with the name React hands it:
+ *
+ * 1. The table: every name React renames on the way to the DOM (its own
+ *    `getAttributeAlias` list for SVG and XML, plus the HTML props whose DOM
+ *    name is not just their lower-case form, `htmlFor` -> `for`).
+ * 2. A name the table does not hold reaches `setAttribute` as written. On an
+ *    HTML element attribute names are case-insensitive and the DOM records
+ *    them lower-cased (`imageSrcSet` -> `imagesrcset`, `autoCorrect`,
+ *    `radioGroup`, …), so it is lower-cased; on an SVG element the DOM keeps
+ *    the case (`viewBox`, `preserveAspectRatio`), so it passes through.
+ *    `aria-*` and `data-*` are already written as the DOM name, and React's
+ *    own props (`onClick`, `defaultValue`) are not attributes at all; both
+ *    pass through on either.
  */
 
 const REACT_TO_DOM = Object.freeze({
@@ -163,8 +169,108 @@ const REACT_TO_DOM = Object.freeze({
 
 /**
  * @param {string} name an attribute as written in JSX
+ * @param {{svg?: boolean}} [where] whether the element is in the SVG namespace
  * @returns {string} its DOM name
  */
-export function domAttributeName(name) {
-  return Object.hasOwn(REACT_TO_DOM, name) ? REACT_TO_DOM[name] : name
+export function domAttributeName(name, { svg = false } = {}) {
+  if (Object.hasOwn(REACT_TO_DOM, name)) return REACT_TO_DOM[name]
+  if (svg || /^(aria|data)-/.test(name) || isReactOnlyProp(name)) return name
+  return name.toLowerCase()
+}
+
+// Props React consumes itself and never writes as an attribute: event
+// handlers (`onClick` becomes a listener) and its own controls. Not DOM
+// attributes in either namespace, they keep the spelling they were written in.
+const REACT_ONLY_PROPS = new Set([
+  "dangerouslySetInnerHTML",
+  "defaultChecked",
+  "defaultValue",
+  "suppressContentEditableWarning",
+  "suppressHydrationWarning",
+])
+
+function isReactOnlyProp(name) {
+  return /^on[A-Z]/.test(name) || REACT_ONLY_PROPS.has(name)
+}
+
+// Tags that name an SVG element and no HTML one. An element whose namespace
+// its ancestors do not settle (a component's root, a child passed to a
+// component) is SVG when its tag is one of these; `a`, `title`, `script` and
+// `style` exist in both and are read as HTML unless an `<svg>` encloses them.
+const SVG_ONLY_TAGS = new Set([
+  "animate",
+  "animateMotion",
+  "animateTransform",
+  "circle",
+  "clipPath",
+  "defs",
+  "desc",
+  "ellipse",
+  "feBlend",
+  "feColorMatrix",
+  "feComponentTransfer",
+  "feComposite",
+  "feConvolveMatrix",
+  "feDiffuseLighting",
+  "feDisplacementMap",
+  "feDistantLight",
+  "feDropShadow",
+  "feFlood",
+  "feFuncA",
+  "feFuncB",
+  "feFuncG",
+  "feFuncR",
+  "feGaussianBlur",
+  "feImage",
+  "feMerge",
+  "feMergeNode",
+  "feMorphology",
+  "feOffset",
+  "fePointLight",
+  "feSpecularLighting",
+  "feSpotLight",
+  "feTile",
+  "feTurbulence",
+  "filter",
+  "foreignObject",
+  "g",
+  "image",
+  "line",
+  "linearGradient",
+  "marker",
+  "mask",
+  "metadata",
+  "mpath",
+  "path",
+  "pattern",
+  "polygon",
+  "polyline",
+  "radialGradient",
+  "rect",
+  "set",
+  "stop",
+  "svg",
+  "switch",
+  "symbol",
+  "text",
+  "textPath",
+  "tspan",
+  "use",
+  "view",
+])
+
+/**
+ * The namespace an element is in, as the DOM decides it: `<svg>` opens SVG,
+ * its descendants stay in it, and `<foreignObject>`'s children return to HTML.
+ *
+ * @param {string} tag the element's tag
+ * @param {"svg"|"html"|undefined} parent the namespace its children inherit,
+ *   or undefined when no enclosing element settles it
+ * @returns {{svg: boolean, children: "svg"|"html"}}
+ */
+export function elementNamespace(tag, parent) {
+  const svg =
+    tag === "svg" ||
+    (parent === undefined ? SVG_ONLY_TAGS.has(tag) : parent === "svg")
+  return { svg, children: svg && tag !== "foreignObject" ? "svg" : "html" }
 }
