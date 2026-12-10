@@ -26,11 +26,11 @@
  * SELECTOR RESOLUTION — the "documented normalization" this file owns, and
  * its KNOWN LIMITS (read before trusting output):
  *
- *   - Comments are stripped first (`/* … *‍/` block comments and SCSS-style
- *     `//` line comments). A `//` inside a quoted string value is stripped
- *     too — this is text scanning, not a tokenizer, and a component rarely
- *     embeds `//` inside a CSS string, so the rare false strip is accepted
- *     rather than built around (`censusCssVars`'s own documented tradeoff).
+ *   - The text is read through `sources/css-tokenizer.mjs` first (issue
+ *     #133): a brace, a semicolon or a `var(` inside a comment, a string or a
+ *     `url()` is content, never structure. `//` starts a comment only in
+ *     SCSS (`censusStylesheetText`'s `lineComments`, set from the file's
+ *     extension by every caller that has one).
  *   - A nested rule whose header starts with `&` is combined with its
  *     parent's OWN resolved selector: `&.large` nested under `.button`
  *     resolves to `.button.large`, `&[data-tone="danger"]` resolves to
@@ -45,7 +45,13 @@
  *     declarations are invisible to every downstream rule (never guessed
  *     at; the same "when ambiguous, silence" standard `modules/tokens.mjs`
  *     sets).
- *   - An at-rule header (`@media …`, `@supports …`, …) does not introduce a
+ *   - `@layer` and `@scope` are transparent: a rule inside one reads exactly
+ *     as it would without it, and is NOT conditional. A `@keyframes` body
+ *     (vendor-prefixed too) and a CSS-modules `:export` block are skipped
+ *     whole: their steps and keys are not selectors.
+ *   - A custom property keeps its case (`--Brand-Red` and `--brand-red` are
+ *     two properties); every other property name is lowercased.
+ *   - Any other at-rule header (`@media …`, `@supports …`, …) does not introduce a
  *     new selector scope — a rule nested directly inside one resolves
  *     against whatever selector the at-rule itself is nested under, since an
  *     at-rule wraps a scope rather than naming an element. An at-rule at the
@@ -89,25 +95,31 @@ import { existsSync, readFileSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
 import { toPosixRelative } from "../core/paths.mjs"
 import { compareStrings } from "../core/text.mjs"
+import {
+  CUSTOM_PROPERTY_SOURCE,
+  closingParen,
+  hasLineComments,
+  maskCss,
+} from "./css-tokenizer.mjs"
 
 // The real filesystem, used unless a caller injects one.
 const defaultFs = { existsSync, readFileSync }
 
 // ---------------------------------------------------------------------------
-// 1. Comment stripping.
-// ---------------------------------------------------------------------------
-
-function stripComments(text) {
-  const noBlockComments = text.replace(/\/\*[\s\S]*?\*\//g, "")
-  return noBlockComments.replace(/\/\/.*$/gm, "")
-}
-
-// ---------------------------------------------------------------------------
 // 2. Declaration-value classification: a `var(--x)` reference vs a literal.
 // ---------------------------------------------------------------------------
 
-const VAR_RE = /^var\(\s*(--[A-Za-z0-9-]+)\s*(?:,[\s\S]*)?\)$/i
-const EMBEDDED_VAR_RE = /var\(\s*(--[A-Za-z0-9-]+)/gi
+// Matched against MASKED text (`css-tokenizer.mjs`), so a `var(` inside a
+// string or a `url()` is never read; the name is sliced from the real text at
+// the same offsets.
+const LEADING_VAR_RE = new RegExp(
+  String.raw`^var\(\s*(${CUSTOM_PROPERTY_SOURCE})`,
+  "id",
+)
+const EMBEDDED_VAR_RE = new RegExp(
+  String.raw`(?<![A-Za-z0-9_\-])var\(\s*(${CUSTOM_PROPERTY_SOURCE})`,
+  "gid",
+)
 
 /**
  * Classify one declaration's value text. Exported for direct unit testing —
@@ -143,10 +155,15 @@ export function classifyDeclarationValue(value) {
     .replace(/\s*!important\s*$/i, "")
     .replace(/\s+/g, " ")
     .trim()
-  const match = VAR_RE.exec(cleaned)
-  if (match) return { kind: "var", varName: match[1], raw: cleaned }
+  const { masked } = maskCss(cleaned)
+  const nameAt = m => cleaned.slice(m.indices[1][0], m.indices[1][1])
+  // One `var()` is the whole value only when the parenthesis it opens closes
+  // at the value's end: `var(--a, 8px) var(--b, 16px)` is two references.
+  const leading = LEADING_VAR_RE.exec(masked)
+  if (leading && closingParen(masked, 3) === masked.length)
+    return { kind: "var", varName: nameAt(leading), raw: cleaned }
 
-  const embedded = [...cleaned.matchAll(EMBEDDED_VAR_RE)].map(m => m[1])
+  const embedded = [...masked.matchAll(EMBEDDED_VAR_RE)].map(nameAt)
   if (embedded.length > 0)
     return {
       kind: "compound",
@@ -256,13 +273,18 @@ const SHORTHAND_RESETS = {
   ],
 }
 
-function flushDeclaration(frame, text) {
-  const trimmed = text.trim()
-  if (trimmed === "") return
-  const colonIndex = trimmed.indexOf(":")
+// `text` is the declaration with comments blanked; `masked` is the same
+// span from the masked copy, where the first `:` outside a string or an
+// escape is found.
+function flushDeclaration(frame, text, masked) {
+  if (text.trim() === "") return
+  if (text.trim().startsWith("@")) return // `@include x;`, `@import …;`
+  const colonIndex = masked.indexOf(":")
   if (colonIndex === -1) return // stray text, not a declaration — ignore
-  const property = trimmed.slice(0, colonIndex).trim().toLowerCase()
-  const value = trimmed
+  const name = text.slice(0, colonIndex).trim()
+  // A custom property's name is case-sensitive; every other one is not.
+  const property = name.startsWith("--") ? name : name.toLowerCase()
+  const value = text
     .slice(colonIndex + 1)
     .trim()
     .replace(/;$/, "")
@@ -281,14 +303,20 @@ function flushDeclaration(frame, text) {
  * network; the plain-text brace walk the module docblock documents.
  *
  * @param {string} rawText the stylesheet's raw content
+ * @param {{lineComments?: boolean}} [options] whether `//` starts a comment
+ *   (SCSS). Defaults to `true` for a caller with no file name; every caller
+ *   that has one passes `hasLineComments(path)`.
  * @returns {Array<{selector: string, parent: string|null, declarations: Array<{property: string, kind: "var"|"literal", varName?: string, value?: string}>}>}
  *   sorted by `selector`; each entry's `declarations` sorted by `property`
  */
-export function censusStylesheetText(rawText) {
-  const text = stripComments(rawText)
+export function censusStylesheetText(rawText, { lineComments = true } = {}) {
+  // Structure is read from `text` (comments blanked, string and `url()`
+  // bodies filled); every header and value is sliced from `clean` at the
+  // same offsets, so `content: "}"` keeps its brace as text.
+  const { masked: text, clean } = maskCss(rawText, { lineComments })
   const results = new Map() // selector -> {selector, parent, declarations: Map}
   const stack = []
-  let buffer = ""
+  let start = 0 // where the text since the last boundary begins
 
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]
@@ -301,14 +329,25 @@ export function censusStylesheetText(rawText) {
       if (text[i - 1] === "#") {
         const close = text.indexOf("}", i)
         if (close === -1) break
-        buffer += text.slice(i, close + 1)
         i = close
         continue
       }
 
-      const headerRaw = buffer
-      buffer = ""
+      const headerRaw = clean.slice(start, i)
+      start = i + 1
       const enclosing = stack.length > 0 ? stack[stack.length - 1] : null
+      const header = normalizeWhitespace(headerRaw)
+      const atRule = /^@(-?[A-Za-z][\w-]*)/.exec(header)?.[1].toLowerCase()
+      // A `@keyframes` step (`from`, `50%`) and a CSS-modules `:export` key
+      // are not selectors: the whole body is skipped, nested blocks included.
+      if (
+        enclosing?.skip ||
+        atRule?.endsWith("keyframes") ||
+        header === ":export"
+      ) {
+        stack.push({ skip: true })
+        continue
+      }
       const parentSelector =
         enclosing === null
           ? undefined
@@ -322,7 +361,10 @@ export function censusStylesheetText(rawText) {
       // `.button.sm` as the parent of `.button.sm` — and since the nested
       // frame closes first, that self-parent won (issue #363; it hid every
       // `&.sm { @include mq.md { … } }` variant from the modifier lookup).
-      const isAtRule = normalizeWhitespace(headerRaw).startsWith("@")
+      const isAtRule = atRule !== undefined
+      // `@layer` and `@scope` order or scope a rule; they set no condition,
+      // so what is inside one is as unconditional as what is outside.
+      const isCondition = isAtRule && atRule !== "layer" && atRule !== "scope"
       stack.push({
         resolvedSelectors: resolved,
         singleParent: isAtRule
@@ -333,7 +375,7 @@ export function censusStylesheetText(rawText) {
         // Inside ANY at-rule, however deep: these declarations apply only
         // when the at-rule's condition holds, which this census cannot
         // evaluate — so they never displace an unconditional one (below).
-        conditional: isAtRule || Boolean(enclosing?.conditional),
+        conditional: isCondition || Boolean(enclosing?.conditional),
         declarations: new Map(),
       })
       continue
@@ -341,15 +383,16 @@ export function censusStylesheetText(rawText) {
 
     if (ch === ";") {
       const frame = stack[stack.length - 1]
-      if (frame) flushDeclaration(frame, buffer)
-      buffer = ""
+      if (frame && !frame.skip)
+        flushDeclaration(frame, clean.slice(start, i), text.slice(start, i))
+      start = i + 1
       continue
     }
 
     if (ch === "}") {
       const frame = stack.pop()
-      if (frame) {
-        if (buffer.trim() !== "") flushDeclaration(frame, buffer)
+      if (frame && !frame.skip) {
+        flushDeclaration(frame, clean.slice(start, i), text.slice(start, i))
         for (const selector of frame.resolvedSelectors) {
           if (!results.has(selector)) {
             results.set(selector, {
@@ -387,11 +430,9 @@ export function censusStylesheetText(rawText) {
           }
         }
       }
-      buffer = ""
+      start = i + 1
       continue
     }
-
-    buffer += ch
   }
 
   return [...results.values()]
@@ -458,7 +499,12 @@ export function censusStyleFile(filePath, { fs = defaultFs, label } = {}) {
 
   return {
     ok: true,
-    file: { file, selectors: censusStylesheetText(raw) },
+    file: {
+      file,
+      selectors: censusStylesheetText(raw, {
+        lineComments: hasLineComments(filePath),
+      }),
+    },
     diagnostics: [],
   }
 }

@@ -48,7 +48,11 @@ The work happens in five layers inside `src/`, and they only ever flow one way:
   **census**: a plain, sorted list of what is there. `src/sources/react/` is the
   framework **adapter** — the module that knows one UI framework's syntax and
   translates it into the neutral census shape. React is the only adapter today,
-  and it is the only place in the repo allowed to say "React" or "JSX".
+  and it is the only place in the repo allowed to say "React" or "JSX". Both
+  stylesheet readers — the selector census (`styles.mjs`) and the
+  custom-property census (`code.mjs`) — read text through
+  `src/sources/css-tokenizer.mjs`, so a brace, a `var(` or a `--name` inside a
+  comment, a string or a `url()` is never mistaken for CSS.
 - `src/providers/` — the design side, by the same trick. A design tool is a
   **provider**: a module behind a five-member interface that censuses that
   tool's components and tokens. `src/providers/figma/` is the only one, and

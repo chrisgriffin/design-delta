@@ -307,7 +307,7 @@ export const RULES = [
     surface: "tokens",
     defaultSeverity: "error",
     description:
-      "A component uses var(--x) for a custom property with no declaration anywhere in the scanned code and no token in the contract accounting for it — almost always a typo, and a real bug.",
+      "A component uses var(--x), with no fallback, for a custom property with no declaration anywhere in the scanned code (a stylesheet declaration, an `@property` rule, a quoted style key or a `setProperty` call) and no token in the contract accounting for it — almost always a typo, and a real bug.",
   },
   {
     id: "tokens/design-token-mismatch",
@@ -1427,7 +1427,16 @@ export function runTokensCheck(
     // shorthand: measured on a real design system, all 45 composite tokens
     // were consumed as `var(--x-font-size)` and none as `var(--x)`, so judging
     // the parent name alone called every one of them dead.
-    if (candidates.some(name => (varsByName.get(name)?.usages.length || 0) > 0))
+    //
+    // Any exact occurrence of the name counts, not only `var(`: a utility
+    // class (`gap-(--x)`), a script reading it (`getPropertyValue("--x")`)
+    // references the var just as surely (issue #133).
+    if (
+      candidates.some(name => {
+        const entry = varsByName.get(name)
+        return (entry?.usages.length || 0) + (entry?.mentions?.length || 0) > 0
+      })
+    )
       continue // referenced — fine
 
     const emitted = candidates.some(
@@ -1566,7 +1575,9 @@ export function runTokensCheck(
       continue // declared — not "unresolved" (that rule is about absence of a declaration)
     }
 
-    if (varEntry.usages.length > 0) {
+    // A usage with a fallback (`var(--x, 8px)`) works whether or not `--x`
+    // is declared; only one without a fallback is unresolved (issue #133).
+    if (varEntry.usages.some(usage => !usage.fallback)) {
       emit("tokens/var-unresolved", {
         entity: varEntry.name,
         message: `"${varEntry.name}" is used by a component but never declared, and no token in the contract accounts for it`,
