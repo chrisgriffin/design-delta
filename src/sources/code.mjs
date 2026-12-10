@@ -1641,16 +1641,34 @@ function isInterpolatedAt(content, index) {
 // comment (and, in a stylesheet, a string or a `url()`) is never read.
 const NAME_RE = new RegExp(CUSTOM_PROPERTY_SOURCE, "g")
 
+// Index of the nearest non-whitespace character before `index`, or -1.
+function previousNonSpace(text, index) {
+  let j = index - 1
+  while (j >= 0 && /\s/.test(text[j])) j--
+  return j
+}
+
+// True when the character at `index` is the second half of a backslash
+// escape (an odd run of `\` precedes it): in a script string `\n--x` the `n`
+// is a line break, not part of an identifier.
+function escapedAt(text, index) {
+  let run = 0
+  for (let j = index - 1; j >= 0 && text[j] === "\\"; j--) run++
+  return run % 2 === 1
+}
+
 /**
  * Read one file's custom-property declarations, `var()` usages and other
  * mentions (issue #133). Pure; exported for direct testing.
  *
  * - A STYLESHEET declaration is a name at a declaration boundary (the start
- *   of the file, or after `{`, `}` or `;`) followed by `:`, or the name a
+ *   of the file, or after `{`, `}` or `;`, comments and whitespace aside; in
+ *   SCSS also `(` or `,`, a map key) followed by `:`, or the name a
  *   `@property` rule registers. `.btn--primary:hover` is a selector.
- * - A SCRIPT declaration is a quoted key (`style={{"--x": v}}`), a
- *   `setProperty("--x", …)` call, or a CSS declaration in a template string
- *   (a name no identifier character precedes, followed by `:`).
+ * - A SCRIPT declaration is a quoted object key (`style={{"--x": v}}`, the
+ *   quote after `{` or `,`), a `setProperty("--x", …)` call, or a CSS
+ *   declaration in a string (a name no identifier character precedes, an
+ *   escape like `\n` aside, followed by `:`).
  * - A usage is a `var(` reference. `fallback: true` marks one with a
  *   fallback (`var(--x, 8px)`): it still works when nothing declares `--x`.
  * - Every other occurrence of a name is a mention (`gap-(--x)`,
@@ -1672,13 +1690,19 @@ export function scanCustomProperties(content, { script, lineComments }) {
   for (const m of text.matchAll(NAME_RE)) {
     const index = m.index
     const end = index + m[0].length
-    if (continuesIdentifier(text, index)) continue
+    if (
+      continuesIdentifier(text, index) &&
+      !(script && escapedAt(text, index - 1))
+    )
+      continue
     if (isInterpolatedAt(text, end)) continue
     const name = content.slice(index, end)
-    // A bounded window each side: every test below looks only at the
-    // characters next to the name.
-    const windowStart = Math.max(0, index - 200)
-    const before = text.slice(windowStart, index)
+    // What sits next to the name, measured from the nearest non-space
+    // character rather than a fixed distance: a masked comment is spaces, so
+    // any fixed window can hold nothing else.
+    const prevIndex = previousNonSpace(text, index)
+    const prev = prevIndex < 0 ? "" : text[prevIndex]
+    const before = text.slice(Math.max(0, prevIndex - 199), index)
     const after = text.slice(end, end + 200)
     let kind = "mentions"
     let fallback = false
@@ -1686,15 +1710,26 @@ export function scanCustomProperties(content, { script, lineComments }) {
       kind = "usages"
       fallback = /^\s*,/.test(after)
     } else if (script) {
-      const quote = before.slice(-1)
+      const quote = text[index - 1]
       const quoted = /['"`]/.test(quote) && after.startsWith(quote)
       if (quoted) {
-        if (/^.\s*:/.test(after) || /setProperty\(\s*['"`]$/.test(before))
+        // A quoted key is a declaration only in an object-key position: a
+        // ternary branch (`a ? "--x" : y`) or a `case "--x":` is a mention.
+        const keyPosition = "{,".includes(
+          text[previousNonSpace(text, index - 1)],
+        )
+        if (
+          (keyPosition && /^.\s*:/.test(after)) ||
+          /setProperty\(\s*['"`]$/.test(before)
+        )
           kind = "declarations"
       } else if (/^\s*:(?!:)/.test(after)) kind = "declarations"
     } else if (
       /^\s*:/.test(after) &&
-      (/[{};]\s*$/.test(before) || (windowStart === 0 && /^\s*$/.test(before)))
+      (prev === "" ||
+        "{};".includes(prev) ||
+        // An SCSS map key (`$m: (--x: 1, --y: 2)`), emitted by `@each`.
+        (lineComments && "(,".includes(prev)))
     )
       kind = "declarations"
     else if (/@property\s+$/i.test(before)) kind = "declarations"

@@ -259,3 +259,64 @@ describe("issue #133, Done 5: any exact occurrence of a var counts for *-unrefer
     ])
   })
 })
+
+describe("issue #133: a declaration boundary is the nearest real character, not a fixed window", () => {
+  const pad = "x".repeat(250)
+
+  it("a declaration after a long comment stays a declaration", () => {
+    expect(kinds(`:root {\n  /* ${pad} */\n  --a-x: 1;\n}`, STYLE)).toEqual([
+      "declarations --a-x",
+    ])
+    expect(
+      kinds(
+        `:root {\n${"  // " + pad + "\n"}${"  // " + pad + "\n"}  --a-x: 1;\n}`,
+        SCSS,
+      ),
+    ).toEqual(["declarations --a-x"])
+    expect(kinds(`/* ${pad} */\n--a-x: 1;`, STYLE)).toEqual([
+      "declarations --a-x",
+    ])
+    expect(kinds(`.a { color: var(/* ${pad} */ --a-x); }`, STYLE)).toEqual([
+      "usages --a-x",
+    ])
+    expect(
+      kinds(`@property /* ${pad} */ --a-x { syntax: "*"; }`, STYLE),
+    ).toEqual(["declarations --a-x"])
+  })
+
+  it("an SCSS map key is a declaration; the same text in CSS is not", () => {
+    expect(kinds(`$m: (\n  --a-x: 1,\n  --a-y: 2\n);`, SCSS)).toEqual([
+      "declarations --a-x",
+      "declarations --a-y",
+    ])
+    expect(kinds(`$m: (--a-x: 1, /* ${pad} */ --a-y: 2);`, SCSS)).toEqual([
+      "declarations --a-x",
+      "declarations --a-y",
+    ])
+  })
+
+  it("a name after a string escape in a script is read", () => {
+    expect(
+      kinds(String.raw`el.style.cssText = "--a-x: 1;\n--a-y: 2"`, SCRIPT),
+    ).toEqual(["declarations --a-x", "declarations --a-y"])
+    expect(kinds(String.raw`s = '--a-x: 1;\t--a-y: 2'`, SCRIPT)).toEqual([
+      "declarations --a-x",
+      "declarations --a-y",
+    ])
+    // An escaped backslash ends the escape: the n is an identifier character.
+    expect(kinds(String.raw`s = "a\\n--a-y: 2"`, SCRIPT)).toEqual([])
+  })
+
+  it("a quoted name is a declaration only as an object key", () => {
+    for (const q of [`"`, "'", "`"])
+      expect(
+        kinds(`const k = big ? ${q}--a-big${q} : ${q}--a-small${q}`, SCRIPT),
+      ).toEqual(["mentions --a-big", "mentions --a-small"])
+    expect(kinds(`switch (n) { case "--a-x": break }`, SCRIPT)).toEqual([
+      "mentions --a-x",
+    ])
+    expect(
+      kinds(`const s = { a: 1, "--a-x": 2, /* ${pad} */ '--a-y': 3 }`, SCRIPT),
+    ).toEqual(["declarations --a-x", "declarations --a-y"])
+  })
+})
