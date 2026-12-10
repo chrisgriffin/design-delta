@@ -221,6 +221,84 @@ describe("#134 — design values compare as equal when they are", () => {
     ).toEqual(["space/md"])
   })
 
+  it("still compares a bare number on a scale the token or the project fixes", () => {
+    const weight = {
+      id: "acme.fontWeight.strong",
+      $type: "fontWeight",
+      cssValue: "700",
+    }
+    const layer = { id: "acme.zIndex.modal", $type: "number", cssValue: "1000" }
+    const opacity = {
+      id: "acme.opacity.half",
+      $type: "number",
+      cssValue: "0.5",
+    }
+    const findings = (token, name, value, units) =>
+      runTokensCheck(
+        { ok: true, tokens: [token] },
+        { ok: true, vars: [] },
+        {
+          conventions: { cssVarPrefix: PREFIX },
+          design: { provider: "x", options: { units } },
+        },
+        { entries: [{ name, value }] },
+      )
+        .filter(f => f.ruleId === "tokens/design-token-mismatch")
+        .map(f => f.entity)
+    // A weight's scale is fixed by its type: no declaration needed.
+    expect(findings(weight, "fontWeight/strong", "700")).toEqual([])
+    expect(findings(weight, "fontWeight/strong", "400")).toEqual([
+      "fontWeight/strong",
+    ])
+    expect(
+      findings({ ...weight, cssValue: "bold" }, "fontWeight/strong", "700"),
+    ).toEqual([])
+    // A `number` token compares once the project declares the scale.
+    expect(findings(layer, "zIndex/modal", "10")).toEqual([])
+    expect(findings(layer, "zIndex/modal", "10", { zIndex: "number" })).toEqual(
+      ["zIndex/modal"],
+    )
+    expect(
+      findings(layer, "zIndex/modal", "1000", { zIndex: "number" }),
+    ).toEqual([])
+    expect(findings(opacity, "opacity/half", "50", { opacity: "%" })).toEqual(
+      [],
+    )
+    expect(findings(opacity, "opacity/half", "40", { opacity: "%" })).toEqual([
+      "opacity/half",
+    ])
+    // A length declaration never makes a ratio comparable.
+    expect(findings(opacity, "opacity/half", "24", { opacity: "px" })).toEqual(
+      [],
+    )
+  })
+
+  it("compares a bare weight per mode the same way", () => {
+    const tokens = [
+      {
+        id: "acme/light.fontWeight.body",
+        $type: "fontWeight",
+        cssValue: "400",
+      },
+      {
+        id: "acme/dark.fontWeight.body",
+        $type: "fontWeight",
+        cssValue: "300",
+      },
+    ]
+    const perMode = values => [
+      { name: "fontWeight/body", value: values.Light, values },
+    ]
+    expect(
+      designFindings(tokens, perMode({ Light: "400", Dark: "300" })),
+    ).toEqual([])
+    expect(
+      designFindings(tokens, perMode({ Light: "400", Dark: "700" })).map(
+        f => f.data.mode,
+      ),
+    ).toEqual(["Dark"])
+  })
+
   it("compares colors within one step (1/255) per channel", () => {
     const token = {
       id: "acme.color.accent",

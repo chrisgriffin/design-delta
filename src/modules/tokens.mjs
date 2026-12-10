@@ -668,9 +668,12 @@ export function candidateTokenIds(name, value, tokens, options = {}) {
  * token); `text` (anything
  * else that is a plain string, compared after `normalizeValueForCompare`;
  * against a `fontFamily` token, only the first family, issue #134).
- * A bare number with no declared unit against a token of another `$type`
- * (a `number` line height or opacity) is `null`: nothing says what scale
- * either side is in.
+ * `number` (a bare number against a `fontWeight` token, whose scale is
+ * fixed, or against a `number` token once the project declared the
+ * variable's unit `number` or `%`, issue #134). A bare number with no
+ * declared unit against a `number` token (a 24px line height against a 1.5
+ * ratio, a 50% opacity against 0.5), or against any other non-`dimension`
+ * token, is `null`: nothing says what scale the design side is in.
  * `em`/`%`/`Font(…)`/`Effect(…)` and other unit-bearing or composite forms
  * are `null`: an `em` needs a font size to mean anything, and a composite
  * has no one value to equal.
@@ -679,13 +682,29 @@ export function candidateTokenIds(name, value, tokens, options = {}) {
  * project with a different root font-size would see false mismatches on
  * rem tokens. Add a `design.options.rootFontSize` when one exists.
  */
-function comparableForm(value, { unit, type } = {}) {
+function comparableForm(value, { unit, type, code = false } = {}) {
   const text = String(value).trim().toLowerCase()
   if (text === "") return null
   // A font stack falls back after its first family, and a design tool names
   // one family: the first is what renders, so it is what compares.
   if (type === "fontFamily") return { kind: "text", value: foldFamily(value) }
   const bare = /^-?\d*\.?\d+$/.test(text)
+  // A bare number against a token whose `$type` is a plain number. A
+  // `fontWeight` has one scale (CSS's 1–1000), so it always compares. A
+  // `number` (a ratio, an opacity, a z-index) does not say what scale the
+  // design side is in, so it compares only once the project declared it:
+  // `number` (the token's own scale), or `%` (hundredths of it). Any other
+  // declared unit, or none, leaves the pair incomparable. The code side
+  // (`code`) IS the token's own scale, so it always has its number.
+  if (type === "fontWeight" && WEIGHT_KEYWORDS[text])
+    return { kind: "number", value: WEIGHT_KEYWORDS[text] }
+  if (bare && NUMBER_TYPES.has(type)) {
+    const n = Number(text)
+    if (code || type === "fontWeight" || unit === "number")
+      return { kind: "number", value: String(round4(n)) }
+    if (unit === "%") return { kind: "number", value: String(round4(n / 100)) }
+    return null
+  }
   // A bare number whose unit the PROJECT declared (`design.options.units`,
   // issue #380 part 3): a design tool's FLOAT variable carries none, so the
   // declaration is the only honest source. `%` is a fraction of the font
@@ -700,11 +719,12 @@ function comparableForm(value, { unit, type } = {}) {
     if (unit === "ms") return { kind: "duration", value: String(round4(n)) }
     if (unit === "s")
       return { kind: "duration", value: String(round4(n * 1000)) }
+    if (unit === "number") return null // a plain number only for a number token
     return { kind: "length", value: String(round4(n)) }
   }
-  // A bare number is a length only for a `dimension` token. Against any other
-  // type it has no unit to read it in (a 24px line height against a 1.5
-  // ratio, a 50% opacity against 0.5), so it is not compared at all.
+  // A bare number is a length only for a `dimension` token. Against any
+  // other type (a `duration`, a `color`) it has no unit to read it in, so it
+  // is not compared at all.
   if (bare && type !== undefined && type !== "dimension") return null
   const em = /^(-?\d*\.?\d+)em$/.exec(text)
   if (em) return { kind: "em", value: String(round4(Number(em[1]))) }
@@ -737,6 +757,9 @@ function comparableForm(value, { unit, type } = {}) {
   if (/^-?\d*\.?\d+(%|deg|vw|vh|ch|ex)$/.test(text)) return null
   return { kind: "text", value: normalizeValueForCompare(value) }
 }
+
+// The token `$type`s whose value is a unitless number, compared as one.
+const NUMBER_TYPES = new Set(["fontWeight", "number"])
 
 // The channels of a 6- or 8-digit `#hex`, alpha last (255 when absent).
 function hexChannels(hex) {
@@ -977,7 +1000,7 @@ function designModeValue(raw) {
  * @param {{values?: object}} entry a design token census entry
  * @param {Array<{id: string, cssValue?: string}>} matched the code tokens
  *   sharing the collapsed id the entry's identity resolved to
- * @param {{unit?: string}} options the declared unit for the entry's name
+ * @param {{unit?: string, type?: string}} options the declared unit for the entry's name, and its token's `$type`
  * @returns {{compared: number, mismatches: object[], missingInDesign:
  *   object[], missingInCode: object[]}|null}
  */
@@ -1021,7 +1044,7 @@ function compareModes(entry, matched, { unit, type } = {}) {
     for (const token of code.tokens) {
       const codeForm =
         typeof token.cssValue === "string"
-          ? comparableForm(token.cssValue, { type: token.$type })
+          ? comparableForm(token.cssValue, { type: token.$type, code: true })
           : null
       // Identity is known, but a VERDICT still needs both sides in one
       // comparable kind — the same rule the folded path applies, per mode.
@@ -2044,7 +2067,9 @@ export function runTokensCheck(
         })
         const forms = matched
           .filter(token => typeof token.cssValue === "string")
-          .map(token => comparableForm(token.cssValue, { type: token.$type }))
+          .map(token =>
+            comparableForm(token.cssValue, { type: token.$type, code: true }),
+          )
           .filter(form => form !== null && form.kind === design?.kind)
         // Identity is known; a VERDICT needs both sides in one comparable
         // kind. A composite (typography, a shadow), an `em` against a bare

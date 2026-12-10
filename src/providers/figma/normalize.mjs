@@ -197,8 +197,10 @@ export const configSchema = {
     units: {
       type: "object",
       description:
-        'The unit a bare-number variable is in, by name prefix (`"letterSpacing": "%"`) — a design tool\'s FLOAT carries none, so the project declares it; the engine never infers one from the value. `%` is a fraction of the font size (compared as em), `px`/`rem` are lengths, `em` is as written, `ms`/`s` make it a duration (a TIMING variable needs none — it is rendered in seconds with its unit). The longest matching prefix wins.',
-      additionalProperties: { enum: ["%", "px", "em", "rem", "ms", "s"] },
+        'The unit a bare-number variable is in, by name prefix (`"letterSpacing": "%"`) — a design tool\'s FLOAT carries none, so the project declares it; the engine never infers one from the value. `%` is a fraction of the font size (compared as em), `px`/`rem` are lengths, `em` is as written, `ms`/`s` make it a duration (a TIMING variable needs none — it is rendered in seconds with its unit). Against a `number` token, `number` reads it on the token\'s own scale (a z-index) and `%` as hundredths of it (an opacity of 50 against 0.5); undeclared, it is not compared, while a `fontWeight` always is. The longest matching prefix wins.',
+      additionalProperties: {
+        enum: ["%", "px", "em", "rem", "ms", "s", "number"],
+      },
     },
   },
 }
