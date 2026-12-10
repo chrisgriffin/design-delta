@@ -149,8 +149,8 @@ tool's private components — a name or path segment starting with `.` or
 one `design-private-components-excluded` diagnostic; `units` (`{ "letterSpacing": "%" }`, by name prefix,
 longest match wins) declares the unit a bare-number variable is in — a
 design tool's `FLOAT` carries none, and the engine never infers one, so
-without a declaration such a variable against an `em` token is incomparable
-and stays under coverage; `"ms"`/`"s"` declare a bare number a duration, so
+without a declaration such a variable against an `em` token, or against any
+token that is not a `dimension`, is incomparable and stays under coverage; `"ms"`/`"s"` declare a bare number a duration, so
 it compares against a `150ms` token instead of coinciding with a `150px` one
 (a variable the tool itself types as a duration needs no declaration — the
 provider renders it with its unit).

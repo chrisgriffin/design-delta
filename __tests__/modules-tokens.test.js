@@ -1712,11 +1712,13 @@ describe("runTokensCheck — a text style against a typography token (#380)", ()
       )
       expect(designSide(findings)).toEqual([])
     }
+    // Two steps of alpha: one step (#00000034) is a tool's rounding and
+    // agrees (#134).
     const differing = runTokensCheck(
       tokenCensus([tokenWithCssValue("acme.color.fg", "#0003")]),
       varCensus([]),
       config(),
-      designTokenCensus([{ name: "color/fg", value: "#00000034" }]),
+      designTokenCensus([{ name: "color/fg", value: "#00000035" }]),
     )
     expect(designSide(differing).map(f => f.ruleId)).toEqual([
       "tokens/design-token-mismatch",
