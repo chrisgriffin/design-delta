@@ -210,10 +210,41 @@ describe("issue #133, Done 4: fallbacks, @property and script declarations never
     const { findings, census } = auditVars({
       "a.css": `.a { color: var(--ds-x, var(--ds-y)); padding: var(--ds-p, 8px); }`,
     })
-    expect(findings).toEqual(["tokens/var-unresolved --ds-y"])
+    expect(findings).toEqual([
+      "tokens/var-fallback-only --ds-p",
+      "tokens/var-fallback-only --ds-x",
+      "tokens/var-unresolved --ds-y",
+    ])
     expect(census.vars.find(v => v.name === "--ds-x").usages).toEqual([
       { file: "ui/a.css", line: 1, fallback: true },
     ])
+  })
+
+  it("a var used only with a fallback and declared nowhere is a var-fallback-only warning", () => {
+    const { findings } = auditVars({
+      "a.css": `.a { color: var(--ds-colr-primary, #000); }`,
+    })
+    expect(findings).toEqual(["tokens/var-fallback-only --ds-colr-primary"])
+  })
+
+  it("var-fallback-only stays silent when the var is declared or a token accounts for it", () => {
+    expect(
+      auditVars({
+        "a.css": `:root { --ds-gap: 4px; } .a { gap: var(--ds-gap, 8px); }`,
+      }).findings.filter(f => f.startsWith("tokens/var-fallback-only")),
+    ).toEqual([])
+    expect(
+      auditVars({ "a.css": `.a { gap: var(--ds-gap, 8px); }` }, [
+        "ds.gap",
+      ]).findings.filter(f => f.startsWith("tokens/var-fallback-only")),
+    ).toEqual([])
+  })
+
+  it("a var used both with and without a fallback is var-unresolved only", () => {
+    const { findings } = auditVars({
+      "a.css": `.a { gap: var(--ds-gap, 8px); } .b { gap: var(--ds-gap); }`,
+    })
+    expect(findings).toEqual(["tokens/var-unresolved --ds-gap"])
   })
 
   it("@property, a quoted style key and setProperty declare the var", () => {

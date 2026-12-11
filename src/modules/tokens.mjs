@@ -310,6 +310,17 @@ export const RULES = [
       "A component uses var(--x), with no fallback, for a custom property with no declaration anywhere in the scanned code (a stylesheet declaration, an `@property` rule, a quoted style key or a `setProperty` call) and no token in the contract accounting for it — almost always a typo, and a real bug.",
   },
   {
+    id: "tokens/var-fallback-only",
+    surface: "tokens",
+    // `warn`, not `error`: the fallback renders, so nothing is broken on
+    // screen, and an undeclared var with a fallback is also how a component
+    // exposes an override hook on purpose. A typo looks the same, though, and
+    // it silently pins the fallback forever (issue #133).
+    defaultSeverity: "warn",
+    description:
+      "A component uses var(--x) only with a fallback, for a custom property with no declaration anywhere in the scanned code and no token in the contract accounting for it — the fallback is what always renders. Often a typo or a removed token; an override hook left undeclared on purpose can be exempted.",
+  },
+  {
     id: "tokens/design-token-mismatch",
     surface: "tokens",
     defaultSeverity: "error",
@@ -1561,7 +1572,7 @@ export function runTokensCheck(
   }
 
   // ---------------------------------------------------------------------
-  // Var-centric rules: token-untracked, var-unresolved.
+  // Var-centric rules: token-untracked, var-unresolved, var-fallback-only.
   // ---------------------------------------------------------------------
   for (const varEntry of vars) {
     if (tokenIdsByCandidate.has(varEntry.name)) continue // some token accounts for it
@@ -1581,6 +1592,14 @@ export function runTokensCheck(
       emit("tokens/var-unresolved", {
         entity: varEntry.name,
         message: `"${varEntry.name}" is used by a component but never declared, and no token in the contract accounts for it`,
+        data: { var: varEntry.name },
+      })
+    } else if (varEntry.usages.length > 0) {
+      // Every usage carries a fallback: nothing breaks, but the var itself
+      // never resolves, so a typo here would go unseen (issue #133).
+      emit("tokens/var-fallback-only", {
+        entity: varEntry.name,
+        message: `"${varEntry.name}" is used only with a fallback and never declared, and no token in the contract accounts for it — the fallback always renders`,
         data: { var: varEntry.name },
       })
     }
