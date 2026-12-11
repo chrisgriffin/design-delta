@@ -27,13 +27,13 @@
  * fake rather than real temp directories where that is cheaper.
  */
 
-import { existsSync, readFileSync, readdirSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
 
 import { collectFilesSorted } from "../core/paths.mjs"
 import { parseJson } from "../core/text.mjs"
 
-const defaultFs = { existsSync, readFileSync, readdirSync }
+const defaultFs = { existsSync, readFileSync, readdirSync, statSync }
 
 // ---------------------------------------------------------------------------
 // tokensFile
@@ -79,7 +79,7 @@ function readsAsDtcg(abs, fs) {
 
 /**
  * @param {string} root project root
- * @param {{existsSync: Function, readFileSync: Function, readdirSync: Function}} [fs]
+ * @param {{existsSync: Function, readFileSync: Function, readdirSync: Function, statSync?: Function}} [fs]
  * @returns {string|null} a root-relative path (a file, or a directory holding
  *   DTCG `*.json` files), or null when nothing matched
  */

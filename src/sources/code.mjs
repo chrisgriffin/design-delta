@@ -1117,6 +1117,17 @@ function loadTokenDocument(tokensFile, { root, fs, ignore = [] }) {
     diagnostics: walkDiagnostics,
   })
   if (files.length === 0) {
+    // A walk problem is why the folder looks empty: name it, not emptiness.
+    if (walkDiagnostics.length > 0) {
+      const [first, ...rest] = sortWalkDiagnostics(walkDiagnostics)
+      return {
+        ok: false,
+        diagnostic: {
+          ...first,
+          message: `no *.json files could be read under ${tokensFile}: ${[first, ...rest].map(d => d.message).join("; ")}`,
+        },
+      }
+    }
     return {
       ok: false,
       diagnostic: {
@@ -1829,8 +1840,9 @@ function sortOccurrences(list) {
  *   (`censusStylesheetText`'s rule: an `@media` override never displaces
  *   it), and every `--*` name is kept, not only prefixed ones, so a
  *   `var()` reference into another namespace can still be followed.
- *   `missingStyleRoots` lists each configured `paths.styleRoots` entry not
- *   on disk, as configured.
+ *   `missingStyleRoots` lists each configured `paths.styleRoots` entry the
+ *   census could not fully see, as configured: not on disk, a file, or with a
+ *   subfolder, link or stylesheet under it that could not be read.
  */
 export function censusCssVars(
   config,
@@ -1855,10 +1867,15 @@ export function censusCssVars(
   // every unused token unemitted (issue #562).
   // A root that names a file is as unseen as a missing one (issue #135): the
   // walk reports it and reads nothing under it.
-  const missingStyleRoots = (styleRoots || []).filter(styleRoot => {
-    const abs = isAbsolute(styleRoot) ? styleRoot : join(root, styleRoot)
-    return !fs.existsSync(abs) || (fs.statSync && !isDirectory(abs, fs))
-  })
+  // So is a root the census saw only part of: a subfolder or a link it could
+  // not read, or a stylesheet that failed to read, means its declarations are
+  // missing from the census, and every var it emits would look unresolved.
+  const unseenStyleRoots = new Set(
+    (styleRoots || []).filter(styleRoot => {
+      const abs = isAbsolute(styleRoot) ? styleRoot : join(root, styleRoot)
+      return !fs.existsSync(abs) || (fs.statSync && !isDirectory(abs, fs))
+    }),
+  )
 
   onProgress?.start?.(
     "css-vars",
@@ -1881,12 +1898,16 @@ export function censusCssVars(
   scanRoots.forEach((scanRoot, index) => {
     const key = index === 0 ? "paths.componentsDir" : "paths.styleRoots"
     const dirAbs = isAbsolute(scanRoot) ? scanRoot : join(root, scanRoot)
-    for (const fileAbs of collectFilesSorted(
-      dirAbs,
-      DEFAULT_SCAN_EXTENSIONS,
-      fs,
-      { root, ignore, key, diagnostics },
-    )) {
+    const walkDiagnostics = []
+    const files = collectFilesSorted(dirAbs, DEFAULT_SCAN_EXTENSIONS, fs, {
+      root,
+      ignore,
+      key,
+      diagnostics: walkDiagnostics,
+    })
+    diagnostics.push(...walkDiagnostics)
+    if (index > 0 && walkDiagnostics.length > 0) unseenStyleRoots.add(scanRoot)
+    for (const fileAbs of files) {
       if (include && !include(fileAbs)) continue
       if (!contents.has(fileAbs))
         contents.set(
@@ -1894,7 +1915,10 @@ export function censusCssVars(
           readScannedFile(fileAbs, key, root, fs, diagnostics),
         )
       const content = contents.get(fileAbs)
-      if (content === null) continue
+      if (content === null) {
+        if (index > 0) unseenStyleRoots.add(scanRoot)
+        continue
+      }
       const fileRel = toPosixRelative(root, fileAbs)
       const script = !STYLE_EXTENSIONS.some(ext => fileAbs.endsWith(ext))
       for (const occurrence of scanCustomProperties(content, {
@@ -1963,7 +1987,9 @@ export function censusCssVars(
     ok: true,
     vars,
     emitted,
-    missingStyleRoots,
+    missingStyleRoots: (styleRoots || []).filter(styleRoot =>
+      unseenStyleRoots.has(styleRoot),
+    ),
     diagnostics: sortWalkDiagnostics(diagnostics),
   }
 }

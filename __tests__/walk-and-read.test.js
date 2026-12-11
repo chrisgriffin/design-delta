@@ -20,13 +20,14 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { runAudit } from "../src/cli/commands/audit.mjs"
+import { detectTokensFile } from "../src/cli/init-detect.mjs"
 import { loadConfig } from "../src/core/config.mjs"
 import {
   collectFilesSorted,
   normalizeRelativePath,
 } from "../src/core/paths.mjs"
 import { parseJson, stripBom } from "../src/core/text.mjs"
-import { censusCssVars } from "../src/sources/code.mjs"
+import { censusCssVars, censusTokens } from "../src/sources/code.mjs"
 import { findComponentFiles } from "../src/sources/react/extract.mjs"
 import { uncensusedStyleFiles } from "../src/sources/styles.mjs"
 import { loadContracts } from "../src/spec/contracts.mjs"
@@ -424,5 +425,153 @@ describe("issue #135: a leading BOM is stripped from every JSON input", () => {
     } finally {
       project.cleanup()
     }
+  })
+})
+
+describe("issue #135: a style root the census saw only part of is unseen, as a missing one is", () => {
+  let project
+  beforeEach(() => {
+    project = createSyntheticProject()
+    mkdirSync(join(project.root, "src/theme/sub"), { recursive: true })
+    writeFileSync(
+      join(project.root, "src/theme/tokens.css"),
+      ":root { --x-a: 1px; }\n",
+    )
+    writeFileSync(
+      join(project.root, "src/theme/sub/more.css"),
+      ":root { --x-b: 1px; }\n",
+    )
+  })
+  afterEach(() => project.cleanup())
+
+  const census = fs =>
+    censusCssVars(loadConfig(project.configPath), { root: project.root, fs })
+
+  it("a fully read root is seen", () => {
+    expect(census(realFs).missingStyleRoots).toEqual([])
+  })
+
+  it("a stylesheet under it that cannot be read", () => {
+    const fs = {
+      ...realFs,
+      readFileSync(path, encoding) {
+        if (String(path).endsWith("tokens.css"))
+          throw new Error("EACCES: permission denied")
+        return realFs.readFileSync(path, encoding)
+      },
+    }
+    const result = census(fs)
+    expect(result.missingStyleRoots).toEqual(["src/theme"])
+    expect(codes(result)).toEqual(["read-error"])
+  })
+
+  it("a subfolder under it that cannot be listed", () => {
+    const fs = {
+      ...realFs,
+      readdirSync(path, options) {
+        if (String(path).endsWith("sub"))
+          throw new Error("EACCES: permission denied")
+        return realFs.readdirSync(path, options)
+      },
+    }
+    const result = census(fs)
+    expect(result.missingStyleRoots).toEqual(["src/theme"])
+    expect(codes(result)).toEqual(["path-unreadable"])
+  })
+
+  it("a link under it to a directory", () => {
+    symlinkSync(
+      join(project.root, "src/theme/sub"),
+      join(project.root, "src/theme/linked"),
+    )
+    const result = census(realFs)
+    expect(result.missingStyleRoots).toEqual(["src/theme"])
+    expect(codes(result)).toEqual(["path-not-followed"])
+  })
+
+  it("a componentsDir walk problem leaves the style roots seen", () => {
+    const fs = {
+      ...realFs,
+      readFileSync(path, encoding) {
+        if (String(path).endsWith("badge.tsx"))
+          throw new Error("EACCES: permission denied")
+        return realFs.readFileSync(path, encoding)
+      },
+    }
+    expect(census(fs).missingStyleRoots).toEqual([])
+  })
+})
+
+describe("issue #135: a tokens folder that looks empty because of a walk problem names that problem", () => {
+  let dir
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "dd-tokens-walk-"))
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  const census = fs =>
+    censusTokens({ paths: { tokensFile: "tokens" } }, { root: dir, fs })
+
+  it("a link to a directory", async () => {
+    mkdirSync(join(dir, "real"))
+    writeFileSync(join(dir, "real/a.json"), "{}")
+    mkdirSync(join(dir, "tokens"))
+    symlinkSync(join(dir, "real"), join(dir, "tokens/linked"))
+    const result = await census(realFs)
+    expect(result.ok).toBe(false)
+    expect(result.diagnostics[0]).toMatchObject({
+      code: "path-not-followed",
+      file: "tokens/linked",
+      key: "paths.tokensFile",
+    })
+  })
+
+  it("a subfolder it cannot read", async () => {
+    mkdirSync(join(dir, "tokens/sub"), { recursive: true })
+    writeFileSync(join(dir, "tokens/sub/a.json"), "{}")
+    const fs = {
+      ...realFs,
+      readdirSync(path, options) {
+        if (String(path).endsWith("sub"))
+          throw new Error("EACCES: permission denied")
+        return realFs.readdirSync(path, options)
+      },
+    }
+    const result = await census(fs)
+    expect(result.diagnostics[0]).toMatchObject({
+      code: "path-unreadable",
+      file: "tokens/sub",
+      key: "paths.tokensFile",
+      message: expect.stringContaining("EACCES"),
+    })
+  })
+})
+
+describe("issue #135: a link to a file is followed with or without an fs that can stat", () => {
+  let dir
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "dd-link-"))
+    mkdirSync(join(dir, "real"))
+    writeFileSync(
+      join(dir, "real/a.json"),
+      JSON.stringify({ size: { $type: "number", $value: 1 } }),
+    )
+    mkdirSync(join(dir, "tokens/json"), { recursive: true })
+    symlinkSync(join(dir, "real/a.json"), join(dir, "tokens/json/a.json"))
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  it("init proposes a folder of linked token files", () => {
+    expect(detectTokensFile(dir)).toBe("tokens/json")
+  })
+
+  it("an injected fs with no statSync still takes a linked file", () => {
+    const { existsSync, readdirSync } = realFs
+    expect(
+      collectFilesSorted(join(dir, "tokens"), [".json"], {
+        existsSync,
+        readdirSync,
+      }),
+    ).toEqual([join(dir, "tokens/json/a.json")])
   })
 })

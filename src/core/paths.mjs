@@ -36,7 +36,7 @@ export function normalizeRelativePath(value, root) {
 }
 
 // Never part of a project's own source: installed packages, and tool state
-// (`.git`, `.next`, a cache). Walking them reads a dependency's files as the
+// (`.git`, a framework's build output, a cache). Walking them reads a dependency's files as the
 // project's and reports them (issue #135).
 const isSkippedDirectory = name =>
   name === "node_modules" || name.startsWith(".")
@@ -137,6 +137,12 @@ export function collectFilesSorted(dirAbs, suffixes, fs, options = {}) {
       }
       const wanted = suffixes.some(suffix => entry.name.endsWith(suffix))
       if (entry.isSymbolicLink?.()) {
+        // An fs with no statSync cannot tell where a link goes: take a link
+        // with a wanted name as the file it names, as a plain read would.
+        if (!fs.statSync) {
+          if (wanted) files.push(full)
+          continue
+        }
         let target
         try {
           target = fs.statSync(full)
