@@ -60,6 +60,13 @@ import { compareEntities } from "../core/findings.mjs"
 import { resolveConventions, resolvePaths } from "../core/config.mjs"
 import { formatList, compareStrings } from "../core/text.mjs"
 import { toPosixRelative, collectFilesSorted } from "../core/paths.mjs"
+import {
+  CUSTOM_PROPERTY_SOURCE,
+  continuesIdentifier,
+  hasLineComments,
+  maskCss,
+  maskScriptComments,
+} from "./css-tokenizer.mjs"
 import { censusStylesheetText } from "./styles.mjs"
 
 // The real filesystem, used unless a caller injects one (tests pass a fake
@@ -1629,8 +1636,112 @@ function isInterpolatedAt(content, index) {
   return next === "${" || next === "#{"
 }
 
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+// Every custom property name in a file, by the CSS identifier grammar
+// (`css-tokenizer.mjs`), matched against masked text so a name inside a
+// comment (and, in a stylesheet, a string or a `url()`) is never read.
+const NAME_RE = new RegExp(CUSTOM_PROPERTY_SOURCE, "g")
+
+// Index of the nearest non-whitespace character before `index`, or -1.
+function previousNonSpace(text, index) {
+  let j = index - 1
+  while (j >= 0 && /\s/.test(text[j])) j--
+  return j
+}
+
+// True when the character at `index` is the second half of a backslash
+// escape (an odd run of `\` precedes it): in a script string `\n--x` the `n`
+// is a line break, not part of an identifier.
+function escapedAt(text, index) {
+  let run = 0
+  for (let j = index - 1; j >= 0 && text[j] === "\\"; j--) run++
+  return run % 2 === 1
+}
+
+/**
+ * Read one file's custom-property declarations, `var()` usages and other
+ * mentions (issue #133). Pure; exported for direct testing.
+ *
+ * - A STYLESHEET declaration is a name at a declaration boundary (the start
+ *   of the file, or after `{`, `}` or `;`, comments and whitespace aside; in
+ *   SCSS also `(` or `,`, a map key) followed by `:`, or the name a
+ *   `@property` rule registers. `.btn--primary:hover` is a selector.
+ * - A SCRIPT declaration is a quoted object key (`style={{"--x": v}}`, the
+ *   quote after `{` or `,`), a `setProperty("--x", …)` call, or a CSS
+ *   declaration in a string (a name no identifier character precedes, an
+ *   escape like `\n` aside, followed by `:`).
+ * - A usage is a `var(` reference. `fallback: true` marks one with a
+ *   fallback (`var(--x, 8px)`): it still works when nothing declares `--x`.
+ * - Every other occurrence of a name is a mention (`gap-(--x)`,
+ *   `getPropertyValue("--x")`): it references the var without being a
+ *   `var()` usage.
+ *
+ * A name composed at runtime (`--x-${slot}`, `--x-#{$n}`, or in a script
+ * `"--x-" + slot`) is skipped: the text holds only its prefix (issue #127).
+ *
+ * @param {string} content the file's text
+ * @param {{script: boolean, lineComments: boolean}} kind
+ * @returns {Array<{name: string, kind: "declarations"|"usages"|"mentions", index: number, fallback?: true}>}
+ */
+export function scanCustomProperties(content, { script, lineComments }) {
+  const text = script
+    ? maskScriptComments(content)
+    : maskCss(content, { lineComments }).masked
+  const found = []
+  for (const m of text.matchAll(NAME_RE)) {
+    const index = m.index
+    const end = index + m[0].length
+    if (
+      continuesIdentifier(text, index) &&
+      !(script && escapedAt(text, index - 1))
+    )
+      continue
+    if (isInterpolatedAt(text, end)) continue
+    // A script name whose string closes and is concatenated
+    // (`"--x-" + tone`, `"var(--x-" + n + ")"`) is composed at runtime too:
+    // the text holds only its prefix, whatever reads it.
+    if (script && /^['"`]\s*\+/.test(text.slice(end, end + 200))) continue
+    const name = content.slice(index, end)
+    // What sits next to the name, measured from the nearest non-space
+    // character rather than a fixed distance: a masked comment is spaces, so
+    // any fixed window can hold nothing else.
+    const prevIndex = previousNonSpace(text, index)
+    const prev = prevIndex < 0 ? "" : text[prevIndex]
+    const before = text.slice(Math.max(0, prevIndex - 199), index)
+    const after = text.slice(end, end + 200)
+    let kind = "mentions"
+    let fallback = false
+    if (/(?<![A-Za-z0-9_-])var\(\s*$/i.test(before)) {
+      kind = "usages"
+      fallback = /^\s*,/.test(after)
+    } else if (script) {
+      const quote = text[index - 1]
+      const quoted = /['"`]/.test(quote) && after.startsWith(quote)
+      if (quoted) {
+        // A quoted key is a declaration only in an object-key position: a
+        // ternary branch (`a ? "--x" : y`) or a `case "--x":` is a mention.
+        const keyPosition = "{,".includes(
+          text[previousNonSpace(text, index - 1)],
+        )
+        if (
+          (keyPosition && /^.\s*:/.test(after)) ||
+          /setProperty\(\s*['"`]$/.test(before)
+        )
+          kind = "declarations"
+      } else if (/^\s*:(?!:)/.test(after)) kind = "declarations"
+    } else if (
+      /^\s*:/.test(after) &&
+      (prev === "" ||
+        "{};".includes(prev) ||
+        // An SCSS map key (`$m: (--x: 1, --y: 2)`), emitted by `@each`.
+        (lineComments && "(,".includes(prev)))
+    )
+      kind = "declarations"
+    else if (/@property\s+$/i.test(before)) kind = "declarations"
+    found.push(
+      fallback ? { name, kind, index, fallback } : { name, kind, index },
+    )
+  }
+  return found
 }
 
 function lineOf(content, index) {
@@ -1663,8 +1774,10 @@ function sortOccurrences(list) {
  *   this module only ever applies the answer (`cli/commands/audit.mjs` passes
  *   the `--staged` scope, issue #220).
  * @returns {{ok: boolean, vars: object[], emitted: object[], missingStyleRoots: string[], diagnostics: object[]}}
- *   `vars` is sorted by name; each entry's `declarations`/`usages` are
- *   sorted by file then line. `emitted` is every custom-property declaration
+ *   `vars` is sorted by name; each entry's `declarations`/`usages`/
+ *   `mentions` are sorted by file then line, as `scanCustomProperties`
+ *   reads them: a usage with a fallback carries `fallback: true`, and a
+ *   mention is any other occurrence of the name. `emitted` is every custom-property declaration
  *   in a stylesheet under `paths.styleRoots` ONLY, as `{name, value, file,
  *   selector}` sorted by file, selector, then name — the build's output,
  *   which `tokens/emitted-value-mismatch` compares against the tokens (issue
@@ -1705,15 +1818,14 @@ export function censusCssVars(
     `scanning for "${cssVarPrefix}*" custom properties`,
   )
 
-  const escapedPrefix = escapeRegExp(cssVarPrefix)
-  const declRe = new RegExp(`(${escapedPrefix}[a-zA-Z0-9-]+)\\s*:`, "g")
-  const usageRe = new RegExp(`var\\(\\s*(${escapedPrefix}[a-zA-Z0-9-]+)`, "g")
-
   const byName = new Map()
-  function record(name, kind, file, line) {
+  function record(name, kind, file, line, fallback) {
     if (!byName.has(name))
-      byName.set(name, { name, declarations: [], usages: [] })
-    byName.get(name)[kind].push({ file, line })
+      byName.set(name, { name, declarations: [], usages: [], mentions: [] })
+    const occurrence = fallback
+      ? { file, line, fallback: true }
+      : { file, line }
+    byName.get(name)[kind].push(occurrence)
   }
 
   for (const scanRoot of scanRoots) {
@@ -1726,22 +1838,20 @@ export function censusCssVars(
       if (include && !include(fileAbs)) continue
       const content = fs.readFileSync(fileAbs, "utf8")
       const fileRel = toPosixRelative(root, fileAbs)
-      for (const m of content.matchAll(declRe))
-        record(m[1], "declarations", fileRel, lineOf(content, m.index))
-      for (const m of content.matchAll(usageRe)) {
-        // A DYNAMICALLY COMPOSED name is not a var reference this scanner can
-        // resolve, and recording the truncated prefix asserts a var nobody
-        // wrote. `var(--system-color-fg-${slot}-default)` matches as far as
-        // the `$` and yields `--system-color-fg-`, which nothing declares
-        // because nothing could — one false `tokens/var-unresolved` at ERROR
-        // severity, enough on its own to fail `verify` on a healthy project
-        // (issue #127). v1's linter skipped these too; the rewrite lost it.
-        //
-        // Matched on the INTERPOLATION SYNTAX (`${…}` in JS/TS, `#{…}` in
-        // SCSS), never on "the name ends in a dash" — a genuinely malformed
-        // literal in a stylesheet must still be caught.
-        if (isInterpolatedAt(content, m.index + m[0].length)) continue
-        record(m[1], "usages", fileRel, lineOf(content, m.index))
+      const script = !STYLE_EXTENSIONS.some(ext => fileAbs.endsWith(ext))
+      for (const occurrence of scanCustomProperties(content, {
+        script,
+        lineComments: hasLineComments(fileAbs),
+      })) {
+        const { name } = occurrence
+        if (!name.startsWith(cssVarPrefix) || name === cssVarPrefix) continue
+        record(
+          name,
+          occurrence.kind,
+          fileRel,
+          lineOf(content, occurrence.index),
+          occurrence.fallback,
+        )
       }
     }
   }
@@ -1757,6 +1867,7 @@ export function censusCssVars(
       const file = toPosixRelative(root, fileAbs)
       for (const { selector, declarations } of censusStylesheetText(
         fs.readFileSync(fileAbs, "utf8"),
+        { lineComments: hasLineComments(fileAbs) },
       ))
         for (const decl of declarations)
           if (decl.property.startsWith("--"))
@@ -1780,6 +1891,7 @@ export function censusCssVars(
       name: entry.name,
       declarations: sortOccurrences(entry.declarations),
       usages: sortOccurrences(entry.usages),
+      mentions: sortOccurrences(entry.mentions),
     }))
     .sort((a, b) => compareStrings(a.name, b.name))
 

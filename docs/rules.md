@@ -2,7 +2,7 @@
 
 Generated from the rule registries in [`src/index.mjs`](../src/index.mjs) — **do not hand-edit this file**, it is overwritten by `node scripts/generate-rules-reference.mjs` (checked in CI via the same script's `--check` flag).
 
-Every finding this engine emits carries the id of the rule that raised it. There are 60 rules across 6 surfaces.
+Every finding this engine emits carries the id of the rule that raised it. There are 61 rules across 6 surfaces.
 
 A rule's severity is a default, not a verdict: `rules["<id>"]` in the project's config overrides it, and `"off"` disables the rule outright. Per-entity waivers go in `exemptions` — see the [config reference](./config-reference.md).
 
@@ -41,7 +41,8 @@ The token layer itself — which tokens a contract declares, which custom proper
 | `tokens/token-unemitted` | review | No component references this token, no other token aliases it, and its var is declared nowhere in the scanned code — the build never emitted it. Raised only when `paths.styleRoots` is configured and every root exists; scoped by `tokens/token-unreferenced`'s `ignorePrefixes` and `ignoreSources`; each of the two rules' `exemptions` entries also covers the other's finding of the same token. |
 | `tokens/token-unreferenced` | review | No component references this token and no other token aliases it. A component-tier token is reported by `tokens/component-token-unreferenced` instead. When `paths.styleRoots` is configured and the token's var is declared nowhere in the scanned code, `tokens/token-unemitted` reports it instead; each of the two rules' `exemptions` entries also covers the other's finding of the same token. |
 | `tokens/token-untracked` | warn | A CSS custom property is declared in code with no token in the contract mapping to it — a hand-written value that escaped the token system. |
-| `tokens/var-unresolved` | error | A component uses var(--x) for a custom property with no declaration anywhere in the scanned code and no token in the contract accounting for it — almost always a typo, and a real bug. |
+| `tokens/var-fallback-only` | warn | A component uses var(--x) only with a fallback, for a custom property with no declaration anywhere in the scanned code and no token in the contract accounting for it — the fallback is what always renders. Often a typo or a removed token; an override hook left undeclared on purpose can be exempted. |
+| `tokens/var-unresolved` | error | A component uses var(--x), with no fallback, for a custom property with no declaration anywhere in the scanned code (a stylesheet declaration, an `@property` rule, a quoted style key or a `setProperty` call) and no token in the contract accounting for it — almost always a typo, and a real bug. |
 
 ### `components`
 
