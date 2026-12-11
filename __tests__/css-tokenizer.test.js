@@ -351,3 +351,75 @@ describe("issue #133: a declaration boundary is the nearest real character, not 
     ).toEqual(["declarations --a-x", "declarations --a-y"])
   })
 })
+
+describe("issue #133: a regex literal in a script is neither a comment nor a string", () => {
+  it("a /* or // inside a regex does not blank the rest of the file", () => {
+    const after =
+      '\nconst B = styled.div`color: var(--a-fg);`\nconst s = { "--a-gap": v }\n'
+    for (const re of [
+      String.raw`/\/*$/`,
+      String.raw`/https?:\/\//g`,
+      String.raw`/[/*]/`,
+      String.raw`/"/`,
+      String.raw`/'/`,
+      "/`/",
+    ])
+      for (const lead of [
+        `path.replace(${re}, "")`,
+        `const r = ${re}`,
+        `x = a || ${re}.test(s)`,
+        `const f = () => ${re}`,
+        `return ${re}`,
+        re,
+      ])
+        expect(kinds(lead + after, SCRIPT)).toEqual([
+          "usages --a-fg",
+          "declarations --a-gap",
+        ])
+  })
+
+  it("a division, a closing tag and a self-closing tag are not regexes", () => {
+    expect(
+      kinds(`const h = a / 2 /* var(--a-x) */ + b / 3\nvar(--a-y)`, SCRIPT),
+    ).toEqual(["usages --a-y"])
+    expect(
+      kinds(
+        `const A = () => <div>a</div> /* var(--a-x) */\nconst B = () => <i {...p} /> // var(--a-z)\nvar(--a-y)`,
+        SCRIPT,
+      ),
+    ).toEqual(["usages --a-y"])
+    expect(maskScriptComments("x = (a) / b /* c */")).toBe(
+      "x = (a) / b        ",
+    )
+  })
+})
+
+describe("issue #133: a name concatenated at runtime in a script is skipped", () => {
+  it("a quoted prefix followed by + is no declaration, usage or mention", () => {
+    for (const q of [`"`, "'", "`"]) {
+      expect(
+        kinds(`el.style.setProperty(${q}--a-color-${q} + tone, v)`, SCRIPT),
+      ).toEqual([])
+      expect(kinds(`const s = { [${q}--a-${q} + k]: v }`, SCRIPT)).toEqual([])
+      expect(
+        kinds(`c = ${q}var(--a-color-${q} + tone + ${q})${q}`, SCRIPT),
+      ).toEqual([])
+      expect(kinds(`el.getPropertyValue(${q}--a-${q}  +  k)`, SCRIPT)).toEqual(
+        [],
+      )
+    }
+    // A whole name in a concatenated string is still read.
+    expect(kinds(`el.style.setProperty("--a-w", v + "px")`, SCRIPT)).toEqual([
+      "declarations --a-w",
+    ])
+    expect(kinds(`c = "var(--a-x) " + rest`, SCRIPT)).toEqual(["usages --a-x"])
+  })
+
+  it("a concatenated setProperty raises no untracked finding", () => {
+    const { findings } = auditVars(
+      { "a.tsx": `el.style.setProperty("--ds-color-" + tone, value)\n` },
+      ["color.fg"],
+    )
+    expect(findings.filter(f => f.includes("--ds-color-"))).toEqual([])
+  })
+})

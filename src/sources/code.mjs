@@ -1675,8 +1675,8 @@ function escapedAt(text, index) {
  *   `getPropertyValue("--x")`): it references the var without being a
  *   `var()` usage.
  *
- * A name composed at runtime (`--x-${slot}`, `--x-#{$n}`) is skipped: the
- * text holds only its prefix (issue #127).
+ * A name composed at runtime (`--x-${slot}`, `--x-#{$n}`, or in a script
+ * `"--x-" + slot`) is skipped: the text holds only its prefix (issue #127).
  *
  * @param {string} content the file's text
  * @param {{script: boolean, lineComments: boolean}} kind
@@ -1696,6 +1696,10 @@ export function scanCustomProperties(content, { script, lineComments }) {
     )
       continue
     if (isInterpolatedAt(text, end)) continue
+    // A script name whose string closes and is concatenated
+    // (`"--x-" + tone`, `"var(--x-" + n + ")"`) is composed at runtime too:
+    // the text holds only its prefix, whatever reads it.
+    if (script && /^['"`]\s*\+/.test(text.slice(end, end + 200))) continue
     const name = content.slice(index, end)
     // What sits next to the name, measured from the nearest non-space
     // character rather than a fixed distance: a masked comment is spaces, so

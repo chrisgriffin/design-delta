@@ -140,9 +140,9 @@ export function maskCss(text, { lineComments = false } = {}) {
  * Mask the comments of a script (`.js`, `.jsx`, `.ts`, `.tsx`) to spaces,
  * leaving every string as it is: a custom property in a script lives in a
  * string (`"var(--x)"`, `"--x": v`, `setProperty("--x", v)`). Strings and
- * template literals are skipped so a `//` inside one is not a comment.
- * Regex literals are not recognised; a quote inside one reads as a string
- * opening, which ends at the line's end.
+ * template literals are skipped so a `//` inside one is not a comment, and
+ * so is a regex literal (`/\/*$/`, `/https?:\/\//`), so a `/*`, `//` or
+ * quote inside one is neither a comment nor a string.
  *
  * @param {string} text script source
  * @returns {string} same length, comments blanked
@@ -153,6 +153,13 @@ export function maskScriptComments(text) {
   while (i < text.length) {
     const ch = text[i]
     const next = text[i + 1]
+    if (ch === "/" && next !== "*" && next !== "/" && opensRegex(out, i)) {
+      const end = regexEnd(text, i)
+      if (end !== -1) {
+        i = end
+        continue
+      }
+    }
     if (ch === "/" && next === "*") {
       const close = text.indexOf("*/", i + 2)
       const end = close === -1 ? text.length : close + 2
@@ -180,6 +187,55 @@ export function maskScriptComments(text) {
     i++
   }
   return out.join("")
+}
+
+// Words after which a `/` starts a regex literal, not a division.
+const REGEX_AFTER_WORD =
+  /(?:^|[^A-Za-z0-9_$])(?:return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await)$/
+
+// Whether the `/` at `index` opens a regex literal, read from the nearest
+// non-space character before it in `out` (the text so far, its comments
+// already blanked): an operator or an opening bracket, `=>`, a keyword, or
+// the start of the file. After a value (a name, a number, a closing bracket
+// or quote) it is a division, and after `<` or `}` it is markup
+// (`</div>`, `<a {...p} />`), never a regex.
+function opensRegex(out, index) {
+  let j = index - 1
+  while (j >= 0 && /\s/.test(out[j])) j--
+  if (j < 0) return true
+  const prev = out[j]
+  if (prev === ">") return out[j - 1] === "="
+  if ("(,=:[!&|?{;+-*%~^".includes(prev)) return true
+  if (/[A-Za-z]/.test(prev))
+    return REGEX_AFTER_WORD.test(out.slice(Math.max(0, j - 11), j + 1).join(""))
+  return false
+}
+
+// End (exclusive) of the regex literal opening at `start`, its flags
+// included, or -1 when no unescaped `/` closes it on the same line (then it
+// was not a regex). A `/` inside a `[...]` class does not close it.
+function regexEnd(text, start) {
+  let j = start + 1
+  let inClass = false
+  while (j < text.length) {
+    const ch = text[j]
+    if (ch === "\n") return -1
+    if (ch === "\\") {
+      if (text[j + 1] === "\n") return -1
+      j += 2
+      continue
+    }
+    if (inClass) {
+      if (ch === "]") inClass = false
+    } else if (ch === "[") inClass = true
+    else if (ch === "/") {
+      j++
+      while (j < text.length && /[A-Za-z]/.test(text[j])) j++
+      return j
+    }
+    j++
+  }
+  return -1
 }
 
 /**
