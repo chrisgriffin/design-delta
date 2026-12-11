@@ -56,7 +56,7 @@ import { resolveConfig, resolveRunConfig } from "../../core/config.mjs"
 import { packageVersion } from "../../core/version.mjs"
 import { loadProvider } from "../../providers/index.mjs"
 import { parseFlags } from "../flags.mjs"
-import { compareStrings } from "../../core/text.mjs"
+import { compareStrings, parseJson } from "../../core/text.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = {
@@ -78,7 +78,7 @@ function readEnvelope(root, rawPath) {
 
   let envelope
   try {
-    envelope = JSON.parse(raw)
+    envelope = parseJson(raw)
   } catch (err) {
     return { error: `not valid JSON: ${err.message}` }
   }
@@ -181,7 +181,7 @@ function readComponentsSnapshot(root, config) {
   const { paths } = resolveConfig(config)
   const path = join(root, paths.snapshotDir, "design-components.json")
   try {
-    return { snapshot: JSON.parse(readFileSync(path, "utf8")) }
+    return { snapshot: parseJson(readFileSync(path, "utf8")) }
   } catch (err) {
     return { error: err.message, missing: err.code === "ENOENT" }
   }

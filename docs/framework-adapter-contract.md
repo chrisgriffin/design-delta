@@ -29,6 +29,14 @@ extractJsxComponents }`. The shapes those functions return are documented
 below; the object was shaped against the one adapter that exists, so a
 second adapter gets a vote on the interface when it arrives.
 
+`findComponentFiles(config, { root, fs })` returns `{ dir, files, diagnostics }`
+and discovers files through `src/core/paths.mjs`'s `collectFilesSorted`, the
+one walk every census uses: it skips `node_modules`, dot-directories and
+`paths.ignore`, does not follow a link to a directory, and returns a folder it
+cannot read as a `path-unreadable` diagnostic naming the path and
+`paths.componentsDir` rather than throwing. An adapter never
+writes its own walk.
+
 ## Props census
 
 Feeds `modules/components.mjs`'s prop-parity check. One entry per prop:

@@ -39,3 +39,28 @@ export function kebabCase(name) {
 export function compareStrings(a, b) {
   return a < b ? -1 : a > b ? 1 : 0
 }
+
+/**
+ * `text` without a leading UTF-8 byte-order mark. Some editors write one, and
+ * `JSON.parse` refuses it (issue #135). Line numbers are unchanged: a BOM is
+ * not a line break.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export function stripBom(text) {
+  return typeof text === "string" && text.charCodeAt(0) === 0xfeff
+    ? text.slice(1)
+    : text
+}
+
+/**
+ * `JSON.parse` for a file a project authored: a leading BOM is stripped
+ * first. Every JSON input the engine reads from a project goes through here.
+ *
+ * @param {string} text
+ * @returns {unknown}
+ */
+export function parseJson(text) {
+  return JSON.parse(stripBom(text))
+}

@@ -58,7 +58,12 @@ import { transformCSSValue } from "@terrazzo/token-tools/css"
 
 import { compareEntities } from "../core/findings.mjs"
 import { resolveConventions, resolvePaths } from "../core/config.mjs"
-import { formatList, compareStrings } from "../core/text.mjs"
+import {
+  formatList,
+  compareStrings,
+  parseJson,
+  stripBom,
+} from "../core/text.mjs"
 import { toPosixRelative, collectFilesSorted } from "../core/paths.mjs"
 import {
   CUSTOM_PROPERTY_SOURCE,
@@ -801,6 +806,7 @@ function judgeAliasesAgainstResolved(
       ...withoutSuggestions(aliasDiagnostics),
       {
         code: "resolved-tokens-file-unreadable",
+        key: "paths.resolvedTokensFile",
         message: `could not read ${resolvedTokensFile}: ${err.message} — alias targets were judged against ${tokensFile} instead`,
       },
     ]
@@ -808,7 +814,7 @@ function judgeAliasesAgainstResolved(
 
   let resolvedDoc
   try {
-    resolvedDoc = JSON.parse(contents)
+    resolvedDoc = parseJson(contents)
   } catch (err) {
     return [
       ...withoutSuggestions(aliasDiagnostics),
@@ -931,12 +937,14 @@ function isDirectory(absPath, fs) {
 function readTokenFile(absPath, label, fs, extra = {}) {
   let raw
   try {
-    raw = fs.readFileSync(absPath, "utf8")
+    // BOM-free, so the text the parser is handed parses too (issue #135).
+    raw = stripBom(fs.readFileSync(absPath, "utf8"))
   } catch (err) {
     return {
       diagnostic: {
         code: "read-error",
-        message: `could not read ${label}: ${err.message}`,
+        key: "paths.tokensFile",
+        message: `could not read ${label} (paths.tokensFile): ${err.message}`,
         ...extra,
       },
     }
@@ -1066,7 +1074,7 @@ function mergeTokenTree(target, src, file, path, owners, diagnostics) {
  * A single file comes back exactly as it was read, so the single-file path
  * hands the parser the same text it always did.
  */
-function loadTokenDocument(tokensFile, { root, fs }) {
+function loadTokenDocument(tokensFile, { root, fs, ignore = [] }) {
   const absPath = isAbsolute(tokensFile) ? tokensFile : join(root, tokensFile)
 
   if (!fs.existsSync(absPath)) {
@@ -1101,7 +1109,13 @@ function loadTokenDocument(tokensFile, { root, fs }) {
     }
   }
 
-  const files = collectFilesSorted(absPath, [".json"], fs)
+  const walkDiagnostics = []
+  const files = collectFilesSorted(absPath, [".json"], fs, {
+    root,
+    ignore,
+    key: "paths.tokensFile",
+    diagnostics: walkDiagnostics,
+  })
   if (files.length === 0) {
     return {
       ok: false,
@@ -1115,7 +1129,7 @@ function loadTokenDocument(tokensFile, { root, fs }) {
   const base = tokensFile.replace(/[\\/]+$/, "")
   const doc = {}
   const owners = new Map()
-  const diagnostics = []
+  const diagnostics = [...walkDiagnostics]
   const sources = []
   for (const abs of files) {
     const file = `${base}/${toPosixRelative(absPath, abs)}`
@@ -1236,7 +1250,11 @@ export async function censusTokens(
     return { ok: false, tokens: [], diagnostics: [diagnostic] }
   }
 
-  const loaded = loadTokenDocument(tokensFile, { root, fs })
+  const loaded = loadTokenDocument(tokensFile, {
+    root,
+    fs,
+    ignore: resolvePaths(config).ignore,
+  })
   if (!loaded.ok) return fail(loaded.diagnostic)
   const { doc } = loaded
 
@@ -1488,7 +1506,11 @@ export async function censusTokenLint(
     return { ok: true, violations: [], diagnostics: [], delegated: false }
   }
 
-  const loaded = loadTokenDocument(tokensFile, { root, fs: defaultFs })
+  const loaded = loadTokenDocument(tokensFile, {
+    root,
+    fs: defaultFs,
+    ignore: resolvePaths(config).ignore,
+  })
   if (!loaded.ok) return fail(loaded.diagnostic)
   const { doc } = loaded
 
@@ -1744,6 +1766,28 @@ export function scanCustomProperties(content, { script, lineComments }) {
   return found
 }
 
+// A file a walk found, read as text; `null`, with a `read-error` diagnostic
+// naming the file and the config key, when it cannot be (issue #135).
+function readScannedFile(fileAbs, key, root, fs, diagnostics) {
+  try {
+    return fs.readFileSync(fileAbs, "utf8")
+  } catch (err) {
+    const file = toPosixRelative(root, fileAbs)
+    diagnostics.push({
+      code: "read-error",
+      file,
+      key,
+      message: `could not read ${file} (under ${key}): ${err.message}`,
+    })
+    return null
+  }
+}
+
+const sortWalkDiagnostics = list =>
+  [...list].sort(
+    (a, b) => compareStrings(a.file, b.file) || compareStrings(a.code, b.code),
+  )
+
 function lineOf(content, index) {
   return content.slice(0, index).split("\n").length
 }
@@ -1792,8 +1836,9 @@ export function censusCssVars(
   config,
   { root = process.cwd(), fs = defaultFs, onProgress, include } = {},
 ) {
-  const { componentsDir, styleRoots } = resolvePaths(config)
+  const { componentsDir, styleRoots, ignore } = resolvePaths(config)
   const { cssVarPrefix } = resolveConventions(config)
+  const diagnostics = []
   // Config-driven roots. `componentsDir` is where vars are USED; `styleRoots`
   // is where a project emits its generated token stylesheets, which normally
   // sit outside the component tree.
@@ -1808,10 +1853,12 @@ export function censusCssVars(
   // means the census cannot see the stylesheet it was pointed at.
   // `tokens/token-unemitted` reads this and stays silent rather than calling
   // every unused token unemitted (issue #562).
-  const missingStyleRoots = (styleRoots || []).filter(
-    styleRoot =>
-      !fs.existsSync(isAbsolute(styleRoot) ? styleRoot : join(root, styleRoot)),
-  )
+  // A root that names a file is as unseen as a missing one (issue #135): the
+  // walk reports it and reads nothing under it.
+  const missingStyleRoots = (styleRoots || []).filter(styleRoot => {
+    const abs = isAbsolute(styleRoot) ? styleRoot : join(root, styleRoot)
+    return !fs.existsSync(abs) || (fs.statSync && !isDirectory(abs, fs))
+  })
 
   onProgress?.start?.(
     "css-vars",
@@ -1828,15 +1875,26 @@ export function censusCssVars(
     byName.get(name)[kind].push(occurrence)
   }
 
-  for (const scanRoot of scanRoots) {
+  // Read once: the emitted pass below re-reads the style files under
+  // `styleRoots`, and a file that failed is reported once.
+  const contents = new Map()
+  scanRoots.forEach((scanRoot, index) => {
+    const key = index === 0 ? "paths.componentsDir" : "paths.styleRoots"
     const dirAbs = isAbsolute(scanRoot) ? scanRoot : join(root, scanRoot)
     for (const fileAbs of collectFilesSorted(
       dirAbs,
       DEFAULT_SCAN_EXTENSIONS,
       fs,
+      { root, ignore, key, diagnostics },
     )) {
       if (include && !include(fileAbs)) continue
-      const content = fs.readFileSync(fileAbs, "utf8")
+      if (!contents.has(fileAbs))
+        contents.set(
+          fileAbs,
+          readScannedFile(fileAbs, key, root, fs, diagnostics),
+        )
+      const content = contents.get(fileAbs)
+      if (content === null) continue
       const fileRel = toPosixRelative(root, fileAbs)
       const script = !STYLE_EXTENSIONS.some(ext => fileAbs.endsWith(ext))
       for (const occurrence of scanCustomProperties(content, {
@@ -1854,7 +1912,7 @@ export function censusCssVars(
         )
       }
     }
-  }
+  })
 
   // The build's output, read as values rather than names: style files under
   // `styleRoots` only. A `componentsDir` declaration is a component's own
@@ -1862,13 +1920,18 @@ export function censusCssVars(
   const emitted = []
   for (const styleRoot of styleRoots || []) {
     const dirAbs = isAbsolute(styleRoot) ? styleRoot : join(root, styleRoot)
-    for (const fileAbs of collectFilesSorted(dirAbs, STYLE_EXTENSIONS, fs)) {
+    // Its walk problems were reported by the pass above, over the same root.
+    for (const fileAbs of collectFilesSorted(dirAbs, STYLE_EXTENSIONS, fs, {
+      root,
+      ignore,
+    })) {
       if (include && !include(fileAbs)) continue
+      const content = contents.get(fileAbs)
+      if (content == null) continue
       const file = toPosixRelative(root, fileAbs)
-      for (const { selector, declarations } of censusStylesheetText(
-        fs.readFileSync(fileAbs, "utf8"),
-        { lineComments: hasLineComments(fileAbs) },
-      ))
+      for (const { selector, declarations } of censusStylesheetText(content, {
+        lineComments: hasLineComments(fileAbs),
+      }))
         for (const decl of declarations)
           if (decl.property.startsWith("--"))
             emitted.push({
@@ -1896,7 +1959,13 @@ export function censusCssVars(
     .sort((a, b) => compareStrings(a.name, b.name))
 
   onProgress?.done?.("css-vars", `${vars.length} var(s)`)
-  return { ok: true, vars, emitted, missingStyleRoots, diagnostics: [] }
+  return {
+    ok: true,
+    vars,
+    emitted,
+    missingStyleRoots,
+    diagnostics: sortWalkDiagnostics(diagnostics),
+  }
 }
 
 /**
@@ -1920,18 +1989,25 @@ export function censusCssVars(
  */
 export function findStyleFiles(
   config,
-  { root = process.cwd(), fs = defaultFs } = {},
+  { root = process.cwd(), fs = defaultFs, diagnostics = [] } = {},
 ) {
-  const { componentsDir, styleRoots } = resolvePaths(config)
+  const { componentsDir, styleRoots, ignore } = resolvePaths(config)
   const { stylesSuffix } = resolveConventions(config)
   if (!stylesSuffix) return []
 
   const scanRoots = [componentsDir, ...(styleRoots || [])]
   const files = []
-  for (const scanRoot of scanRoots) {
+  scanRoots.forEach((scanRoot, index) => {
     const dirAbs = isAbsolute(scanRoot) ? scanRoot : join(root, scanRoot)
-    files.push(...collectFilesSorted(dirAbs, [stylesSuffix], fs))
-  }
+    files.push(
+      ...collectFilesSorted(dirAbs, [stylesSuffix], fs, {
+        root,
+        ignore,
+        key: index === 0 ? "paths.componentsDir" : "paths.styleRoots",
+        diagnostics,
+      }),
+    )
+  })
   return [...new Set(files)].sort(compareStrings)
 }
 
@@ -2005,6 +2081,16 @@ const RESOLVE_SUFFIXES = [
   "/index.js",
 ]
 
+// A stat that fails (a permission, a link that went away between the two
+// calls) is "not a file": the import resolves to nothing rather than crashing.
+function isFile(absPath, fs) {
+  try {
+    return fs.statSync(absPath).isFile()
+  } catch {
+    return false
+  }
+}
+
 function resolveRelativeImport(fromFileAbs, specifier, fs) {
   const base = resolve(dirname(fromFileAbs), specifier)
   for (const suffix of RESOLVE_SUFFIXES) {
@@ -2013,8 +2099,7 @@ function resolveRelativeImport(fromFileAbs, specifier, fs) {
     // the `icon/` directory itself would win over `icon/index.tsx` and the
     // census would then record a usage for a path nothing ever emits as a
     // component file (issue #223's own test caught this).
-    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile())
-      return candidate
+    if (fs.existsSync(candidate) && isFile(candidate, fs)) return candidate
   }
   return null
 }
@@ -2043,10 +2128,12 @@ export function censusComponentUsage(
   config,
   { root = process.cwd(), fs = defaultFs, onProgress } = {},
 ) {
-  const { componentsDir } = resolvePaths(config)
+  const { componentsDir, ignore } = resolvePaths(config)
   const dirAbs = isAbsolute(componentsDir)
     ? componentsDir
     : join(root, componentsDir)
+  const diagnostics = []
+  const key = "paths.componentsDir"
 
   onProgress?.start?.(
     "component-usage",
@@ -2070,8 +2157,10 @@ export function censusComponentUsage(
     dirAbs,
     DEFAULT_SCAN_EXTENSIONS,
     fs,
+    { root, ignore, key, diagnostics },
   )) {
-    const content = fs.readFileSync(fileAbs, "utf8")
+    const content = readScannedFile(fileAbs, key, root, fs, diagnostics)
+    if (content === null) continue
     const fileRel = toPosixRelative(root, fileAbs)
     for (const m of content.matchAll(RELATIVE_IMPORT_RE))
       recordUsage(fileAbs, fileRel, content, m[1], m.index)
@@ -2084,5 +2173,5 @@ export function censusComponentUsage(
     .sort((a, b) => compareStrings(a.file, b.file))
 
   onProgress?.done?.("component-usage", `${usages.length} file(s) referenced`)
-  return { ok: true, usages, diagnostics: [] }
+  return { ok: true, usages, diagnostics: sortWalkDiagnostics(diagnostics) }
 }

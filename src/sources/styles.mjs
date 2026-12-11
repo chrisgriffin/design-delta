@@ -491,7 +491,8 @@ export function censusStyleFile(filePath, { fs = defaultFs, label } = {}) {
         {
           code: "read-error",
           file,
-          message: `could not read ${file}: ${err.message}`,
+          key: "sources.code.styles",
+          message: `could not read ${file} (sources.code.styles): ${err.message}`,
         },
       ],
     }
@@ -554,4 +555,39 @@ export function censusStyles(
   else onProgress?.done?.("styles", `${files.length} style file(s)`)
 
   return { ok: diagnostics.length === 0, files, diagnostics }
+}
+
+/**
+ * Every contract whose declared `sources.code.styles` has no entry in
+ * `styleCensus` and no census diagnostic of its own (issue #135). The styles
+ * check matches a contract to its stylesheet by that path, so a path the
+ * census labels differently turned the check off for the contract with zero
+ * findings and nothing said; this says it.
+ *
+ * @param {Array<{id: string, file: string, contract: object}>} contracts
+ * @param {{files: Array<{file: string}>, diagnostics: Array<{file?: string}>}} styleCensus
+ * @returns {object[]} `style-file-uncensused` diagnostics, sorted by file
+ */
+export function uncensusedStyleFiles(contracts, styleCensus) {
+  const censused = new Set((styleCensus?.files || []).map(f => f.file))
+  const explained = new Set(
+    (styleCensus?.diagnostics || []).map(d => d.file).filter(Boolean),
+  )
+  const out = []
+  for (const { id, file, contract } of contracts || []) {
+    const styles = contract?.sources?.code?.styles
+    if (!styles || censused.has(styles) || explained.has(styles)) continue
+    out.push({
+      code: "style-file-uncensused",
+      file,
+      contractId: id,
+      key: "sources.code.styles",
+      message: `contract "${id}" declares the style file ${styles}, which the styles census did not read, so its styles were not compared — write the path relative to the project root`,
+    })
+  }
+  return out.sort(
+    (a, b) =>
+      compareStrings(a.file, b.file) ||
+      compareStrings(a.contractId, b.contractId),
+  )
 }

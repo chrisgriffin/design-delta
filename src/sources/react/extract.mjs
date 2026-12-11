@@ -55,13 +55,13 @@
  * `spec/`, `modules/`, or `src/lib/` (v1).
  */
 
-import { existsSync, readdirSync } from "node:fs"
+import { existsSync, readdirSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, isAbsolute, join } from "node:path"
 
 import { resolveConventions, resolvePaths } from "../../core/config.mjs"
 import { componentMissMessage, findComponent } from "./find.mjs"
-import { toPosixRelative } from "../../core/paths.mjs"
+import { collectFilesSorted, toPosixRelative } from "../../core/paths.mjs"
 import { compareStrings } from "../../core/text.mjs"
 
 // The real filesystem, used unless a caller injects one. Note this backs only
@@ -71,7 +71,7 @@ import { compareStrings } from "../../core/text.mjs"
 // itself injectable; "ts injectable so tests can run without the real
 // compiler" (the issue's own phrasing) covers the compiler instance, not its
 // internal I/O.
-const defaultFs = { existsSync, readdirSync }
+const defaultFs = { existsSync, readdirSync, statSync }
 
 const requireFromHere = createRequire(import.meta.url)
 
@@ -1249,44 +1249,28 @@ export function extractComponents(
 /** React's own file conventions — see ./adapter.mjs, which re-exports them. */
 export const REACT_NON_COMPONENT_FILE_SUFFIXES = [".stories.tsx", ".test.tsx"]
 
-function collectTsxFilesSorted(dirAbs, excludedSuffixes, fs) {
-  const files = []
-  if (!fs.existsSync(dirAbs)) return files
-  const entries = [...fs.readdirSync(dirAbs, { withFileTypes: true })].sort(
-    (a, b) => compareStrings(a.name, b.name),
-  )
-  for (const entry of entries) {
-    const full = join(dirAbs, entry.name)
-    if (entry.isDirectory()) {
-      files.push(...collectTsxFilesSorted(full, excludedSuffixes, fs))
-      continue
-    }
-    if (!entry.name.endsWith(".tsx")) continue
-    if (excludedSuffixes.some(suffix => entry.name.endsWith(suffix))) continue
-    files.push(full)
-  }
-  return files
-}
-
 /**
  * Every `.tsx` file under the configured `paths.componentsDir` that is not
  * excluded by `conventions.nonComponentFileSuffixes` (Storybook stories, test
- * files, Code Connect sidecars) — absolute and sorted. A missing directory is
- * zero files, never a crash.
+ * files, Code Connect sidecars) — absolute and sorted, through the one walk
+ * every census uses (`core/paths.mjs`: `node_modules`, dot-directories and
+ * `paths.ignore` skipped). A missing directory is zero files, never a crash;
+ * a walk problem is a diagnostic in `diagnostics`, never a throw.
  *
  * @param {object} config the project's (unresolved) config
  * @param {object} [options]
  * @param {string} [options.root] project root a relative `componentsDir`
  *   resolves against (default `process.cwd()`)
- * @param {{existsSync: Function, readdirSync: Function}} [options.fs]
- * @returns {{dir: string, files: string[]}} `dir` is the resolved absolute
- *   components directory; `files` are absolute paths in sorted order
+ * @param {{existsSync: Function, readdirSync: Function, statSync?: Function}} [options.fs]
+ * @returns {{dir: string, files: string[], diagnostics: object[]}} `dir` is
+ *   the resolved absolute components directory; `files` are absolute paths in
+ *   sorted order
  */
 export function findComponentFiles(
   config,
   { root = process.cwd(), fs = defaultFs } = {},
 ) {
-  const { componentsDir } = resolvePaths(config)
+  const { componentsDir, ignore } = resolvePaths(config)
   // The adapter's own default applies when the project sets none (the
   // framework-adapter change): `.tsx` conventions are React's, not the
   // engine's.
@@ -1296,8 +1280,14 @@ export function findComponentFiles(
   const dir = isAbsolute(componentsDir)
     ? componentsDir
     : join(root, componentsDir)
-  return {
-    dir,
-    files: collectTsxFilesSorted(dir, nonComponentFileSuffixes, fs),
-  }
+  const diagnostics = []
+  const files = collectFilesSorted(dir, [".tsx"], fs, {
+    root,
+    ignore,
+    key: "paths.componentsDir",
+    diagnostics,
+  }).filter(
+    file => !nonComponentFileSuffixes.some(suffix => file.endsWith(suffix)),
+  )
+  return { dir, files, diagnostics }
 }

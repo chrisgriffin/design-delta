@@ -31,6 +31,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
 
 import { collectFilesSorted } from "../core/paths.mjs"
+import { parseJson } from "../core/text.mjs"
 
 const defaultFs = { existsSync, readFileSync, readdirSync }
 
@@ -70,7 +71,7 @@ const TOKENS_DIR_CANDIDATES = ["tokens/json", "tokens", "src/tokens"]
 
 function readsAsDtcg(abs, fs) {
   try {
-    return looksLikeDtcg(JSON.parse(fs.readFileSync(abs, "utf8")))
+    return looksLikeDtcg(parseJson(fs.readFileSync(abs, "utf8")))
   } catch {
     return false // unreadable or not JSON at all — not a match
   }

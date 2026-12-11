@@ -88,6 +88,14 @@
           },
           "default": [],
           "description": "Extra directories to scan for CSS custom-property DECLARATIONS, beyond `componentsDir`. Generated token stylesheets normally live outside the component tree (`tokens/css/`, `styles/`), and without them the census sees a var used but never declared and reports `tokens/var-unresolved` at error severity — 49 false errors measured on a real design system, enough to fail `verify` on a healthy project. They are also the build output `tokens/emitted-value-mismatch` reads: each custom property declared there is compared against its token's value. Empty by default: the engine assumes nothing about where a project emits its tokens."
+        },
+        "ignore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Root-relative paths, each a file or a directory, that every directory walk skips: the component, contract, style-root and tokens-directory scans. Added to the two every walk always skips, `node_modules` and any directory whose name starts with `.`. A walk never follows a link to a directory; one under a scan root is reported as `path-not-followed` unless it is listed here. A directory the walk cannot read, a link whose target is missing, and a `paths.*` key that names a file where a directory belongs are each reported as a diagnostic naming the path and the key, and the run goes on."
         }
       }
     },
