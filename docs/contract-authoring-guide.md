@@ -161,7 +161,8 @@ overwritten, not reconciled; the one customization that survives is an
 `"authored"` example body. See [who owns a generated
 file](./cli.md#who-owns-a-generated-file) before touching one by hand.
 
-**`props`** — keyed by the CODE prop name. `children` is `type: "slot"`
+**`props`** — keyed by the CODE prop name, `-` and `_` allowed after the
+first character (`aria-label`, `UNSAFE_className`). `children` is `type: "slot"`
 (arbitrary renderable content) and `required: false`; `size` is
 `type: "enum"` with its `values` in code casing — enum matching is exact and
 case-sensitive everywhere in this engine (`Size`/`SM` vs `size`/`sm` is
@@ -564,7 +565,8 @@ stylesheet to keep hand-synced with the real one. The full property list:
 Every value is either:
 
 - **A token reference** — `{ "token": "system.radius.full" }`. The dot-path
-  is checked against the project's tokens file; nothing here is pinned to
+  (one or more non-empty segments, so `brand` and `color.text_primary` are
+  both ids) is checked against the project's tokens file; nothing here is pinned to
   any particular namespace (v1 hardcoded `^system\.` and had to patch
   around its own schema at runtime to un-hardcode it — this format never
   repeats that).

@@ -653,7 +653,12 @@ Refuses (clear error, no partial file written) rather than emitting an empty
 shell when: no file matches `<Component>`, more than one file matches
 (ambiguous — never guesses which), the component's props could not be read
 (no TypeScript install, or a confirmed component whose props extraction
-failed), or a contract already exists at the target path (never overwrites).
+failed), a contract already exists at the target path (never overwrites), a
+contract anywhere under the contracts directory already declares the same
+`id` or claims the same `sources.code.path` (one that fails to load still
+counts), or the drafted contract fails the same checks `contracts` runs (a
+title that is not PascalCase, say): scaffold validates it before writing and
+names each failure instead.
 Anatomy is never a refusal reason — a component whose render shape the
 structural census declines to resolve (a `.map()`, a conditional root, a
 fragment, …) still gets a props-only contract; `anatomy` is simply omitted

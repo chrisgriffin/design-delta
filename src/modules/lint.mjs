@@ -629,8 +629,8 @@ export function runRampCheck(tokenCensus, config = {}) {
 // these lint the CONTRACTS — the same "is this name a member of the set the
 // project configured" question, asked of prop names, anatomy element names,
 // and enum values. ABSENT MEANS SILENT, same as every field in `lint`: the
-// contract schema bounds the character set (`^[A-Za-z][A-Za-z0-9]*$`), and
-// which case or vocabulary a project uses within it is config, never engine
+// contract schema bounds the character set (`^[A-Za-z][A-Za-z0-9]*$`, plus
+// `-` and `_` after the first character in a prop name), and which case or vocabulary a project uses within it is config, never engine
 // opinion. `side: "spec"` — the finding is about the contract file itself.
 // ---------------------------------------------------------------------------
 
