@@ -132,16 +132,43 @@ function collectAliasStrings(value, out) {
 // "." for the default, the mode name otherwise, so a bad alias hidden inside
 // a mode override is named precisely in diagnostics rather than silently
 // missed by only checking the default value.
+// A mode's override is either a token node (`{"$value": …}`) or the bare value
+// itself (`"dark": "{base.ink}"`); the parser resolves both.
 function collectAliasSources(node) {
   const sources = [{ mode: ".", value: node.$value }]
   const modeExt = node.$extensions && node.$extensions.mode
   if (modeExt !== null && typeof modeExt === "object") {
-    for (const [modeName, modeNode] of Object.entries(modeExt)) {
-      if (isTokenNode(modeNode))
-        sources.push({ mode: modeName, value: modeNode.$value })
-    }
+    for (const [modeName, modeNode] of Object.entries(modeExt))
+      sources.push({
+        mode: modeName,
+        value: isTokenNode(modeNode) ? modeNode.$value : modeNode,
+      })
   }
   return sources
+}
+
+// Every token node in `doc`, with its id, a group's `$root` token included:
+// the parser ids it as the group (`color.$root` is `color`), and an alias
+// reaches it as `{color.$root}`.
+function forEachToken(doc, visit) {
+  function walk(node, idParts) {
+    if (node === null || typeof node !== "object" || Array.isArray(node)) return
+    if (isTokenNode(node)) {
+      visit(node, idParts.join("."))
+      return
+    }
+    for (const [key, child] of Object.entries(node)) {
+      if (key === "$root" && idParts.length > 0 && isTokenNode(child))
+        visit(child, idParts.join("."))
+      else if (!key.startsWith("$")) walk(child, [...idParts, key])
+    }
+  }
+  walk(doc, [])
+}
+
+// The token id an alias body names: `{color.$root}` is the token `color`.
+function aliasTokenId(aliasBody) {
+  return aliasBody.endsWith(".$root") ? aliasBody.slice(0, -6) : aliasBody
 }
 
 // Does `{aliasBody}` resolve to a real token in `doc`? Dot-separated path
@@ -332,10 +359,16 @@ function foldSiblingModeAliases(tree, resolutionDoc = tree) {
     if (modeExt !== null && typeof modeExt === "object") {
       let modes = modeExt
       for (const [modeName, modeNode] of Object.entries(modeExt)) {
-        if (!isTokenNode(modeNode)) continue
-        const modeValue = mapAliasStrings(modeNode.$value, rewrite)
-        if (modeValue === modeNode.$value) continue
-        modes = { ...modes, [modeName]: { ...modeNode, $value: modeValue } }
+        const tokenNode = isTokenNode(modeNode)
+        const before = tokenNode ? modeNode.$value : modeNode
+        const modeValue = mapAliasStrings(before, rewrite)
+        if (modeValue === before) continue
+        modes = {
+          ...modes,
+          [modeName]: tokenNode
+            ? { ...modeNode, $value: modeValue }
+            : modeValue,
+        }
       }
       if (modes !== modeExt)
         out = { ...out, $extensions: { ...out.$extensions, mode: modes } }
@@ -351,7 +384,14 @@ function foldSiblingModeAliases(tree, resolutionDoc = tree) {
     const out = {}
     for (const [key, child] of Object.entries(node)) {
       if (key.startsWith("$")) {
-        out[key] = child
+        // A group's `$root` token carries the group's id and is a token the
+        // parser resolves, so its aliases fold on the same terms as any
+        // other token's — `forEachToken` visits it the same way.
+        out[key] =
+          key === "$root" && idParts.length > 0 && isTokenNode(child)
+            ? foldToken(child, idParts.join("."))
+            : child
+        if (out[key] !== child) changed = true
         continue
       }
       out[key] = walk(child, [...idParts, key])
@@ -375,52 +415,122 @@ function foldSiblingModeAliases(tree, resolutionDoc = tree) {
 export function findUnresolvableAliases(doc) {
   const diagnostics = []
 
-  function walk(node, idParts) {
-    if (node === null || typeof node !== "object" || Array.isArray(node)) return
-    if (isTokenNode(node)) {
-      const tokenId = idParts.join(".")
-      for (const { mode, value } of collectAliasSources(node)) {
-        const aliasBodies = []
-        collectAliasStrings(value, aliasBodies)
-        for (const target of aliasBodies) {
-          if (resolvesInDocument(doc, target)) continue
-          const suggestions = suggestAliasTargets(doc, target)
-          const modeNote = mode === "." ? "" : ` (mode "${mode}")`
-          // The suggestions were already computed and were already right —
-          // they just never reached the human-readable message, which stated
-          // the problem accurately and gave no way to act on it (issue #171).
-          // Diagnosing a real instance by hand reproduced exactly what this
-          // array already held.
-          const didYouMean = suggestions.length
-            ? ` — did you mean ${formatList(
-                suggestions.map(c => `"{${c}}"`),
-                "or",
-              )}?`
-            : ""
-          diagnostics.push({
-            code: "unresolvable-alias",
-            tokenId,
-            target,
-            ...(mode === "." ? {} : { mode }),
-            message: `token "${tokenId}"${modeNote} has an alias "{${target}}" that does not resolve to any token in this file${didYouMean}`,
-            ...(suggestions.length ? { suggestions } : {}),
-          })
-        }
+  forEachToken(doc, (node, tokenId) => {
+    for (const { mode, value } of collectAliasSources(node)) {
+      const aliasBodies = []
+      collectAliasStrings(value, aliasBodies)
+      for (const target of aliasBodies) {
+        if (resolvesInDocument(doc, target)) continue
+        const suggestions = suggestAliasTargets(doc, target)
+        const modeNote = mode === "." ? "" : ` (mode "${mode}")`
+        // The suggestions were already computed and were already right —
+        // they just never reached the human-readable message, which stated
+        // the problem accurately and gave no way to act on it (issue #171).
+        // Diagnosing a real instance by hand reproduced exactly what this
+        // array already held.
+        const didYouMean = suggestions.length
+          ? ` — did you mean ${formatList(
+              suggestions.map(c => `"{${c}}"`),
+              "or",
+            )}?`
+          : ""
+        diagnostics.push({
+          code: "unresolvable-alias",
+          tokenId,
+          target,
+          ...(mode === "." ? {} : { mode }),
+          message: `token "${tokenId}"${modeNote} has an alias "{${target}}" that does not resolve to any token in this file${didYouMean}`,
+          ...(suggestions.length ? { suggestions } : {}),
+        })
       }
-      return
     }
-    for (const [key, child] of Object.entries(node)) {
-      if (key.startsWith("$")) continue
-      walk(child, [...idParts, key])
-    }
+  })
+
+  return diagnostics.sort(compareDiagnostics)
+}
+
+/**
+ * The leaves the parser cannot be handed, beyond the pre-scan's own: a token
+ * with no value (`"$value": null`, in its default or a mode), and every token
+ * whose alias reaches an excluded one, to a fixed point (`b → a →
+ * {missing}` excludes `b` with `a`). Each is a diagnostic naming why, so the
+ * census drops only those leaves and parses the rest.
+ *
+ * @param {object} doc the (folded) document the parser is given
+ * @param {string[]} excluded the ids already excluded
+ * @returns {object[]} diagnostics, sorted
+ */
+function findDependentExclusions(doc, excluded) {
+  const diagnostics = []
+  const out = new Set(excluded)
+  const tokens = []
+  forEachToken(doc, (node, tokenId) => tokens.push({ node, tokenId }))
+
+  for (const { node, tokenId } of tokens) {
+    if (out.has(tokenId)) continue
+    const empty = collectAliasSources(node).find(
+      ({ mode, value }) =>
+        value === null || (mode === "." && value === undefined),
+    )
+    if (!empty) continue
+    out.add(tokenId)
+    const modeNote = empty.mode === "." ? "" : ` (mode "${empty.mode}")`
+    diagnostics.push({
+      code: "token-value-missing",
+      tokenId,
+      ...(empty.mode === "." ? {} : { mode: empty.mode }),
+      message: `token "${tokenId}"${modeNote} has no value — excluded from this census`,
+    })
   }
 
-  for (const [key, child] of Object.entries(doc)) {
-    if (key.startsWith("$")) continue
-    walk(child, [key])
+  for (let grew = true; grew;) {
+    grew = false
+    for (const { node, tokenId } of tokens) {
+      if (out.has(tokenId)) continue
+      for (const { mode, value } of collectAliasSources(node)) {
+        const bodies = []
+        collectAliasStrings(value, bodies)
+        const target = bodies.find(body => out.has(aliasTokenId(body)))
+        if (target === undefined) continue
+        out.add(tokenId)
+        grew = true
+        const modeNote = mode === "." ? "" : ` (mode "${mode}")`
+        diagnostics.push({
+          code: "alias-to-excluded-token",
+          tokenId,
+          target,
+          ...(mode === "." ? {} : { mode }),
+          message: `token "${tokenId}"${modeNote} aliases "{${target}}", which is excluded from this census — so it is excluded too`,
+        })
+        break
+      }
+    }
   }
 
   return diagnostics.sort(compareDiagnostics)
+}
+
+/**
+ * Every leaf the census drops before parsing, and why: the judged alias
+ * diagnostics plus `findDependentExclusions`'. Shared by both censuses.
+ *
+ * @returns {{diagnostics: object[], excluded: string[]}}
+ */
+function excludeUnparseable(doc, aliasDiagnostics) {
+  const direct = aliasDiagnostics.map(d => d.tokenId).filter(Boolean)
+  const dependent = findDependentExclusions(doc, direct)
+  return {
+    diagnostics: [...aliasDiagnostics, ...dependent],
+    excluded: [
+      ...new Set([...direct, ...dependent.map(d => d.tokenId)]),
+    ].sort(),
+  }
+}
+
+// A parser error's first line. Its later lines are a code frame, and for a
+// re-serialised source that frame can be the whole document.
+function firstLine(message) {
+  return String(message).split("\n")[0]
 }
 
 // ---------------------------------------------------------------------------
@@ -892,6 +1002,16 @@ function omitTokenLeaves(doc, ids) {
     const out = {}
     for (const [key, child] of Object.entries(node)) {
       if (key.startsWith("$")) {
+        // A group's `$root` token carries the group's id.
+        if (
+          key === "$root" &&
+          idParts.length > 0 &&
+          isTokenNode(child) &&
+          drop.has(idParts.join("."))
+        ) {
+          removed++
+          continue
+        }
         out[key] = child
         continue
       }
@@ -1278,17 +1398,19 @@ export async function censusTokens(
   // Judged against the document the PARSER resolves when one is declared —
   // see `judgeAliasesAgainstResolved`, shared with `censusTokenLint` so a
   // second caller cannot inherit the old behaviour by omission (issue #176).
-  const aliasDiagnostics = judgeAliasesAgainstResolved(
-    findUnresolvableAliases(doc),
-    { resolvedTokensFile, tokensFile, root, fs },
-  )
-
   // Only alias diagnostics name a token; the resolved-file ones the helper can
   // append are about the FILE, so they must not contribute an `undefined` leaf
-  // to exclude.
-  const excluded = [
-    ...new Set(aliasDiagnostics.map(d => d.tokenId).filter(Boolean)),
-  ].sort()
+  // to exclude. A leaf whose alias reaches an excluded one, or that has no
+  // value, is dropped with it (#134): either would refuse the whole parse.
+  const { diagnostics: aliasDiagnostics, excluded } = excludeUnparseable(
+    doc,
+    judgeAliasesAgainstResolved(findUnresolvableAliases(doc), {
+      resolvedTokensFile,
+      tokensFile,
+      root,
+      fs,
+    }),
+  )
   if (excluded.length > 0) {
     onProgress?.skip?.(
       "tokens",
@@ -1317,7 +1439,7 @@ export async function censusTokens(
     // alias, etc.) must degrade the same honest way, never throw past here.
     return fail({
       code: "parse-error",
-      message: `@terrazzo/parser could not parse ${tokensFile}: ${err.message}`,
+      message: `@terrazzo/parser could not parse ${tokensFile}: ${firstLine(err.message)}`,
     })
   }
 
@@ -1537,15 +1659,15 @@ export async function censusTokenLint(
   // (issue #176). Fixing one caller left `lint` emitting the exact suggestion
   // `docs/spikes/terrazzo-fit.md` retracts as build-breaking, on any project
   // that configures lint rules and runs a token prep step.
-  const aliasDiagnostics = judgeAliasesAgainstResolved(
-    findUnresolvableAliases(doc),
-    // No `fs` — this census has no injected seam of its own, so the helper's
-    // default applies rather than inventing a half-honoured one here.
-    { resolvedTokensFile, tokensFile, root },
+  const { diagnostics: aliasDiagnostics, excluded } = excludeUnparseable(
+    doc,
+    judgeAliasesAgainstResolved(
+      findUnresolvableAliases(doc),
+      // No `fs` — this census has no injected seam of its own, so the helper's
+      // default applies rather than inventing a half-honoured one here.
+      { resolvedTokensFile, tokensFile, root },
+    ),
   )
-  const excluded = [
-    ...new Set(aliasDiagnostics.map(d => d.tokenId).filter(Boolean)),
-  ].sort()
   if (excluded.length > 0) {
     onProgress?.skip?.(
       "lint",
@@ -1613,7 +1735,7 @@ export async function censusTokenLint(
   } catch (err) {
     return fail({
       code: "lint-error",
-      message: `@terrazzo/parser could not lint ${tokensFile}: ${err.message}`,
+      message: `@terrazzo/parser could not lint ${tokensFile}: ${firstLine(err.message)}`,
     })
   }
 
