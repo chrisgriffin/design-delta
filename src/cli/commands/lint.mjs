@@ -16,7 +16,7 @@
  * and the project is camelCase. A lint surface that ships opinions on by
  * default is a lint surface people turn off.
  *
- * NO COMPONENT-STRUCTURE SURFACE, DELIBERATELY (2026-08-06, closing #142 and
+ * NO COMPONENT-STRUCTURE SURFACE, DELIBERATELY (2026-08-06, as a mission-scope boundary,
  * removing `lint/component-dir-case`). Directory casing, required sibling
  * files, and line budgets are general code hygiene — no relationship to
  * tokens, contracts, or the design tool — and mature tooling already owns
@@ -81,7 +81,7 @@ export async function runLint(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta lint: ${error}\n`)
     return 1
@@ -109,7 +109,6 @@ export async function runLint(cmdArgv, ctx) {
     return 1
   }
 
-  const root = process.cwd()
   const findings = []
   const diagnostics = []
 

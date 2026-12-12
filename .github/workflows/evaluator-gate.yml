@@ -1,19 +1,47 @@
 name: Evaluator
 
-# Thin trigger stub: the body is the public chrisgriffin/workflows repo's
-# _reusable-evaluator-gate.yml, the PR review loop's one dispatcher. It
-# reads the loop's recorded state from the PR's comments, sets the required
-# `Evaluator` status, and starts the Evaluator or Autofix review.
+# The Evaluator gate's trigger stub. Every repo in the fleet carries these
+# bytes, generated from chrisgriffin/workflows' own copy: only the CI workflow
+# names under `workflow_run` are the repo's own. The body,
+# _reusable-evaluator-gate.yml at `develop`, decides; this file
+# lists the events, because GitHub fires them only on the repo where they
+# happen. The required context is the `Evaluator` commit status the gate
+# writes.
 
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review, converted_to_draft, synchronize]
-  # `edited` carries the loop: each review reports by editing its comment.
-  # `created` carries the owner's `/autofix`.
+    types:
+      [
+        opened,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        synchronize,
+        edited,
+      ]
+  # A Routine's answer and the deadline clock name the PR here; so does the
+  # body's own fan-out after a push.
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: The pull request to gate.
+        required: true
+        type: string
+  # A finished run of each of the repo's CI workflows, by `name:`.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  # The owner's `/autofix` on a PR.
   issue_comment:
-    types: [created, edited]
+    types: [created]
+  push:
+    branches: [develop]
 
+# The called workflow's grant is set within this ceiling: the gate job's five,
+# and actions write for the fan-out's dispatches.
 permissions:
+  actions: write
+  checks: read
   contents: read
   issues: write
   pull-requests: write
@@ -21,9 +49,12 @@ permissions:
 
 jobs:
   evaluator:
-    uses: chrisgriffin/workflows/.github/workflows/_reusable-evaluator-gate.yml@v1
+    uses: chrisgriffin/workflows/.github/workflows/_reusable-evaluator-gate.yml@develop
+    # By name, never `inherit`: the body sees only these.
     secrets:
       EVALUATOR_FIRE_TOKEN: ${{ secrets.EVALUATOR_FIRE_TOKEN }}
       AUTOFIX_FIRE_TOKEN: ${{ secrets.AUTOFIX_FIRE_TOKEN }}
-      OPS_GH_TOKEN: ${{ secrets.OPS_GH_TOKEN }}
-      TARGET_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}
+      # The loop's own GitHub App: the body mints its token from these, so
+      # the gate spends the App's hourly limit, not a person's.
+      LOOP_APP_ID: ${{ secrets.LOOP_APP_ID }}
+      LOOP_APP_PRIVATE_KEY: ${{ secrets.LOOP_APP_PRIVATE_KEY }}

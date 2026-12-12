@@ -2,7 +2,7 @@
  * verify.mjs — the `design-delta verify` subcommand (ADR-001, issue #105):
  * one composed pass/fail gate a consuming project wires into its CI.
  *
- *   design-delta verify [--json] [--staged] [--config <path>] [--fail-on <severity>] [--fail-below <score>]
+ *   design-delta verify [--json] [--staged] [--allow-skipped] [--config <path>] [--fail-on <severity>] [--fail-below <score>]
  *
  * Three checks, in order, because each is meaningless without the one before it:
  *
@@ -47,13 +47,22 @@
  *     broken contract there is a diagnostic about coverage rather than a
  *     defect in the code.
  *
- * DIAGNOSTICS DO NOT GATE. A surface that could not be read (no tokens file,
- * `typescript` not installed, a stylesheet that would not parse) is reported
- * and does not fail the run: "we could not look" is not "we looked and it is
- * wrong." Only a real finding at or above `--fail-on`'s severity (default
- * `error`) fails. The one exception is step 1 — a contract that does not
- * validate is a defect in the thing every other check compares against, so it
- * fails outright.
+ * A GATE THAT CHECKED NOTHING FAILS (issue #130). Two cases fail the run
+ * unless `--allow-skipped` is given, each named with its reason:
+ *
+ *   - no contract loaded: every contract surface compares against them, so
+ *     a run with none passed on a project it never looked at (a wrong
+ *     `--config` folder, an empty checkout);
+ *   - a surface the project is configured for was skipped: components or
+ *     anatomy (no `typescript` the engine can use), or the design side (a
+ *     provider is configured and its snapshot is missing or invalid).
+ *
+ * Other diagnostics still do not gate. A stylesheet that would not parse or
+ * a tokens file that is absent is reported and does not fail the run: those
+ * leave the rest of the run checked, where a skipped surface leaves a whole
+ * kind of drift unlooked-at. A real finding at or above `--fail-on`'s
+ * severity (default `error`) fails, and so does a contract that does not
+ * validate, since it is the thing every other check compares against.
  *
  * NEEDS NO DESIGN TOOL. Per ADR-001 D15 the first release checks contract↔code
  * only, so this gate runs with no credentials, no network, and no provider
@@ -76,7 +85,7 @@ import { gatherHealthScore, sink } from "../gather-health-score.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = {
-  boolean: ["--json", "--staged"],
+  boolean: ["--json", "--staged", "--allow-skipped"],
   value: ["--fail-on", "--fail-below"],
 }
 
@@ -89,13 +98,42 @@ const DEFAULT_FAIL_ON = "error"
 // `--fail-below` is unset by default — no score gate unless a project asks
 // for one, the same "editing a config must never silently turn an
 // informational run into a red pipeline" rule `audit`'s own docblock states.
+// Only digits: `Number("")` is 0 and `Number("1e2")` is 100, so a blank or
+// mistyped value would otherwise set a gate the user never asked for
+// (issue #130).
 function parseFailBelow(raw) {
   if (raw === undefined) return { value: null }
-  const value = Number(raw)
-  if (!Number.isInteger(value) || value < 0 || value > 100) {
-    return { error: raw }
-  }
+  const text = String(raw)
+  const value = Number(text)
+  if (!/^\d+$/.test(text) || value > 100) return { error: text }
   return { value }
+}
+
+// The `audit` skip keys that mean a configured surface compared nothing, and
+// what each is called in verify's output. A rule `--staged` skips, or a part
+// of a surface that did run (`designBindings`, `designAnatomy`), is not one.
+const SKIPPED_SURFACES = {
+  components: "components",
+  anatomy: "anatomy",
+  design: "design (components)",
+  designTokens: "design (tokens)",
+}
+
+/**
+ * What this run did not check: no contract loaded, or a configured surface
+ * that `audit` skipped, each with its reason (issue #130).
+ */
+function uncheckedSurfaces(contracts, audit, contractsDir) {
+  const unchecked = []
+  if (contracts.diagnostics.length === 0 && contracts.contracts.length === 0)
+    unchecked.push({
+      surface: "contracts",
+      reason: `no contract loaded from ${contractsDir} — check --config and paths.contractsDir`,
+    })
+  for (const [key, surface] of Object.entries(SKIPPED_SURFACES))
+    if (audit.skipped?.[key])
+      unchecked.push({ surface, reason: audit.skipped[key] })
+  return unchecked
 }
 
 export async function runVerify(cmdArgv, ctx) {
@@ -130,13 +168,12 @@ export async function runVerify(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta verify: ${error}\n`)
     return 1
   }
 
-  const root = process.cwd()
   const { contractsDir } = resolvePaths(config)
 
   // --- 1. contracts must validate -------------------------------------
@@ -191,7 +228,20 @@ export async function runVerify(cmdArgv, ctx) {
     : await gatherHealthScore(audit, { io, globalOpts, bus })
   const belowScoreGate =
     failBelow.value !== null && healthScore < failBelow.value
-  const failed = !contractsOk || gatingFindings.length > 0 || belowScoreGate
+  const unchecked = uncheckedSurfaces(
+    {
+      contracts: contracts.contracts || [],
+      diagnostics: contracts.diagnostics,
+    },
+    audit,
+    contractsDir,
+  )
+  const uncheckedGates = unchecked.length > 0 && !opts.allowSkipped
+  const failed =
+    !contractsOk ||
+    gatingFindings.length > 0 ||
+    belowScoreGate ||
+    uncheckedGates
 
   if (opts.json) {
     io.stdout.write(
@@ -200,6 +250,8 @@ export async function runVerify(cmdArgv, ctx) {
           ok: !failed,
           failOn,
           failBelow: failBelow.value,
+          allowSkipped: opts.allowSkipped === true,
+          unchecked,
           contracts: {
             ok: contractsOk,
             checked: (contracts.contracts || []).length,
@@ -227,6 +279,14 @@ export async function runVerify(cmdArgv, ctx) {
   for (const diagnostic of contracts.diagnostics) {
     lines.push(`        ${diagnostic.file} ${diagnostic.message}`)
   }
+  for (const { surface, reason } of unchecked)
+    lines.push(
+      `${uncheckedGates ? "FAIL" : "SKIP"}  ${surface} not checked: ${reason}`,
+    )
+  if (unchecked.length > 0 && !uncheckedGates)
+    lines.push(
+      "      (--allow-skipped — a skipped surface does not fail the gate)",
+    )
 
   lines.push(
     gatingFindings.length > 0
@@ -248,7 +308,7 @@ export async function runVerify(cmdArgv, ctx) {
   const skipped = (audit.diagnostics || []).length
   if (skipped > 0) {
     lines.push(
-      `      (${skipped} diagnostic(s) — a surface that could not be read does not fail the gate)`,
+      `      (${skipped} diagnostic(s) — reported; only a skipped surface above fails the gate)`,
     )
   }
 

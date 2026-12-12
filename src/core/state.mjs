@@ -25,6 +25,8 @@ import { createHash } from "node:crypto"
 import Ajv from "ajv/dist/2020.js"
 import addFormats from "ajv-formats"
 
+import { parseJson } from "./text.mjs"
+
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..")
 
 export const STATE_SCHEMA_FILE = join(
@@ -75,7 +77,7 @@ export function readState(path, label = path) {
 
   let raw
   try {
-    raw = JSON.parse(readFileSync(path, "utf8"))
+    raw = parseJson(readFileSync(path, "utf8"))
   } catch (err) {
     return {
       present: true,

@@ -26,13 +26,14 @@
  */
 
 import { existsSync, readFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import Ajv from "ajv/dist/2020.js"
 import addFormats from "ajv-formats"
 
 import { DEFAULT_TIERS } from "./tiers.mjs"
+import { parseJson } from "./text.mjs"
 
 // ---------------------------------------------------------------------------
 // Schema location + compilation
@@ -202,7 +203,7 @@ export function loadConfig(path, { fs } = {}) {
 
   let config
   try {
-    config = JSON.parse(raw)
+    config = parseJson(raw)
   } catch (err) {
     throw new Error(`invalid JSON in ${path}: ${err.message}`)
   }
@@ -236,8 +237,17 @@ export const DEFAULT_CONFIG_PATH = "design-delta.json"
  * `--config` that is missing or invalid is an error; a missing DEFAULT config
  * is simply "no config". Never throws.
  *
+ * `root` is the project root every `paths.*` value, and every contract's
+ * `sources.*` path, resolves against: the folder the config file sits in
+ * (issue #130). Resolving them against the working directory instead meant a
+ * run from a parent folder with `--config packages/ui/design-delta.json`
+ * found no contracts and passed. With no config file, it is the working
+ * directory. A path the user typed on the command line (an `--out`, a raw
+ * file to ingest) is not a `paths.*` value and still resolves against the
+ * working directory.
+ *
  * @param {string|undefined} configPath the `--config` value, if given
- * @returns {{config: object} | {error: string}}
+ * @returns {{config: object, root: string} | {error: string}}
  */
 export function resolveRunConfig(configPath) {
   const explicit = configPath !== undefined
@@ -245,11 +255,11 @@ export function resolveRunConfig(configPath) {
 
   if (!existsSync(path)) {
     if (explicit) return { error: `no config at ${path}` }
-    return { config: {} }
+    return { config: {}, root: process.cwd() }
   }
 
   try {
-    return { config: loadConfig(path) }
+    return { config: loadConfig(path), root: dirname(resolve(path)) }
   } catch (err) {
     return { error: err.message }
   }
@@ -268,6 +278,9 @@ export const DEFAULT_PATHS = {
   // default: the engine assumes nothing about where a project emits its
   // generated token stylesheets (see schema/config.schema.json).
   styleRoots: [],
+  // Root-relative paths every directory walk skips, on top of the two it
+  // always skips (`node_modules` and dot-directories). Empty by default.
+  ignore: [],
   contractsDir: "contracts",
   reportDir: ".agents/design-delta/reports",
   // The owner's answers that ask for a change, written by `decide` for the
@@ -275,7 +288,7 @@ export const DEFAULT_PATHS = {
   decisionsFile: ".agents/design-delta/decisions.json",
 }
 
-/** Which UI framework the audited code is written in (issue #117). One
+/** Which UI framework the audited code is written in (the framework-adapter change). One
  * active framework at a time, mirroring ADR-001 D12's one active design
  * provider; `sources/frameworks.mjs` resolves the name to an adapter. */
 export const DEFAULT_CODE = { framework: "react" }
@@ -298,7 +311,7 @@ export const DEFAULT_CONVENTIONS = {
   // rather than dropped, since a real consumer has both configured. See each
   // key's own schema description for the same note.
   groupedDirs: [],
-  // No default here since issue #117: which suffixes mark a non-component
+  // No default here since the framework-adapter change: which suffixes mark a non-component
   // file (stories, tests) depends on the framework's file conventions, so the
   // framework adapter supplies them (sources/react/adapter.mjs) and a project
   // may still override the list wholesale.

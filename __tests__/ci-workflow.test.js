@@ -21,9 +21,10 @@
  * didn't go away when the shim did, it just moved to "the job id IS the
  * contract" instead of "the mirror job's name IS the contract".
  *
- * Text walk, matching workflow-timeouts.test.js's own reasoning: no YAML
- * parser in this repo's dependency tree, and these files are uniformly
- * indented enough that a job-level key is unambiguous from a step-level one.
+ * Text walk, as `workflow-stubs.test.js` asserts on these files as text:
+ * every assertion here is about a line in the file, and these files are
+ * uniformly indented enough that a job-level key is unambiguous from a
+ * step-level one.
  */
 import { existsSync, readFileSync } from "fs"
 import { join } from "path"
@@ -78,14 +79,23 @@ describe("ci.yml reports every check the live ruleset requires, with no mirror o
       )
       expect(REQUIRED_CHECKS).not.toContain(`${id} / ci`)
     })
+
+    it(`\`${id}\` opts out of the callee's main-push skip — the push to main is the only place it runs (#112)`, () => {
+      // _reusable-node-ci.yml skips a push to main by default
+      // (`skip_main_push: true`), because the release PR already ran that
+      // tree. This job never runs on a PR, so without the opt-out its
+      // node version is never tested at all.
+      const job = JOBS.find(j => j.id === id)
+      expect(job.body).toMatch(/^ {6}skip_main_push: false$/m)
+    })
   }
 
   it("every job calls the reusable workflow directly — nothing local to skip on", () => {
     for (const job of JOBS) {
-      // Pinned to the `v1` release tag, never `@develop`: a push there must
-      // not change this repo's CI without a release (#672).
+      // Called at `develop`: chrisgriffin/workflows cuts no releases, so
+      // there is no tag to pin (#118).
       expect(job.body).toMatch(
-        /^ {4}uses: chrisgriffin\/workflows\/\.github\/workflows\/_reusable-node-ci\.yml@v1$/m,
+        /^ {4}uses: chrisgriffin\/workflows\/\.github\/workflows\/_reusable-node-ci\.yml@develop$/m,
       )
       // A public repo's `uses:` of a private repo's workflow fails before a
       // job is scheduled. Only the public workflows repo is ever called.

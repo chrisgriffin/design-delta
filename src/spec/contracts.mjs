@@ -64,7 +64,7 @@
  * per-node rules the base map gets, one path prefix apart (issue #430).
  */
 
-import { existsSync, readFileSync, readdirSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -77,8 +77,12 @@ import {
   renderPath,
 } from "../core/config.mjs"
 import { compareEntities } from "../core/findings.mjs"
-import { toPosixRelative, collectFilesSorted } from "../core/paths.mjs"
-import { compareStrings } from "../core/text.mjs"
+import {
+  collectFilesSorted,
+  normalizeRelativePath,
+  toPosixRelative,
+} from "../core/paths.mjs"
+import { compareStrings, parseJson } from "../core/text.mjs"
 
 // ---------------------------------------------------------------------------
 // Schema location + compilation
@@ -121,7 +125,7 @@ addFormats(ajv)
 const runContractSchema = ajv.compile(CONTRACT_SCHEMA)
 
 // The real filesystem, used unless a caller injects one.
-const defaultFs = { existsSync, readFileSync, readdirSync }
+const defaultFs = { existsSync, readFileSync, readdirSync, statSync }
 
 const isPlainObject = value =>
   value != null && typeof value === "object" && !Array.isArray(value)
@@ -838,6 +842,73 @@ export function contractApiView(contract) {
   return view
 }
 
+/**
+ * Validate ONE parsed contract object exactly as `loadContract` does after
+ * parsing it: the schema-version gate, the schema, then the semantic rules.
+ * Exported so a writer (`scaffold`) can refuse a draft the loader would
+ * reject, rather than write it and let the next run say so (issue #136).
+ *
+ * @param {object} doc a parsed contract document, `_` keys still in it
+ * @param {object} [options]
+ * @param {string} [options.file] what to call it in diagnostics
+ * @returns {{ok: boolean, diagnostics: object[]}}
+ */
+export function validateContract(doc, { file = "<contract>" } = {}) {
+  const failWith = diagnostic => ({
+    ok: false,
+    diagnostics: sortDiagnostics([{ file, ...diagnostic }]),
+  })
+
+  // Validated BEFORE stripping `^_` keys — see the module docblock.
+  const contractId = typeof doc.id === "string" ? doc.id : undefined
+
+  // Schema version gate (issue #365). A contract authored against a NEWER
+  // schema than this engine reads is refused before validation: the schema
+  // would reject fields it has never heard of, and "unknown key" is the
+  // wrong diagnosis for "upgrade the engine". Anything non-integer falls
+  // through to the schema, whose own error names the type.
+  const authoredVersion = doc.schemaVersion
+  if (
+    Number.isInteger(authoredVersion) &&
+    authoredVersion > CONTRACT_SCHEMA_VERSION
+  ) {
+    return failWith({
+      code: "contract-schema-newer",
+      ...(contractId ? { contractId } : {}),
+      path: "schemaVersion",
+      message: `${file} was authored against contract schema v${authoredVersion}, but this engine reads v${CONTRACT_SCHEMA_VERSION} — upgrade design-delta`,
+    })
+  }
+
+  if (!runContractSchema(doc)) {
+    const diagnostics = schemaDiagnostics(runContractSchema.errors, {
+      file,
+      contractId,
+    })
+    // An OLDER contract that no longer validates is stale, not malformed —
+    // say so once, ahead of the schema errors, so the reader knows the fix
+    // is a migration rather than a typo hunt. An older contract that still
+    // validates is fine and says nothing: the change since was additive.
+    if (
+      Number.isInteger(authoredVersion) &&
+      authoredVersion < CONTRACT_SCHEMA_VERSION
+    ) {
+      diagnostics.push({
+        code: "contract-schema-outdated",
+        file,
+        ...(contractId ? { contractId } : {}),
+        path: "schemaVersion",
+        message: `${file} was authored against contract schema v${authoredVersion}; this engine reads v${CONTRACT_SCHEMA_VERSION}, and the contract no longer validates against it — the schema errors reported with this one are what changed`,
+      })
+    }
+    return { ok: false, diagnostics: sortDiagnostics(diagnostics) }
+  }
+
+  const semantic = checkContractSemantics(doc, { file })
+  if (semantic.length > 0) return { ok: false, diagnostics: semantic }
+  return { ok: true, diagnostics: [] }
+}
+
 // ---------------------------------------------------------------------------
 // Loading one contract
 // ---------------------------------------------------------------------------
@@ -887,7 +958,7 @@ export function loadContract(filePath, { fs = defaultFs, label } = {}) {
 
   let doc
   try {
-    doc = JSON.parse(raw)
+    doc = parseJson(raw)
   } catch (err) {
     return fail({
       code: "invalid-json",
@@ -904,58 +975,9 @@ export function loadContract(filePath, { fs = defaultFs, label } = {}) {
     })
   }
 
-  // Validated BEFORE stripping `^_` keys — see the module docblock.
-  const contractId = typeof doc.id === "string" ? doc.id : undefined
-
-  // Schema version gate (issue #365). A contract authored against a NEWER
-  // schema than this engine reads is refused before validation: the schema
-  // would reject fields it has never heard of, and "unknown key" is the
-  // wrong diagnosis for "upgrade the engine". Anything non-integer falls
-  // through to the schema, whose own error names the type.
-  const authoredVersion = doc.schemaVersion
-  if (
-    Number.isInteger(authoredVersion) &&
-    authoredVersion > CONTRACT_SCHEMA_VERSION
-  ) {
-    return fail({
-      code: "contract-schema-newer",
-      ...(contractId ? { contractId } : {}),
-      path: "schemaVersion",
-      message: `${file} was authored against contract schema v${authoredVersion}, but this engine reads v${CONTRACT_SCHEMA_VERSION} — upgrade design-delta`,
-    })
-  }
-
-  if (!runContractSchema(doc)) {
-    const diagnostics = schemaDiagnostics(runContractSchema.errors, {
-      file,
-      contractId,
-    })
-    // An OLDER contract that no longer validates is stale, not malformed —
-    // say so once, ahead of the schema errors, so the reader knows the fix
-    // is a migration rather than a typo hunt. An older contract that still
-    // validates is fine and says nothing: the change since was additive.
-    if (
-      Number.isInteger(authoredVersion) &&
-      authoredVersion < CONTRACT_SCHEMA_VERSION
-    ) {
-      diagnostics.push({
-        code: "contract-schema-outdated",
-        file,
-        ...(contractId ? { contractId } : {}),
-        path: "schemaVersion",
-        message: `${file} was authored against contract schema v${authoredVersion}; this engine reads v${CONTRACT_SCHEMA_VERSION}, and the contract no longer validates against it — the schema errors reported with this one are what changed`,
-      })
-    }
-    return {
-      ok: false,
-      contract: null,
-      diagnostics: sortDiagnostics(diagnostics),
-    }
-  }
-
-  const semantic = checkContractSemantics(doc, { file })
-  if (semantic.length > 0)
-    return { ok: false, contract: null, diagnostics: semantic }
+  const validation = validateContract(doc, { file })
+  if (!validation.ok)
+    return { ok: false, contract: null, diagnostics: validation.diagnostics }
 
   // Markers come off `doc`, NOT off the stripped result — `stripCommentKeys`
   // is about to delete every `^_` key, `_scaffold` among them.
@@ -999,21 +1021,40 @@ function acceptedSuffixes(contractSuffix) {
  * @param {object} [options]
  * @param {string} [options.root] project root a relative `contractsDir`
  *   resolves against (default `process.cwd()`)
- * @param {{existsSync: Function, readdirSync: Function}} [options.fs]
- * @returns {{dir: string, files: string[]}} `dir` is the resolved absolute
- *   contracts directory; `files` are absolute paths in sorted order
+ * @param {{existsSync: Function, readdirSync: Function, statSync?: Function}} [options.fs]
+ * @returns {{dir: string, files: string[], diagnostics: object[]}} `dir` is
+ *   the resolved absolute contracts directory; `files` are absolute paths in
+ *   sorted order; `diagnostics` are the walk's (`core/paths.mjs`)
  */
 export function findContractFiles(
   config,
   { root = process.cwd(), fs = defaultFs } = {},
 ) {
-  const { contractsDir } = resolvePaths(config)
+  const { contractsDir, ignore } = resolvePaths(config)
   const { contractSuffix } = resolveConventions(config)
   const dir = isAbsolute(contractsDir) ? contractsDir : join(root, contractsDir)
-  return {
-    dir,
-    files: collectFilesSorted(dir, acceptedSuffixes(contractSuffix), fs),
-  }
+  const diagnostics = []
+  const files = collectFilesSorted(dir, acceptedSuffixes(contractSuffix), fs, {
+    root,
+    ignore,
+    key: "paths.contractsDir",
+    diagnostics,
+  })
+  return { dir, files, diagnostics }
+}
+
+// `sources.code.path` and `.styles` in one spelling (issue #135): every
+// census labels a file by its root-relative POSIX path, and a contract that
+// wrote `./ui/button.css` would otherwise match nothing and turn its own
+// check off without a word. A copy; the loaded document is not touched.
+function normalizeCodeSources(contract, root) {
+  const code = contract?.sources?.code
+  if (!isPlainObject(code)) return contract
+  const normal = { ...code }
+  for (const key of ["path", "styles"])
+    if (typeof code[key] === "string")
+      normal[key] = normalizeRelativePath(code[key], root)
+  return { ...contract, sources: { ...contract.sources, code: normal } }
 }
 
 /**
@@ -1042,13 +1083,14 @@ export function loadContracts(
   config,
   { root = process.cwd(), fs = defaultFs, onProgress } = {},
 ) {
-  const { dir, files } = findContractFiles(config, { root, fs })
+  const found = findContractFiles(config, { root, fs })
+  const { dir, files } = found
   const relDir = toPosixRelative(root, dir) || dir
 
   onProgress?.start?.("contracts", `scanning ${relDir}`)
 
   const contracts = []
-  const diagnostics = []
+  const diagnostics = [...found.diagnostics]
   const labels = []
 
   for (const fileAbs of files) {
@@ -1056,12 +1098,17 @@ export function loadContracts(
     labels.push(file)
     onProgress?.update?.("contracts", file)
     const result = loadContract(fileAbs, { fs, label: file })
-    diagnostics.push(...result.diagnostics)
+    for (const diagnostic of result.diagnostics)
+      diagnostics.push(
+        diagnostic.code === "read-error"
+          ? { ...diagnostic, key: "paths.contractsDir" }
+          : diagnostic,
+      )
     if (result.ok)
       contracts.push({
         id: result.contract.id,
         file,
-        contract: result.contract,
+        contract: normalizeCodeSources(result.contract, root),
         scaffoldMarkers: result.scaffoldMarkers,
       })
   }

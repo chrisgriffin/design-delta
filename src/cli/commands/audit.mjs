@@ -189,7 +189,7 @@ import {
   censusCssVars,
   censusTokens,
 } from "../../sources/code.mjs"
-import { censusStyles } from "../../sources/styles.mjs"
+import { censusStyles, uncensusedStyleFiles } from "../../sources/styles.mjs"
 import { buildFullRuleRegistry } from "../rule-registry.mjs"
 import {
   RULES as componentRules,
@@ -214,8 +214,10 @@ import {
   runAnatomyCheck,
   runDesignAnatomyCheck,
 } from "../../modules/anatomy.mjs"
+import { componentTitles } from "../component-titles.mjs"
 import { parseFlags } from "../flags.mjs"
 import { stagedFileScope } from "../staged.mjs"
+import { parseJson } from "../../core/text.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = {
@@ -271,7 +273,7 @@ function failedContractFiles(contractsResult, id, root) {
       continue
     let declared
     try {
-      declared = JSON.parse(readFileSync(join(root, file), "utf8"))?.id
+      declared = parseJson(readFileSync(join(root, file), "utf8"))?.id
     } catch {
       declared = undefined
     }
@@ -435,7 +437,7 @@ export async function runAudit(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta audit: ${error}\n`)
     return 1
@@ -465,7 +467,6 @@ export async function runAudit(cmdArgv, ctx) {
     return 1
   }
 
-  const root = process.cwd()
   const scopes = resolveScopes(opts)
 
   // `--staged` — see the module docblock. A `null` scope means "everything",
@@ -490,7 +491,7 @@ export async function runAudit(cmdArgv, ctx) {
     snapshotDir,
   } = resolvePaths(config)
   // Which framework the code is in — the only place audit names one, and it
-  // names it by reading config, never by import (issue #117).
+  // names it by reading config, never by import (the framework-adapter change).
   const framework = resolveFramework(config)
 
   // -------------------------------------------------------------------
@@ -548,9 +549,10 @@ export async function runAudit(cmdArgv, ctx) {
   // Both the components and anatomy surfaces walk the SAME `.tsx` files
   // under `paths.componentsDir` — discovered once here rather than twice.
   const needsComponentFiles = scopes.components || scopes.anatomy
-  const componentFiles = needsComponentFiles
-    ? framework.findComponentFiles(config, { root }).files.filter(inScope)
-    : []
+  const componentWalk = needsComponentFiles
+    ? framework.findComponentFiles(config, { root })
+    : { files: [], diagnostics: [] }
+  const componentFiles = componentWalk.files.filter(inScope)
 
   // -------------------------------------------------------------------
   // Design side (ADR-003 Phase 5.1 components + Phase 5.3 tokens) — feeds
@@ -607,13 +609,21 @@ export async function runAudit(cmdArgv, ctx) {
     }
   }
 
+  // A configured provider whose snapshot is not there compared nothing on the
+  // design side. That is said, as a diagnostic and a skip, never left to read
+  // as a design side with no drift (issue #130).
+  const missingSnapshot = (file, flag) =>
+    `no ${file} under ${snapshotDir}: the "${configuredProviderName}" provider is configured, so the design side was not compared — run \`design-delta gather${flag}\` then \`design-delta ingest${flag}\` to write it`
   let designSnapshotResult = { present: false, snapshot: null }
+  let designSnapshotMissing = null
   if (needsDesignComponents && designProvider) {
     designSnapshotResult = readDesignSnapshot(
       join(root, snapshotDir, "design-components.json"),
       designProvider.validateDesignComponents,
     )
     designReason = designReason || designSnapshotResult.reason
+    if (!designSnapshotResult.present)
+      designSnapshotMissing = missingSnapshot("design-components.json", "")
   }
   // The provider's private components (issue #460) are censused — a
   // contract may still address one, and prop parity still runs — but flagged
@@ -683,12 +693,18 @@ export async function runAudit(cmdArgv, ctx) {
 
   let designTokenSnapshotResult = { present: false, snapshot: null }
   let designTokensReason
+  let designTokenSnapshotMissing = null
   if (scopes.tokens && designProvider) {
     designTokenSnapshotResult = readDesignSnapshot(
       join(root, snapshotDir, "design-tokens.json"),
       designProvider.validateDesignTokens,
     )
     designTokensReason = designTokenSnapshotResult.reason
+    if (!designTokenSnapshotResult.present)
+      designTokenSnapshotMissing = missingSnapshot(
+        "design-tokens.json",
+        " --tokens",
+      )
   }
   // A snapshot normalized by an engine older than the provider's
   // `normalizationSince` for that snapshot (issue #458): its stored values
@@ -739,14 +755,17 @@ export async function runAudit(cmdArgv, ctx) {
   // Components surface (Phase 1, #98).
   // -------------------------------------------------------------------
   let census = { ok: true, components: [], diagnostics: [], skipped: false }
+  let usageDiagnostics = []
   let componentFindings = []
 
   if (scopes.components) {
     census = framework.extractComponents(componentFiles, {
       root,
       onProgress: bus,
+      titles: componentTitles(contractsResult.contracts),
     })
     const usageCensus = censusComponentUsage(config, { root, onProgress: bus })
+    usageDiagnostics = usageCensus.diagnostics
 
     // A missing `typescript` install means NOTHING in the census could
     // extract — skip the whole check with one stated reason rather than
@@ -887,6 +906,18 @@ export async function runAudit(cmdArgv, ctx) {
       styleCensus,
       config,
     )
+    styleCensus = {
+      ...styleCensus,
+      diagnostics: [
+        ...styleCensus.diagnostics,
+        ...uncensusedStyleFiles(
+          contractsResult.contracts.filter(({ contract }) =>
+            inScope(contract?.sources?.code?.styles ?? ""),
+          ),
+          styleCensus,
+        ),
+      ],
+    }
 
     // Design-side bindings (issue #401): needs the design component census
     // (for `usedVars`), the token census (as the candidate match set), and
@@ -934,6 +965,7 @@ export async function runAudit(cmdArgv, ctx) {
     jsxCensus = framework.extractJsxComponents(componentFiles, {
       root,
       onProgress: bus,
+      titles: componentTitles(contractsResult.contracts),
     })
 
     // Same "surface skips, it doesn't fail the run" principle as the
@@ -1069,9 +1101,13 @@ export async function runAudit(cmdArgv, ctx) {
     ...(scopes.anatomy && jsxCensus.skipped
       ? { anatomy: jsxCensus.diagnostics[0]?.message }
       : {}),
-    ...(designReason ? { design: designReason } : {}),
+    ...(designReason || designSnapshotMissing
+      ? { design: designReason || designSnapshotMissing }
+      : {}),
     ...(designBindingsSkipped ? { designBindings: designBindingsSkipped } : {}),
-    ...(designTokensReason ? { designTokens: designTokensReason } : {}),
+    ...(designTokensReason || designTokenSnapshotMissing
+      ? { designTokens: designTokensReason || designTokenSnapshotMissing }
+      : {}),
     ...(designAnatomyReason ? { designAnatomy: designAnatomyReason } : {}),
     ...Object.fromEntries(
       [...stagedSkipped].map(ruleId => [ruleId, STAGED_SKIP_REASON]),
@@ -1193,7 +1229,11 @@ export async function runAudit(cmdArgv, ctx) {
     // either phase knows that the other does not still survives.
     diagnostics: dedupeDiagnostics([
       ...(needsContracts ? contractsResult.diagnostics : []),
+      // A walk problem (an unreadable folder, a link) is said once, though
+      // both surfaces walk the same tree.
+      ...(needsComponentFiles ? componentWalk.diagnostics : []),
       ...(scopes.components ? census.diagnostics : []),
+      ...(scopes.components ? usageDiagnostics : []),
       ...(scopes.tokens
         ? [...tokenCensus.diagnostics, ...cssVarCensus.diagnostics]
         : []),
@@ -1216,6 +1256,24 @@ export async function runAudit(cmdArgv, ctx) {
                   file: globalOpts.config || DEFAULT_CONFIG_PATH,
                   message: designReason,
                 },
+          ]
+        : []),
+      ...(designSnapshotMissing && !designReason
+        ? [
+            {
+              code: "design-snapshot-missing",
+              file: join(snapshotDir, "design-components.json"),
+              message: designSnapshotMissing,
+            },
+          ]
+        : []),
+      ...(designTokenSnapshotMissing
+        ? [
+            {
+              code: "design-token-snapshot-missing",
+              file: join(snapshotDir, "design-tokens.json"),
+              message: designTokenSnapshotMissing,
+            },
           ]
         : []),
       ...(designOptionsReason

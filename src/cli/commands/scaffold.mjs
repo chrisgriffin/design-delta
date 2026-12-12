@@ -70,7 +70,7 @@
  * note — never a guess, never a refusal reason.
  */
 
-import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 import {
@@ -86,12 +86,16 @@ import {
   locateVariantSelector,
   PROPERTY_DEFS,
   resolveCssFinest,
+  styledNodes,
 } from "../../modules/styles.mjs"
 import { candidateVarNames } from "../../modules/tokens.mjs"
 import {
   ANATOMY_VARIANTS_KEY,
   anatomyNodes,
+  findContractFiles,
   loadContracts,
+  stripCommentKeys,
+  validateContract,
 } from "../../spec/contracts.mjs"
 import {
   buildScaffoldAnatomy,
@@ -119,22 +123,45 @@ export const FLAG_SPEC = {
 export const TITLE_PATTERN = /^[A-Z][A-Za-z0-9]*$/
 
 /**
- * Every component file whose basename (kebab-cased) matches the given
- * PascalCase title — `SampleButton` matches `sample-button.tsx`, the
- * convention this repo's own contract fixtures already use. Returns every
- * match rather than the first, so the caller can refuse an ambiguous name
- * instead of silently picking one.
+ * Every component file named for the given PascalCase title, in any of the
+ * casings component files are written in: `SampleButton` matches
+ * `sample-button.tsx`, `SampleButton.tsx`, `sample_button.tsx` and
+ * `sampleButton.tsx`, and an `index.tsx` matches by its directory's name
+ * (`SampleButton/index.tsx`) unless that directory also holds a file named
+for the title, which its `index.tsx` then only re-exports. Matching kebab-case alone missed every
+ * PascalCase-named file (issue #131). Returns every match rather than the
+ * first, so the caller can refuse an ambiguous name instead of silently
+ * picking one.
  *
  * @param {string[]} files absolute paths from `findComponentFiles`
  * @param {string} title PascalCase component name
  * @returns {string[]}
  */
 export function matchComponentFiles(files, title) {
-  const target = kebabCase(title)
-  return files.filter(file => {
-    const base = file.slice(file.lastIndexOf("/") + 1).replace(/\.tsx$/, "")
-    return base.toLowerCase() === target
-  })
+  const squash = text => text.toLowerCase().replace(/[-_]/g, "")
+  const target = squash(title)
+  const matched = files
+    .map(file => {
+      const parts = file.replace(/\\/g, "/").split("/")
+      const own = parts.at(-1).replace(/\.tsx$/, "")
+      const isIndex = own === "index" && parts.length > 1
+      return {
+        file,
+        dir: parts.slice(0, -1).join("/"),
+        isIndex,
+        base: isIndex ? parts.at(-2) : own,
+      }
+    })
+    .filter(entry => squash(entry.base) === target)
+  // An `index.tsx` beside a file named for the title is that directory's
+  // barrel (`export { Button } from "./button"`), not a second component:
+  // the named file is the one (`button/button.tsx` over `button/index.tsx`).
+  const namedDirs = new Set(
+    matched.filter(entry => !entry.isIndex).map(entry => entry.dir),
+  )
+  return matched
+    .filter(entry => !(entry.isIndex && namedDirs.has(entry.dir)))
+    .map(entry => entry.file)
 }
 
 // One selector's `styles` properties (`base`, or one variant's own
@@ -310,6 +337,35 @@ function titleFromFile(file) {
 }
 
 /**
+ * Every id and code path an existing contract file already declares, read
+ * from the raw JSON so a contract that fails to load still holds its own
+ * (issue #136). Keyed to the project-relative file that declares it; a file
+ * that does not parse holds nothing it could be matched on.
+ *
+ * @param {object} config the project's (unresolved) config
+ * @param {string} root project root
+ * @returns {{ids: Map<string, string>, codePaths: Map<string, string>}}
+ */
+function takenByContracts(config, root) {
+  const ids = new Map()
+  const codePaths = new Map()
+  for (const fileAbs of findContractFiles(config, { root }).files) {
+    const file = toPosixRelative(root, fileAbs)
+    let doc
+    try {
+      doc = JSON.parse(readFileSync(fileAbs, "utf8"))
+    } catch {
+      continue
+    }
+    if (typeof doc?.id === "string" && !ids.has(doc.id)) ids.set(doc.id, file)
+    const codePath = doc?.sources?.code?.path
+    if (typeof codePath === "string" && !codePaths.has(codePath))
+      codePaths.set(codePath, file)
+  }
+  return { ids, codePaths }
+}
+
+/**
  * Draft and write one component's contract — the part of `scaffold` shared
  * between the single-`<Component>` path and `--uncontracted`'s per-component
  * pass. Never overwrites; returns a refusal reason instead of throwing so
@@ -326,6 +382,8 @@ function titleFromFile(file) {
  * @param {string} args.root project root
  * @param {(varName: string) => string[]} args.resolveTokenBinding see
  *   `buildTokenBindingResolver`
+ * @param {{ids: Map<string, string>, codePaths: Map<string, string>}} args.taken
+ *   see `takenByContracts`; a written contract adds its own id and path
  * @returns {{ok: true, record: object, textLine: string}|{ok: false, reason: string}}
  */
 function draftContractForComponent({
@@ -335,6 +393,7 @@ function draftContractForComponent({
   config,
   root,
   resolveTokenBinding,
+  taken,
 }) {
   const id = kebabCase(title)
   const { contractsDir } = resolvePaths(config)
@@ -343,10 +402,24 @@ function draftContractForComponent({
   const outputRel = join(contractsDir, `${id}${contractSuffix}`)
   const outputAbs = join(root, outputRel)
 
-  if (existsSync(outputAbs)) {
+  const alreadyExists = {
+    ok: false,
+    reason: `${outputRel} already exists — remove it first, scaffold never overwrites`,
+  }
+  if (existsSync(outputAbs)) return alreadyExists
+  // Anywhere under the contracts directory, not only at the output path: a
+  // second contract with the same id or code path is `duplicate-contract-id`
+  // or two contracts for one component (issue #136).
+  if (taken.ids.has(id)) {
     return {
       ok: false,
-      reason: `${outputRel} already exists — remove it first, scaffold never overwrites`,
+      reason: `id "${id}" is already declared by ${taken.ids.get(id)} — scaffold never writes a second contract for it`,
+    }
+  }
+  if (taken.codePaths.has(component.file)) {
+    return {
+      ok: false,
+      reason: `${component.file} is already claimed by ${taken.codePaths.get(component.file)} — scaffold never writes a second contract for it`,
     }
   }
 
@@ -356,7 +429,11 @@ function draftContractForComponent({
   // drafts is a component carrying its candidate trees (`divergent-roots`,
   // ADR-002 D5): those are a variant-keyed anatomy, so omitting would discard
   // what the census read rather than refuse to guess (issue #431).
-  const jsxResult = extractJsxComponent(absFile, { label: component.file })
+  const jsxResult = extractJsxComponent(absFile, {
+    label: component.file,
+    root,
+    title,
+  })
   const jsxComponent = jsxResult.ok ? jsxResult.component : null
   const propNames = new Set(component.props.map(prop => prop.name))
   const anatomy =
@@ -365,11 +442,14 @@ function draftContractForComponent({
       : buildScaffoldAnatomyVariants(jsxComponent?.branches, propNames)
   const anatomyPartial = jsxComponent?.partial === true
   // `$variants` sits in the same map as the nodes but is NOT one (ADR-002 D2),
-  // so everything reading the map as a list of elements — the styles pass, the
-  // reported node count — reads it through the loader's own stripping rule
-  // rather than a second definition of "which keys are nodes".
-  const anatomyNodeMap = anatomy ? anatomyNodes(anatomy) : null
-  const anatomyVariants = anatomy?.[ANATOMY_VARIANTS_KEY]
+  // and a drafted `_scaffold` note sits beside them but is not one either, so
+  // everything reading the map as a list of elements — the styles pass, the
+  // reported node and variant counts — reads the anatomy as the loader will
+  // (`stripCommentKeys`, then `anatomyNodes`) rather than a second definition
+  // of "which keys are nodes".
+  const loadedAnatomy = anatomy ? stripCommentKeys(anatomy) : null
+  const anatomyNodeMap = loadedAnatomy ? anatomyNodes(loadedAnatomy) : null
+  const anatomyVariants = loadedAnatomy?.[ANATOMY_VARIANTS_KEY]
 
   // Styles (issue #236) — see the module docblock. Never a refusal reason,
   // same as anatomy: no configured suffix, no style file on disk, or no
@@ -386,8 +466,11 @@ function draftContractForComponent({
       const fileCensus = styleCensus.files[0]
       stylesPath = fileCensus.file
       if (anatomyNodeMap) {
+        // The same node set the styles check compares (base plus every
+        // variant-only node), or a node only one branch renders is drafted no
+        // styles and the scaffolded contract fails its own first audit.
         const drafted = draftStyles(
-          anatomyNodeMap,
+          Object.fromEntries(styledNodes(loadedAnatomy)),
           buildFileIndex(fileCensus),
           component.props,
           resolveTokenBinding,
@@ -409,16 +492,35 @@ function draftContractForComponent({
     styles,
   })
 
+  // The loader's own checks, so scaffold never writes what the next
+  // `contracts` run would refuse (issue #136).
+  const validation = validateContract(contract, { file: outputRel })
+  if (!validation.ok) {
+    return {
+      ok: false,
+      reason: `the drafted contract does not validate, so nothing was written: ${validation.diagnostics.map(diag => diag.message).join("; ")}`,
+    }
+  }
+
   mkdirSync(dirname(outputAbs), { recursive: true })
-  writeFileSync(outputAbs, `${JSON.stringify(contract, null, 2)}\n`)
+  try {
+    // `wx`: a file that appeared since the check above is never overwritten.
+    writeFileSync(outputAbs, `${JSON.stringify(contract, null, 2)}\n`, {
+      flag: "wx",
+    })
+  } catch (err) {
+    if (err.code === "EEXIST") return alreadyExists
+    throw err
+  }
+  taken.ids.set(id, outputRel)
+  taken.codePaths.set(component.file, outputRel)
   const anatomyNodeCount = anatomyNodeMap
     ? Object.keys(anatomyNodeMap).length
     : 0
-  // A `_scaffold` note sits alongside the variants (it names the branches that
-  // could not be drafted), so it is stripped out of the count the same way the
-  // loader strips it out of the contract.
+  // A `_scaffold` note beside the variants is already gone from
+  // `loadedAnatomy`, the same way the loader strips it out of the contract.
   const anatomyVariantCount = anatomyVariants
-    ? Object.keys(anatomyVariants).filter(name => !name.startsWith("_")).length
+    ? Object.keys(anatomyVariants).length
     : 0
   const styleElementCount = styles ? Object.keys(styles).length : 0
 
@@ -491,6 +593,7 @@ async function runScaffoldUncontracted({
     files.map(file => [toPosixRelative(root, file), file]),
   )
 
+  const taken = takenByContracts(config, root)
   const uncontractedFiles = [
     ...census.components.map(component => component.file),
     ...census.unreadableProps,
@@ -517,6 +620,7 @@ async function runScaffoldUncontracted({
       config,
       root,
       resolveTokenBinding,
+      taken,
     })
     if (!result.ok) {
       io.stderr.write(
@@ -572,13 +676,11 @@ export async function runScaffold(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta scaffold: ${error}\n`)
     return 1
   }
-
-  const root = process.cwd()
 
   // Built once per run (issue #261) — see `buildTokenBindingResolver`. A
   // missing/invalid `tokens.json` degrades to zero matches for every var,
@@ -626,7 +728,13 @@ export async function runScaffold(cmdArgv, ctx) {
     return 1
   }
 
-  const census = extractComponents(matches, { root, onProgress: bus })
+  // The title chooses the component, so a file exporting `CardHeader` before
+  // `Card` drafts Card's API under Card's title (issue #131).
+  const census = extractComponents(matches, {
+    root,
+    onProgress: bus,
+    titles: new Map([[toPosixRelative(root, matches[0]), title]]),
+  })
   if (census.skipped) {
     io.stderr.write(
       `design-delta scaffold: ${census.diagnostics[0]?.message || "components census skipped"}\n`,
@@ -647,6 +755,7 @@ export async function runScaffold(cmdArgv, ctx) {
     config,
     root,
     resolveTokenBinding,
+    taken: takenByContracts(config, root),
   })
   if (!result.ok) {
     io.stderr.write(`design-delta scaffold: ${result.reason}\n`)

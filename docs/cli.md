@@ -25,6 +25,14 @@ progress goes to **stderr** via the injected progress bus, never stdout; and
 `--json` writes **one JSON document to stdout and nothing else**, so it can be
 piped straight into `jq` regardless of how noisy the run was.
 
+Every `paths.*` value, and every contract's `sources.*` path, resolves
+against the folder the config file sits in, so `--config
+packages/ui/design-delta.json` from the repository root reads the same
+project as a run from `packages/ui`. With no config file, they resolve
+against the working directory. A path typed on the command line (`--out`,
+`--apply`, `--dir`, a raw file for `ingest`) resolves against the working
+directory.
+
 `design-delta` with no subcommand, or `--help`, prints the same grouped
 listing (grouped by the ADR phase that implements each one) and exits `0`.
 An unknown subcommand exits `1` and, for a close-enough typo, suggests the
@@ -141,8 +149,11 @@ tool's private components — a name or path segment starting with `.` or
 one `design-private-components-excluded` diagnostic; `units` (`{ "letterSpacing": "%" }`, by name prefix,
 longest match wins) declares the unit a bare-number variable is in — a
 design tool's `FLOAT` carries none, and the engine never infers one, so
-without a declaration such a variable against an `em` token is incomparable
-and stays under coverage; `"ms"`/`"s"` declare a bare number a duration, so
+without a declaration such a variable against an `em` token, or against a
+`number` token, is incomparable and stays under coverage; against a `number`
+token, `"number"` reads it on the token's own scale (a z-index) and `"%"` as
+hundredths of it (an opacity of `50` against `0.5`), while a `fontWeight`
+token compares with no declaration; `"ms"`/`"s"` declare a bare number a duration, so
 it compares against a `150ms` token instead of coinciding with a `150px` one
 (a variable the tool itself types as a duration needs no declaration — the
 provider renders it with its unit).
@@ -195,7 +206,8 @@ report: a typo must not read as a clean component. One id per run.
 ### `--staged` — audit the change, not the codebase
 
 `--staged` narrows the run to the files `git diff --staged --name-only`
-reports, resolved against `process.cwd()` like every other path here. It is
+reports, run in the project root (the config file's folder) like every other
+project path here. It is
 what makes `audit`/`verify` usable in a pre-commit hook on a large codebase.
 
 Only the **code-side censuses** are scoped: the component files, their
@@ -345,18 +357,29 @@ id a consumer sees in a report (e.g. `core/valid-color`), not the engine's own
 ## `verify` — the composed CI gate (Phase 2)
 
 ```
-design-delta verify [--json] [--staged] [--fail-on <error|warn|review|none>] [--fail-below <0-100>]
+design-delta verify [--json] [--staged] [--allow-skipped] [--fail-on <error|warn|review|none>] [--fail-below <0-100>]
 ```
 
 One pass/fail gate: every contract validates, AND every contract↔code surface
 (reusing `audit` wholesale, so the gate and the report can never disagree
 about what was checked) reports no finding at or above `--fail-on`'s
-severity. Needs no design tool — no credentials, no network, no provider. A
-surface that could not be read (missing tokens file, `typescript` not
-installed) is a diagnostic and does **not** fail the run — "we could not
-look" is not "we looked and it is wrong." The one exception: an invalid
-contract fails outright, since it is the fixed point every other check
-compares against, regardless of `--fail-on`.
+severity. Needs no design tool — no credentials, no network, no provider. An
+invalid contract fails outright, since it is the fixed point every other
+check compares against, regardless of `--fail-on`.
+
+**A run that checked nothing fails.** `verify` fails, naming what was not
+checked and why, when no contract loaded (a wrong `--config` folder or
+`paths.contractsDir`, an empty checkout), or when a surface the project is
+configured for was skipped: components or anatomy (no `typescript` the
+engine can use, which includes a major outside the peer range), or the
+design side (a `design.provider` is set and its `design-components.json` or
+`design-tokens.json` is missing or invalid). `--allow-skipped` reports those
+as `SKIP` lines instead and lets the run pass on its findings. Every other
+diagnostic (a missing tokens file, a stylesheet that would not parse) is
+reported and does not fail the run.
+
+`typescript` is resolved from the project first, then from the engine's own
+install, so `npx` and global installs read types with the project's compiler.
 
 `--fail-on` picks the threshold severity — that severity and everything worse
 than it (worst-first: `error` > `warn` > `review`) fails the gate; anything
@@ -372,7 +395,8 @@ does not validate is a defect in the fixed point every other check compares
 against, staged or not. This is the flag a pre-commit hook wants.
 
 `--fail-below <score>` gates on the run's [health
-score](./report-structure.md#health-score) — an integer 0-100 — instead of
+score](./report-structure.md#health-score) — an integer 0-100, digits only, so
+`""` or `1e2` is an error rather than a gate — instead of
 (or alongside) severity. It **composes with `--fail-on`, never replaces it**:
 either gate can fail the run on its own, and both are always computed and
 reported regardless of which one is configured. Omitted by default — a
@@ -389,8 +413,8 @@ regardless of the actual drift. See
 [report-structure.md](./report-structure.md#health-score).
 
 **Exit codes:** `1` if any contract fails to validate, any finding is at or
-above `--fail-on`'s severity, OR the health score is below `--fail-below`.
-`0` otherwise.
+above `--fail-on`'s severity, the health score is below `--fail-below`, OR
+something was not checked (above) without `--allow-skipped`. `0` otherwise.
 
 **`--json` payload:**
 
@@ -399,6 +423,8 @@ above `--fail-on`'s severity, OR the health score is below `--fail-below`.
   ok: boolean,
   failOn: "error" | "warn" | "review" | "none",
   failBelow: number | null,   // null unless --fail-below was given
+  allowSkipped: boolean,
+  unchecked: { surface: string, reason: string }[],  // what was not checked; gates unless allowSkipped
   contracts: { ok: boolean, checked: number, diagnostics: Diagnostic[] },
   findings: { counts: {error, warn, review, exempted}, total: number },
   healthScore: number | null,        // 0-100, or null under --staged (see above)
@@ -408,7 +434,7 @@ above `--fail-on`'s severity, OR the health score is below `--fail-below`.
     consistency: number,       // 0-10
     criticalIssues: number,    // 0-10
   } | null,                    // null under --staged, same as healthScore
-  diagnostics: Diagnostic[],  // from the underlying audit — reported, never gating
+  diagnostics: Diagnostic[],  // from the underlying audit — gating only through `unchecked`
 }
 ```
 
@@ -592,10 +618,14 @@ design-delta scaffold --uncontracted [--json] [--config <path>]
 
 Drafts a `*.contract.json` from a component's props census, rather than
 requiring hand-authoring from scratch. `<Component>` is the PascalCase
-exported name (`SampleButton`); it must match a `.tsx` file's basename,
-kebab-cased, under the configured `componentsDir` (`SampleButton` →
-`sample-button.tsx`) — the same convention this repo's own contract fixtures
-use.
+exported name (`SampleButton`); it must match a `.tsx` file's basename
+under the configured `componentsDir`, with case, hyphens and underscores
+ignored (`SampleButton` → `sample-button.tsx` or `SampleButton.tsx`), or the
+directory of an `index.tsx` (`sample-button/index.tsx`) when that directory
+holds no file named for it (an `index.tsx` beside `sample-button.tsx` is its
+barrel, not a second match). In that file the
+component is the export named `<Component>`, never simply the first one, so a
+file that exports `CardHeader` above `Card` drafts `Card`.
 
 `--uncontracted` drafts a contract for **every** code component with no
 contract in one pass, instead of hand-driving one invocation per component.
@@ -626,7 +656,12 @@ Refuses (clear error, no partial file written) rather than emitting an empty
 shell when: no file matches `<Component>`, more than one file matches
 (ambiguous — never guesses which), the component's props could not be read
 (no TypeScript install, or a confirmed component whose props extraction
-failed), or a contract already exists at the target path (never overwrites).
+failed), a contract already exists at the target path (never overwrites), a
+contract anywhere under the contracts directory already declares the same
+`id` or claims the same `sources.code.path` (one that fails to load still
+counts), or the drafted contract fails the same checks `contracts` runs (a
+title that is not PascalCase, say): scaffold validates it before writing and
+names each failure instead.
 Anatomy is never a refusal reason — a component whose render shape the
 structural census declines to resolve (a `.map()`, a conditional root, a
 fragment, …) still gets a props-only contract; `anatomy` is simply omitted
@@ -970,8 +1005,10 @@ the token census plus the same candidate-custom-property-name hypothesis
 not a guess.
 
 For a component, `<Component>` resolves exactly like `scaffold <Component>`
-does: the PascalCase name must match one `.tsx` file's basename, kebab-cased,
-under the configured `componentsDir`. No match, or more than one match
+does: the PascalCase name must match one `.tsx` file's basename (case,
+hyphens and underscores ignored, an `index.tsx` by its directory unless a
+file there is named for it) under the
+configured `componentsDir`. No match, or more than one match
 (ambiguous — never guesses which), is an error. Resolution needs no
 contract — it reads the componentsDir file tree directly, the same scope
 `censusComponentUsage` itself scans, so `impact` works even for a component
@@ -1165,7 +1202,8 @@ design-delta gather [--tokens] [--bindings] [--config <path>]
 The engine is a deterministic Node CLI with no agent inside it, so `gather`
 never calls a design tool itself — it decides WHAT to gather and prints that
 as one JSON document: which MCP tool to run, with which arguments, for which
-targets, and where to write each raw response. An agent reads the plan, runs
+targets, and where to write each raw response (relative to the working
+directory, under the config folder's `paths.snapshotDir`). An agent reads the plan, runs
 it, and writes each raw response verbatim as the `payload` of the envelope
 `ingest` reads (`{provider, planHash, fileKey, gatheredAt, payload}`, plus
 the target's `tool` for a token target); `ingest` is what turns those raw

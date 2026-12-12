@@ -55,13 +55,13 @@
  * `spec/`, `modules/`, or `src/lib/` (v1).
  */
 
-import { existsSync, readdirSync } from "node:fs"
+import { existsSync, readdirSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, isAbsolute, join } from "node:path"
 
 import { resolveConventions, resolvePaths } from "../../core/config.mjs"
-import { unwrapHoc } from "./hoc.mjs"
-import { toPosixRelative } from "../../core/paths.mjs"
+import { componentMissMessage, findComponent } from "./find.mjs"
+import { collectFilesSorted, toPosixRelative } from "../../core/paths.mjs"
 import { compareStrings } from "../../core/text.mjs"
 
 // The real filesystem, used unless a caller injects one. Note this backs only
@@ -71,7 +71,7 @@ import { compareStrings } from "../../core/text.mjs"
 // itself injectable; "ts injectable so tests can run without the real
 // compiler" (the issue's own phrasing) covers the compiler instance, not its
 // internal I/O.
-const defaultFs = { existsSync, readdirSync }
+const defaultFs = { existsSync, readdirSync, statSync }
 
 const requireFromHere = createRequire(import.meta.url)
 
@@ -85,10 +85,24 @@ const requireFromHere = createRequire(import.meta.url)
  * (pointing at a module name that cannot possibly resolve) without needing to
  * actually uninstall the real dependency.
  *
+ * With a `root`, the PROJECT's own install is tried first (issue #130): the
+ * engine reads the project's types, so it has to read them with the
+ * project's compiler. Resolving only from the engine's own install meant an
+ * `npx` or global run found no compiler at all, or a different major than
+ * the project builds with. The engine's own install is the fallback.
+ *
  * @param {string} [moduleName]
+ * @param {{root?: string}} [options]
  * @returns {object|null}
  */
-export function loadTypeScript(moduleName = "typescript") {
+export function loadTypeScript(moduleName = "typescript", { root } = {}) {
+  if (root) {
+    try {
+      return createRequire(join(root, "package.json"))(moduleName)
+    } catch {
+      // Not in the project: fall through to the engine's own install.
+    }
+  }
   try {
     return requireFromHere(moduleName)
   } catch {
@@ -96,8 +110,60 @@ export function loadTypeScript(moduleName = "typescript") {
   }
 }
 
-const TYPESCRIPT_MISSING_MESSAGE =
-  'install typescript to run the components check (it is an optional peer dependency — "npm install --save-dev typescript")'
+// The majors the engine's `peerDependencies` range admits, read from its own
+// package.json so the range has one home. `null` when the range is not the
+// `>=A... <B...` form, which admits any version rather than guess.
+function supportedMajors() {
+  try {
+    const range = requireFromHere("../../../package.json").peerDependencies
+      ?.typescript
+    const match = /^>=\s*(\d+)[^<]*<\s*(\d+)/.exec(range || "")
+    if (!match) return null
+    return { range, min: Number(match[1]), below: Number(match[2]) }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The compiler this run reads types with, or why there is none (issue #130).
+ * A `typescript` whose major falls outside the engine's peer range is not
+ * used: TypeScript 7 loads, then fails on every file, and every contract read
+ * as "no component found". It is a stated skip instead, which `verify`
+ * fails on.
+ *
+ * @param {{ts?: object, tsModuleName?: string, root?: string, surface?: string}} [options]
+ * @returns {{ts: object} | {ts: null, code: string, message: string}}
+ */
+export function resolveTypeScript({
+  ts: injectedTs,
+  tsModuleName,
+  root,
+  surface = "components",
+} = {}) {
+  if (injectedTs) return { ts: injectedTs }
+  const ts = loadTypeScript(tsModuleName, { root })
+  if (!ts)
+    return {
+      ts: null,
+      code: "typescript-not-installed",
+      message: `install typescript to run the ${surface} check (it is an optional peer dependency — "npm install --save-dev typescript")`,
+    }
+  const supported = supportedMajors()
+  const major = Number.parseInt(String(ts.version), 10)
+  if (
+    supported &&
+    (!Number.isInteger(major) ||
+      major < supported.min ||
+      major >= supported.below)
+  )
+    return {
+      ts: null,
+      code: "typescript-unsupported-version",
+      message: `typescript ${ts.version} is outside the supported range ${supported.range}, so the ${surface} check did not run — install a typescript in that range in the project`,
+    }
+  return { ts }
+}
 
 // Read `baseUrl`/`paths` out of the project's own tsconfig.
 //
@@ -186,82 +252,9 @@ function propertyName(ts, nameNode) {
   return undefined
 }
 
-export function hasExportModifier(ts, node) {
-  if (!ts.canHaveModifiers(node)) return false
-  const modifiers = ts.getModifiers(node)
-  return Boolean(
-    modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword),
-  )
-}
-
-// `export default function X` — exported AND the default, as opposed to
-// `export function X` (issue #453).
-function hasDefaultModifier(ts, node) {
-  if (!ts.canHaveModifiers(node)) return false
-  const modifiers = ts.getModifiers(node)
-  return Boolean(
-    modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.DefaultKeyword),
-  )
-}
-
 // ---------------------------------------------------------------------------
 // 1. Find the exported component's typed props parameter.
 // ---------------------------------------------------------------------------
-
-/**
- * Find the first exported function/arrow/function-expression component in
- * `sourceFile` whose first parameter carries a type annotation, and return
- * that annotation plus the binding pattern, if any.
- *
- * The annotation is what the props are read from; the binding pattern is only
- * what `collectDefaults` reads destructuring defaults from, so it is optional
- * and a non-destructured `(props: FooProps) => …` resolves fine without one
- * (issue #154). `null` when no such component is found.
- */
-// `export default X` -> "X". A bare identifier only: anything else is not a
-// component declaration this can follow back.
-function defaultExportName(ts, sourceFile) {
-  for (const statement of sourceFile.statements) {
-    if (
-      ts.isExportAssignment(statement) &&
-      !statement.isExportEquals &&
-      ts.isIdentifier(statement.expression)
-    ) {
-      return statement.expression.text
-    }
-  }
-  return null
-}
-
-// Returns `{fn, propsTypeNode, name}` — `propsTypeNode` is non-null only when
-// the props type came from a wrapper's type arguments rather than the
-// parameter; `name` is the declaration's own identifier, the component's real
-// exported name (issue #321) rather than a guess derived from the file.
-function functionOfStatement(ts, statement, { named } = {}) {
-  if (ts.isFunctionDeclaration(statement)) {
-    if (named && statement.name?.text !== named) return null
-    return { fn: statement, propsTypeNode: null, name: statement.name?.text }
-  }
-  if (ts.isVariableStatement(statement)) {
-    for (const declaration of statement.declarationList.declarations) {
-      if (named && declaration.name?.text !== named) continue
-      const initializer = declaration.initializer
-      if (!initializer) continue
-      const name = ts.isIdentifier(declaration.name)
-        ? declaration.name.text
-        : undefined
-      if (
-        ts.isArrowFunction(initializer) ||
-        ts.isFunctionExpression(initializer)
-      ) {
-        return { fn: initializer, propsTypeNode: null, name }
-      }
-      const unwrapped = unwrapHoc(ts, initializer)
-      if (unwrapped) return { ...unwrapped, name }
-    }
-  }
-  return null
-}
 
 // The destructuring pattern for `paramName`, when it happens in the function
 // BODY rather than the parameter list:
@@ -286,21 +279,12 @@ function bodyBindingPattern(ts, fn, paramName) {
   return null
 }
 
-// Find the component whose props this file describes.
+// Find the component whose props this file describes, through the finder
+// both readers share (`find.mjs`, issue #131), and read its props parameter.
 //
-// Measured against a real design system: of 100 components, ZERO are written
-// `export function X`, and 55 declare `const X = …` and export it on the LAST
-// LINE via `export default X`. Matching only inline-exported forms — which is
-// what this originally did — read the props of just 16 of those 100 files, so
-// the props/API check, the engine's flagship, was blind to 84% of the
-// codebase while reporting confidently on the rest.
-//
-// `sources/react/jsx.mjs` carries the same three-pass resolution for the same
-// reason; the two are deliberately parallel rather than shared, because they
-// want different things from the node they find (a props parameter here, a
-// returned JSX tree there).
-// Returns `{param, componentConfirmed, shape}`. These are INDEPENDENT answers
-// to different questions, and collapsing them is what issue #132 was:
+// Returns `{param, componentConfirmed, shape, name, namedExport}`. These are
+// INDEPENDENT answers to different questions, and collapsing them is what
+// issue #132 was:
 //
 //   - `param` — could this file's props be read? (null when not)
 //   - `componentConfirmed` — is there an exported component here AT ALL?
@@ -313,131 +297,44 @@ function bodyBindingPattern(ts, fn, paramName) {
 // its API; one whose parameter is untyped accepts props that were never
 // declared. Both still need a contract, so coverage must see them, but only
 // the first can honestly be censused as having zero props. A file that
-// declares no exported function — a re-export barrel, a constants module —
+// declares no exported component — a re-export barrel, a constants module —
 // confirms nothing, and adding it to the contract worklist would be inventing
 // work.
-//
-// Measured on a real design system: of 23 files whose props could not be read,
-// 21 were confirmed components that the worklist silently omitted.
-function findComponentPropsParam(ts, sourceFile) {
-  let componentConfirmed = false
+function findComponentPropsParam(ts, sourceFile, { title } = {}) {
+  const found = findComponent(ts, sourceFile, {
+    title,
+    fileName: sourceFile.fileName,
+  })
+  if (!found) return { param: null, componentConfirmed: false, shape: null }
 
-  // The first UNREADABLE shape seen, in source order: "propless" (the
-  // component takes no parameter) or "untyped" (it takes one carrying no type
-  // annotation anywhere). Held only as a fallback — a later statement yielding
-  // a readable parameter still wins, so a file mixing shapes reports the one
-  // that can actually be read.
-  //
-  // The declaration's own name is recorded WITH the shape, never as a separate
-  // variable tracking the last declaration seen (issue #321). A file exporting
-  // a propless declaration followed by an untyped one keeps the first's shape;
-  // a name carried independently would be the second's, and the fallback
-  // answer would pair one declaration's props with another's name.
-  let shape = null
-  let shapeName = null
-  let shapeNamedExport = false
-  // Whether the declaration being read is a NAMED export (`export const X`,
-  // `export function X`) rather than the file's default export — recorded
-  // WITH the name for the same reason the name travels with the shape: it
-  // is a fact about that declaration (issue #453 — a binding that
-  // default-imports a named export does not compile).
-  let readingNamedExport = false
-  const noteShape = (value, name) => {
-    if (shape) return
-    shape = value
-    shapeName = name ?? null
-    shapeNamedExport = readingNamedExport
-  }
+  const { fn, propsTypeNode, name, namedExport } = found
+  const answer = { componentConfirmed: true, name: name ?? null, namedExport }
 
-  const usable = found => {
-    if (!found) return null
-    const { fn, propsTypeNode, name } = found
-    // Reached the function itself — whatever its parameter looks like, this
-    // file declares a component.
-    componentConfirmed = true
+  const param = fn.parameters?.[0]
+  // No parameter at all. This is a COMPLETE answer about the component's
+  // API — it has no props — not a failure to read one (issue #152).
+  if (!param) return { ...answer, param: null, shape: "propless" }
 
-    const param = fn.parameters?.[0]
-    // No parameter at all. This is a COMPLETE answer about the component's
-    // API — it has no props — not a failure to read one (issue #152).
-    if (!param) {
-      noteShape("propless", name)
-      return null
-    }
+  // The parameter's own annotation wins; a wrapper's type argument or a
+  // `FC<P>` annotation is the fallback, since such a parameter is usually
+  // bare. A parameter carrying no type anywhere accepts props that are never
+  // declared (issue #153) — NOT the propless case above, and it must not
+  // report zero props.
+  const paramTypeNode = param.type || propsTypeNode
+  if (!paramTypeNode) return { ...answer, param: null, shape: "untyped" }
 
-    // The parameter's own annotation wins; a wrapper's type argument is the
-    // fallback, since a wrapped component's parameter is usually bare.
-    const paramTypeNode = param.type || propsTypeNode
-    // A parameter carrying no type annotation anywhere. The component DOES
-    // accept props — `({...props})` spread onto an element accepts whatever
-    // that element does — they are simply never declared (issue #153). This
-    // is NOT the propless case above and must not report zero props, which
-    // would assert something false about a component that accepts anything.
-    if (!paramTypeNode) {
-      noteShape("untyped", name)
-      return null
-    }
+  // Destructured in the parameter, or — for a wrapped component, whose
+  // parameter must stay an identifier so `ref` can sit beside it — in the
+  // body. A pattern is OPTIONAL, never a precondition (issue #154): props
+  // come from `paramTypeNode`; the pattern supplies only destructuring
+  // defaults.
+  const bindingPattern = ts.isObjectBindingPattern(param.name)
+    ? param.name
+    : ts.isIdentifier(param.name)
+      ? bodyBindingPattern(ts, fn, param.name.text)
+      : null
 
-    // Destructured in the parameter, or — for a wrapped component, whose
-    // parameter must stay an identifier so `ref` can sit beside it — in the
-    // body. Either way what is wanted is the pattern the defaults live in.
-    //
-    // A pattern is OPTIONAL, never a precondition (issue #154). Props come
-    // from `paramTypeNode` above; the pattern supplies only destructuring
-    // defaults. `(props: FooProps) => …` that never destructures therefore
-    // has no defaults to read — a complete answer about that component, not
-    // a failure to read it — and requiring a pattern here discarded a type
-    // the line above had already resolved. Measured: two components with an
-    // identical props type extracted 2 props when destructured and 0, plus an
-    // extraction-failed diagnostic, when not.
-    const bindingPattern = ts.isObjectBindingPattern(param.name)
-      ? param.name
-      : ts.isIdentifier(param.name)
-        ? bodyBindingPattern(ts, fn, param.name.text)
-        : null
-
-    // The name travels WITH the readable parameter, for the same reason the
-    // fallback's travels with its shape: whichever declaration answered is the
-    // one whose name the census must report.
-    return { paramTypeNode, bindingPattern, name: name ?? null }
-  }
-
-  // Pass 1: inline-exported function or arrow.
-  for (const statement of sourceFile.statements) {
-    if (!hasExportModifier(ts, statement)) continue
-    readingNamedExport = !hasDefaultModifier(ts, statement)
-    const found = usable(functionOfStatement(ts, statement))
-    if (found)
-      return {
-        param: found,
-        componentConfirmed: true,
-        name: found.name,
-        namedExport: readingNamedExport,
-      }
-  }
-
-  // Pass 2: `export default <Identifier>` resolved back to its declaration.
-  const named = defaultExportName(ts, sourceFile)
-  if (named) {
-    readingNamedExport = false
-    for (const statement of sourceFile.statements) {
-      const found = usable(functionOfStatement(ts, statement, { named }))
-      if (found)
-        return {
-          param: found,
-          componentConfirmed: true,
-          name: found.name,
-          namedExport: false,
-        }
-    }
-  }
-
-  return {
-    param: null,
-    componentConfirmed,
-    shape,
-    name: shapeName,
-    namedExport: shapeNamedExport,
-  }
+  return { ...answer, param: { paramTypeNode, bindingPattern } }
 }
 
 // ---------------------------------------------------------------------------
@@ -485,20 +382,201 @@ function resolveAliasedSymbol(ts, checker, symbol) {
 // order (typically the component's own local literal) wins over a same-named
 // member reached later via an extended/intersected arm, which keeps output
 // deterministic when a name genuinely appears more than once.
+//
+// Except optionality: every arm reaching this map is intersected (an
+// interface's `extends` cannot loosen a base member either), and a member
+// one arm requires is required in the intersection whatever the others say.
+// `Partial<Base> & Base` requires Base's members; keeping the first arm's
+// `?` would census them optional.
 function recordMember(propsMap, name, member) {
-  if (!propsMap.has(name)) propsMap.set(name, member)
+  const existing = propsMap.get(name)
+  if (!existing) propsMap.set(name, member)
+  else if (existing.questionToken && !member.questionToken)
+    propsMap.set(name, { ...existing, questionToken: false })
 }
 
+// A method signature (`onChange(value: string): void`) is a function prop
+// as surely as `onChange: (value: string) => void` is (issue #131), so it is
+// recorded with its kind already decided rather than dropped.
 function collectMembersOf(ts, declarationMembers, propsMap) {
   for (const member of declarationMembers) {
-    if (!ts.isPropertySignature(member) || !member.name) continue
+    const isMethod = ts.isMethodSignature(member)
+    if (!(ts.isPropertySignature(member) || isMethod) || !member.name) continue
     const name = propertyName(ts, member.name)
     if (name === undefined) continue
     recordMember(propsMap, name, {
       questionToken: Boolean(member.questionToken),
-      typeNode: member.type,
+      typeNode: isMethod ? undefined : member.type,
+      ...(isMethod ? { fixed: { type: "function" } } : {}),
     })
   }
+}
+
+// The first-party declarations behind a type name, or null when there are
+// none: the name does not resolve (an uninstalled peer) or every declaration
+// lives under node_modules (a third-party type, TypeScript's own lib.d.ts).
+function firstPartyDeclarations(ts, checker, nameNode) {
+  const symbol = checker.getSymbolAtLocation(nameNode)
+  const resolved = resolveAliasedSymbol(ts, checker, symbol)
+  const declarations = (resolved?.declarations || []).filter(
+    declaration => !isNodeModulesPath(declaration.getSourceFile().fileName),
+  )
+  return declarations.length > 0 ? declarations : null
+}
+
+function typeNameText(ts, typeName) {
+  if (ts.isIdentifier(typeName)) return typeName.text
+  if (ts.isQualifiedName(typeName)) return typeName.right.text
+  if (ts.isPropertyAccessExpression(typeName)) return typeName.name.text
+  return undefined
+}
+
+// The string keys a `K` type argument names (`"a" | "b"`), or null when they
+// are not all literal and so cannot be known.
+function literalKeys(ts, checker, typeNode) {
+  if (!typeNode) return null
+  const type = checker.getTypeFromTypeNode(typeNode)
+  const members = type.isUnion() ? type.types : [type]
+  if (!members.every(member => member.isStringLiteral())) return null
+  return new Set(members.map(member => member.value))
+}
+
+// `cva(base, {variants: {size: {sm: …, md: …}}})` -> the props
+// `VariantProps<typeof thatCall>` gives the component: every variant key,
+// optional, an enum of its option names, or a boolean when the options are
+// `true`/`false`. Null when the call cannot be read that far.
+function cvaVariantMembers(ts, checker, queryNode) {
+  const symbol = resolveAliasedSymbol(
+    ts,
+    checker,
+    checker.getSymbolAtLocation(queryNode.exprName),
+  )
+  const declaration = symbol?.valueDeclaration
+  if (
+    !declaration ||
+    !ts.isVariableDeclaration(declaration) ||
+    isNodeModulesPath(declaration.getSourceFile().fileName)
+  )
+    return null
+  const call = declaration.initializer
+  if (!call || !ts.isCallExpression(call)) return null
+  const config = call.arguments[1]
+  if (!config || !ts.isObjectLiteralExpression(config)) return null
+  const variants = config.properties.find(
+    property =>
+      ts.isPropertyAssignment(property) &&
+      propertyName(ts, property.name) === "variants",
+  )
+  if (!variants || !ts.isObjectLiteralExpression(variants.initializer))
+    return null
+
+  const members = new Map()
+  for (const variant of variants.initializer.properties) {
+    if (!ts.isPropertyAssignment(variant)) return null
+    const name = propertyName(ts, variant.name)
+    if (
+      name === undefined ||
+      !ts.isObjectLiteralExpression(variant.initializer)
+    )
+      return null
+    const options = []
+    for (const option of variant.initializer.properties) {
+      // A numeric key (`{1: …}`) is the number literal `1` in the type
+      // VariantProps gives the component — the same value `cols?: 1 | 2`
+      // censuses — so it stays a number; a quoted key (`{"1": …}`) is the
+      // string `"1"` there, and stays one.
+      const key =
+        option.name && ts.isNumericLiteral(option.name)
+          ? Number(option.name.text)
+          : option.name && propertyName(ts, option.name)
+      if (key === undefined) return null
+      options.push(key)
+    }
+    const boolean =
+      options.length > 0 &&
+      options.every(option => option === "true" || option === "false")
+    members.set(name, {
+      questionToken: true,
+      fixed: boolean ? { type: "boolean" } : { type: "enum", values: options },
+    })
+  }
+  return members
+}
+
+// The type helpers a props type is commonly built from (issue #131). Each
+// reads its type arguments rather than the helper's own declaration, which
+// lives in a library this walk deliberately does not enter. Returns true when
+// it handled the reference.
+function collectPropsFromHelper(
+  ts,
+  checker,
+  name,
+  typeArguments,
+  propsMap,
+  walk,
+) {
+  const args = typeArguments || []
+  const inner = () => {
+    // Its own visited set: the same type reached through two helpers
+    // (`Pick<Base, "a"> & Partial<Pick<Base, "b">>`) is two different reads,
+    // not a cycle.
+    const map = new Map()
+    const innerWalk = { visited: new Set(walk.visited), partial: false }
+    collectPropsFromTypeNode(ts, checker, args[0], map, innerWalk)
+    if (innerWalk.partial) walk.partial = true
+    return map
+  }
+  const copy = (map, keep, optional) => {
+    for (const [key, member] of map)
+      if (keep(key))
+        recordMember(
+          propsMap,
+          key,
+          optional === undefined
+            ? member
+            : { ...member, questionToken: optional },
+        )
+  }
+
+  if (name === "Omit" || name === "Pick") {
+    if (args.length < 2) return false
+    const keys = literalKeys(ts, checker, args[1])
+    // Keys that cannot be read leave which members survive unknown: assert
+    // none of them rather than keep ones the type may have removed.
+    if (!keys) {
+      walk.partial = true
+      return true
+    }
+    const map = inner()
+    copy(map, key => (name === "Omit" ? !keys.has(key) : keys.has(key)))
+    return true
+  }
+  if (name === "Partial" || name === "Required" || name === "Readonly") {
+    if (args.length !== 1) return false
+    const optional =
+      name === "Partial" ? true : name === "Required" ? false : undefined
+    copy(inner(), () => true, optional)
+    return true
+  }
+  if (name === "PropsWithChildren") {
+    if (args.length > 0) copy(inner(), () => true)
+    recordMember(propsMap, "children", {
+      questionToken: true,
+      fixed: { type: "slot" },
+    })
+    return true
+  }
+  if (name === "VariantProps") {
+    const query = args[0]
+    const members =
+      query && ts.isTypeQueryNode(query)
+        ? cvaVariantMembers(ts, checker, query)
+        : null
+    if (!members) walk.partial = true
+    else copy(members, () => true)
+    return true
+  }
+  return false
 }
 
 /**
@@ -507,13 +585,26 @@ function collectMembersOf(ts, declarationMembers, propsMap) {
  * walk it ONLY when first-party. An arm that cannot be resolved at all (an
  * uninstalled peer) is treated the same as a `node_modules` exclusion —
  * nothing about it is known, so nothing about it is asserted; see the module
- * docblock for why this matters more than it sounds.
+ * docblock for why this matters more than it sounds. Either way the walk is
+ * marked `partial` (issue #131): props from that arm exist and were not read.
  */
-function collectPropsFromReference(ts, checker, nameNode, propsMap, visited) {
-  const symbol = checker.getSymbolAtLocation(nameNode)
-  const resolved = resolveAliasedSymbol(ts, checker, symbol)
-  const declarations = resolved?.declarations || []
-  if (declarations.length === 0) return
+function collectPropsFromReference(
+  ts,
+  checker,
+  nameNode,
+  typeArguments,
+  propsMap,
+  walk,
+) {
+  const declarations = firstPartyDeclarations(ts, checker, nameNode)
+  if (!declarations) {
+    const name = typeNameText(ts, nameNode)
+    if (
+      !collectPropsFromHelper(ts, checker, name, typeArguments, propsMap, walk)
+    )
+      walk.partial = true
+    return
+  }
 
   const visitKey = declarations
     .map(
@@ -521,19 +612,12 @@ function collectPropsFromReference(ts, checker, nameNode, propsMap, visited) {
         `${declaration.getSourceFile().fileName}#${declaration.pos}`,
     )
     .join(",")
-  if (visited.has(visitKey)) return
-  visited.add(visitKey)
+  if (walk.visited.has(visitKey)) return
+  walk.visited.add(visitKey)
 
   for (const declaration of declarations) {
-    const file = declaration.getSourceFile().fileName
-    // THE spike's exclusion rule, applied directly: a declaration whose
-    // source file lives under `node_modules` (this includes TypeScript's own
-    // bundled lib.d.ts, since `typescript` itself is installed under
-    // `node_modules`) is third-party and excluded outright.
-    if (isNodeModulesPath(file)) continue
-
     if (ts.isTypeAliasDeclaration(declaration)) {
-      collectPropsFromTypeNode(ts, checker, declaration.type, propsMap, visited)
+      collectPropsFromTypeNode(ts, checker, declaration.type, propsMap, walk)
       continue
     }
     if (ts.isInterfaceDeclaration(declaration)) {
@@ -544,12 +628,16 @@ function collectPropsFromReference(ts, checker, nameNode, propsMap, visited) {
             ts,
             checker,
             expression.expression,
+            expression.typeArguments,
             propsMap,
-            visited,
+            walk,
           )
         }
       }
+      continue
     }
+    // A class, an enum, a value: not a shape this walk reads.
+    walk.partial = true
   }
 }
 
@@ -557,18 +645,19 @@ function collectPropsFromReference(ts, checker, nameNode, propsMap, visited) {
  * Walk a props type node — a type literal, an intersection of arms, or a
  * named reference to either — collecting every first-party member into
  * `propsMap` (name -> `{questionToken, typeNode}`). This is the whole
- * "walk intersection arms" behavior the spike decided on.
+ * "walk intersection arms" behavior the spike decided on. `walk` carries the
+ * visited set and `partial`, set whenever some arm could not be read.
  */
-function collectPropsFromTypeNode(ts, checker, typeNode, propsMap, visited) {
+function collectPropsFromTypeNode(ts, checker, typeNode, propsMap, walk) {
   if (!typeNode) return
 
   if (ts.isParenthesizedTypeNode(typeNode)) {
-    collectPropsFromTypeNode(ts, checker, typeNode.type, propsMap, visited)
+    collectPropsFromTypeNode(ts, checker, typeNode.type, propsMap, walk)
     return
   }
   if (ts.isIntersectionTypeNode(typeNode)) {
     for (const member of typeNode.types)
-      collectPropsFromTypeNode(ts, checker, member, propsMap, visited)
+      collectPropsFromTypeNode(ts, checker, member, propsMap, walk)
     return
   }
   if (ts.isTypeLiteralNode(typeNode)) {
@@ -576,17 +665,23 @@ function collectPropsFromTypeNode(ts, checker, typeNode, propsMap, visited) {
     return
   }
   if (ts.isTypeReferenceNode(typeNode)) {
-    collectPropsFromReference(ts, checker, typeNode.typeName, propsMap, visited)
+    collectPropsFromReference(
+      ts,
+      checker,
+      typeNode.typeName,
+      typeNode.typeArguments,
+      propsMap,
+      walk,
+    )
     return
   }
   if (ts.isUnionTypeNode(typeNode)) {
-    collectPropsFromUnion(ts, checker, typeNode, propsMap, visited)
+    collectPropsFromUnion(ts, checker, typeNode, propsMap, walk)
     return
   }
-  // A mapped type, `Omit<…>`, etc. — beyond the three documented shapes
-  // (D2's `Props = {…}`, `Props = {…} & Arm & Arm`, and issue #381's
-  // discriminated-union arm) this checker needs to support. Skip rather
-  // than guess at a structure nobody asked for.
+  // A mapped type, an indexed access, a `typeof` query, … — beyond the shapes
+  // this walk reads. Skip rather than guess at a structure, and say so.
+  walk.partial = true
 }
 
 // Is every declaration behind a type reference first-party and statically
@@ -629,7 +724,7 @@ function referenceIsWalkable(ts, checker, nameNode) {
  * cannot see into means the key set is unknown, and the union is skipped
  * whole, as before.
  */
-function collectPropsFromUnion(ts, checker, unionNode, propsMap, visited) {
+function collectPropsFromUnion(ts, checker, unionNode, propsMap, walk) {
   const memberMaps = []
   for (const member of unionNode.types) {
     const node = ts.isParenthesizedTypeNode(member) ? member.type : member
@@ -637,9 +732,14 @@ function collectPropsFromUnion(ts, checker, unionNode, propsMap, visited) {
       ts.isTypeLiteralNode(node) ||
       (ts.isTypeReferenceNode(node) &&
         referenceIsWalkable(ts, checker, node.typeName))
-    if (!walkable) return
+    if (!walkable) {
+      walk.partial = true
+      return
+    }
     const map = new Map()
-    collectPropsFromTypeNode(ts, checker, node, map, new Set(visited))
+    const memberWalk = { visited: new Set(walk.visited), partial: false }
+    collectPropsFromTypeNode(ts, checker, node, map, memberWalk)
+    if (memberWalk.partial) walk.partial = true
     memberMaps.push(map)
   }
   if (memberMaps.length === 0) return
@@ -653,11 +753,15 @@ function collectPropsFromUnion(ts, checker, unionNode, propsMap, visited) {
     const optional =
       present.length < memberMaps.length ||
       present.some(entry => entry.questionToken)
+    // A member whose kind is already decided (a method signature) carries no
+    // type node to compare, so it stands alone rather than merging.
+    const fixed = present.find(entry => entry.fixed)?.fixed
     const alternatives = present.map(entry => entry.typeNode)
     recordMember(propsMap, name, {
       questionToken: optional,
       typeNode: alternatives[0],
-      ...(alternatives.length > 1 ? { alternatives } : {}),
+      ...(fixed ? { fixed } : {}),
+      ...(!fixed && alternatives.length > 1 ? { alternatives } : {}),
     })
   }
 }
@@ -666,21 +770,82 @@ function collectPropsFromUnion(ts, checker, unionNode, propsMap, visited) {
 // 4. Classify one member's type into the contract vocabulary.
 // ---------------------------------------------------------------------------
 
+// The renderable-content types a `slot` prop is written with. Read off the
+// type NODE's own name first, because `react` is an optional install in the
+// project being read: without it, `ReactNode` resolves to the error type and
+// the checker can say nothing about it.
+const SLOT_TYPE_NAMES = new Set([
+  "ReactNode",
+  "ReactElement",
+  "ReactChild",
+  "ReactPortal",
+  "ReactFragment",
+  "JSXElement",
+])
+
+function isSlotTypeNode(ts, typeNode) {
+  if (!typeNode || !ts.isTypeReferenceNode(typeNode)) return false
+  const { typeName } = typeNode
+  if (ts.isQualifiedName(typeName) && typeName.right.text === "Element")
+    return typeNameText(ts, typeName.left) === "JSX"
+  return SLOT_TYPE_NAMES.has(typeNameText(ts, typeName))
+}
+
+// `ReactNode`, or a union of it with the plain values it already admits
+// (`ReactNode | string`, `ReactElement | null`).
+function isSlotNode(ts, typeNode) {
+  const node =
+    typeNode && ts.isParenthesizedTypeNode(typeNode) ? typeNode.type : typeNode
+  if (isSlotTypeNode(ts, node)) return true
+  if (!node || !ts.isUnionTypeNode(node)) return false
+  const plain = new Set([
+    ts.SyntaxKind.StringKeyword,
+    ts.SyntaxKind.NumberKeyword,
+    ts.SyntaxKind.BooleanKeyword,
+    ts.SyntaxKind.UndefinedKeyword,
+    ts.SyntaxKind.NullKeyword,
+  ])
+  const isPlain = member =>
+    plain.has(member.kind) ||
+    (ts.isLiteralTypeNode(member) &&
+      member.literal.kind === ts.SyntaxKind.NullKeyword)
+  return (
+    node.types.some(member => isSlotTypeNode(ts, member)) &&
+    node.types.every(member => isSlotTypeNode(ts, member) || isPlain(member))
+  )
+}
+
+const isStringLike = (ts, type) =>
+  Boolean(
+    type.flags &
+    (ts.TypeFlags.String |
+      ts.TypeFlags.StringLiteral |
+      ts.TypeFlags.TemplateLiteral),
+  )
+
 /**
  * Map one prop's type node to the contract's vocabulary
  * (`boolean|string|number|enum|slot|function`), with `values` for a union of
- * string/number literals. Deliberately built from `values` that are ONLY
- * literal types — `undefined`/`null` union members (which is how an optional
- * prop's type would carry them, were `strictNullChecks` on) are filtered out
- * structurally rather than by a post-hoc "remove undefined" pass, per the
- * spike's third finding.
+ * string/number literals, or `unknown` for anything else. Deliberately built
+ * from `values` that are ONLY literal types — `undefined`/`null` union members
+ * (which is how an optional prop's type would carry them, were
+ * `strictNullChecks` on) are filtered out structurally rather than by a
+ * post-hoc "remove undefined" pass, per the spike's third finding.
+ *
+ * `slot` is a CLAIM — renderable content — and is made only for a type that
+ * says so (`ReactNode` and its kin). A type this classifier does not know is
+ * `unknown`, never `slot` (issue #131): calling `boolean | "indeterminate"`
+ * a slot turned a type nobody classified into a confident
+ * `prop-type-mismatch`.
  */
 function classifyPropType(ts, checker, typeNode) {
-  if (!typeNode) return { type: "slot" }
+  if (!typeNode) return { type: "unknown" }
+  if (isSlotNode(ts, typeNode)) return { type: "slot" }
 
   const type = checker.getTypeFromTypeNode(typeNode)
   const asString = checker.typeToString(type)
-  if (asString === "boolean") return { type: "boolean" }
+  if (asString === "boolean" || type.flags & ts.TypeFlags.BooleanLiteral)
+    return { type: "boolean" }
   if (asString === "string") return { type: "string" }
   if (asString === "number") return { type: "number" }
   if (type.getCallSignatures().length > 0) return { type: "function" }
@@ -689,6 +854,8 @@ function classifyPropType(ts, checker, typeNode) {
   // enum of one value — the classifier below merges the members' enums.
   if (type.isStringLiteral() || type.isNumberLiteral())
     return { type: "enum", values: [type.value] }
+  // A template literal (`${number}px`) is a string by construction.
+  if (type.flags & ts.TypeFlags.TemplateLiteral) return { type: "string" }
 
   if (type.isUnion()) {
     const members = type.types.filter(
@@ -702,27 +869,24 @@ function classifyPropType(ts, checker, typeNode) {
     ) {
       return { type: "enum", values: members.map(member => member.value) }
     }
+    // Literals mixed with a template literal: every member is a string, but
+    // not every one can be listed.
+    if (members.length > 0 && members.every(member => isStringLike(ts, member)))
+      return { type: "string" }
   }
 
-  // An UNRESOLVED type is not a slot. TypeScript hands back the error type
-  // when it cannot resolve an import — a path alias with no tsconfig, a
-  // missing dependency — and calling that "slot" asserts a shape nobody
-  // established, which is how a `theme` prop typed `"light" | "dark"` got
-  // reported as a mismatched slot.
-  //
-  // Detected by FLAGS, never by stringifying: the error type prints as the
-  // alias's own name (`"Theme"`), not `"any"`, so a string comparison sees a
-  // perfectly ordinary type name and lets it through. A genuine `any` in the
-  // source lands here too, which is right — `download?: any` carries no more
-  // information about the prop's shape than an unresolved import does.
-  //
-  // Reported as "unknown" so the parity check declines the comparison instead
-  // of inventing a finding, the same way the token and style checks stay
-  // silent on what they could not resolve.
-  if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))
-    return { type: "unknown" }
+  // The checker's own answer, when `react` IS installed: `ReactNode` reaches
+  // here as an alias, `ReactElement` as an interface.
+  const symbolName = type.aliasSymbol?.name ?? type.getSymbol?.()?.name
+  if (SLOT_TYPE_NAMES.has(symbolName)) return { type: "slot" }
 
-  return { type: "slot" }
+  // An UNRESOLVED type — the error type TypeScript hands back when it cannot
+  // resolve an import, detected by FLAGS since it prints as the alias's own
+  // name — a genuine `any`, and every shape this vocabulary has no word for
+  // all land here. Reported as "unknown" so the parity check declines the
+  // comparison instead of inventing a finding, the same way the token and
+  // style checks stay silent on what they could not resolve.
+  return { type: "unknown" }
 }
 
 /**
@@ -771,7 +935,13 @@ function classifyAlternatives(ts, checker, typeNodes) {
  * @param {string} [options.label] what to call this file in the returned
  *   component/diagnostics — defaults to `filePath`; callers pass a
  *   repo-relative path so output matches a contract's `sources.code.path`
- * @returns {{ok: boolean, componentConfirmed?: boolean, component: {file: string, props: object[], name?: string, namedExport: boolean}|null, diagnostics: object[]}}
+ * @param {string} [options.title] the PascalCase title of the contract that
+ *   names this file: the export under that name is the component, never the
+ *   first one in the file (issue #131, `find.mjs`)
+ * @returns {{ok: boolean, componentConfirmed?: boolean, component: {file: string, props: object[], name?: string, namedExport: boolean, partialProps?: true}|null, diagnostics: object[]}}
+ *   `partialProps` is set when some arm of the props type could not be read
+ *   (a third-party or unresolvable type, a mapped type), so a prop absent
+ *   from `props` may still exist (issue #131)
  *   `component.name` is the component's own exported identifier when a
  *   declaration could resolve one (issue #321) — absent when it could not,
  *   never a filename-derived guess
@@ -789,22 +959,17 @@ function classifyAlternatives(ts, checker, typeNodes) {
  */
 export function extractComponent(
   filePath,
-  { ts: injectedTs, tsModuleName, fs = defaultFs, label, root } = {},
+  { ts: injectedTs, tsModuleName, fs = defaultFs, label, root, title } = {},
 ) {
   const file = label || filePath
-  const ts = injectedTs || loadTypeScript(tsModuleName)
+  const loaded = resolveTypeScript({ ts: injectedTs, tsModuleName, root })
+  const { ts } = loaded
 
   if (!ts) {
     return {
       ok: false,
       component: null,
-      diagnostics: [
-        {
-          code: "typescript-not-installed",
-          file,
-          message: TYPESCRIPT_MISSING_MESSAGE,
-        },
-      ],
+      diagnostics: [{ code: loaded.code, file, message: loaded.message }],
     }
   }
 
@@ -861,7 +1026,7 @@ export function extractComponent(
     shape,
     name: componentName,
     namedExport,
-  } = findComponentPropsParam(ts, sourceFile)
+  } = findComponentPropsParam(ts, sourceFile, { title })
   if (!target) {
     // THREE different facts, reported three different ways — never one code
     // meaning "something went wrong here" (issues #152, #153). `no-props-type-
@@ -881,7 +1046,7 @@ export function extractComponent(
           {
             code: "no-component-found",
             file,
-            message: `no exported component is declared in ${file}`,
+            message: componentMissMessage(ts, sourceFile, file, title),
           },
         ],
       }
@@ -926,20 +1091,17 @@ export function extractComponent(
 
   const checker = program.getTypeChecker()
   const propsMap = new Map()
-  collectPropsFromTypeNode(
-    ts,
-    checker,
-    target.paramTypeNode,
-    propsMap,
-    new Set(),
-  )
+  const walk = { visited: new Set(), partial: false }
+  collectPropsFromTypeNode(ts, checker, target.paramTypeNode, propsMap, walk)
   const defaults = collectDefaults(ts, target.bindingPattern)
 
   const props = [...propsMap.entries()]
     .map(([name, member]) => {
-      const classified = member.alternatives
-        ? classifyAlternatives(ts, checker, member.alternatives)
-        : classifyPropType(ts, checker, member.typeNode)
+      const classified = member.fixed
+        ? member.fixed
+        : member.alternatives
+          ? classifyAlternatives(ts, checker, member.alternatives)
+          : classifyPropType(ts, checker, member.typeNode)
       const prop = { name, type: classified.type }
       if (classified.values) prop.values = classified.values
       if (defaults.has(name)) prop.default = defaults.get(name)
@@ -955,6 +1117,10 @@ export function extractComponent(
       props,
       ...(componentName ? { name: componentName } : {}),
       namedExport,
+      // Some arm of the props type could not be read — a third-party or
+      // unresolvable type, a mapped type — so a prop missing from `props`
+      // may still exist (issue #131). Present only when true.
+      ...(walk.partial ? { partialProps: true } : {}),
     },
     diagnostics: [],
   }
@@ -986,6 +1152,10 @@ export function extractComponent(
  * @param {{start?: Function, update?: Function, done?: Function, skip?: Function}} [options.onProgress]
  *   a `core/progress.mjs`-shaped bus, called if given — this module never
  *   imports a renderer itself (ADR-001 D8)
+ * @param {Map<string, string>} [options.titles] the contract title naming
+ *   each file, keyed by its label — how the component is chosen in a file
+ *   exporting more than one (issue #131); a file with no entry falls back to
+ *   the finder's own order (`find.mjs`)
  * @returns {{ok: boolean, skipped: boolean, components: object[], unreadableProps: string[], diagnostics: object[]}}
  *   `components` holds only the files that extracted cleanly, sorted by
  *   `file`; `unreadableProps` lists the (relative) files of CONFIRMED
@@ -996,22 +1166,38 @@ export function extractComponent(
  */
 export function extractComponents(
   files,
-  { ts: injectedTs, tsModuleName, fs = defaultFs, root, onProgress } = {},
+  {
+    ts: injectedTs,
+    tsModuleName,
+    fs = defaultFs,
+    root,
+    onProgress,
+    titles,
+  } = {},
 ) {
-  const ts = injectedTs || loadTypeScript(tsModuleName)
+  // No file means nothing to parse, so `typescript` is never needed: a
+  // missing or unsupported install is not a skip here (a tokens-only
+  // project, or `--staged` with no component file staged).
+  if (files.length === 0) {
+    onProgress?.done?.("components", "0 component(s)")
+    return {
+      ok: true,
+      skipped: false,
+      components: [],
+      unreadableProps: [],
+      diagnostics: [],
+    }
+  }
+  const loaded = resolveTypeScript({ ts: injectedTs, tsModuleName, root })
+  const { ts } = loaded
   if (!ts) {
-    onProgress?.skip?.("components", TYPESCRIPT_MISSING_MESSAGE)
+    onProgress?.skip?.("components", loaded.message)
     return {
       ok: false,
       skipped: true,
       components: [],
       unreadableProps: [],
-      diagnostics: [
-        {
-          code: "typescript-not-installed",
-          message: TYPESCRIPT_MISSING_MESSAGE,
-        },
-      ],
+      diagnostics: [{ code: loaded.code, message: loaded.message }],
     }
   }
 
@@ -1024,7 +1210,13 @@ export function extractComponents(
   for (const file of sorted) {
     const label = root ? toPosixRelative(root, file) : file
     onProgress?.update?.("components", label)
-    const result = extractComponent(file, { ts, fs, label, root })
+    const result = extractComponent(file, {
+      ts,
+      fs,
+      label,
+      root,
+      title: titles?.get(label),
+    })
     diagnostics.push(...result.diagnostics)
     if (result.ok) components.push(result.component)
     else if (result.componentConfirmed) unreadableProps.push(label)
@@ -1057,54 +1249,45 @@ export function extractComponents(
 /** React's own file conventions — see ./adapter.mjs, which re-exports them. */
 export const REACT_NON_COMPONENT_FILE_SUFFIXES = [".stories.tsx", ".test.tsx"]
 
-function collectTsxFilesSorted(dirAbs, excludedSuffixes, fs) {
-  const files = []
-  if (!fs.existsSync(dirAbs)) return files
-  const entries = [...fs.readdirSync(dirAbs, { withFileTypes: true })].sort(
-    (a, b) => compareStrings(a.name, b.name),
-  )
-  for (const entry of entries) {
-    const full = join(dirAbs, entry.name)
-    if (entry.isDirectory()) {
-      files.push(...collectTsxFilesSorted(full, excludedSuffixes, fs))
-      continue
-    }
-    if (!entry.name.endsWith(".tsx")) continue
-    if (excludedSuffixes.some(suffix => entry.name.endsWith(suffix))) continue
-    files.push(full)
-  }
-  return files
-}
-
 /**
  * Every `.tsx` file under the configured `paths.componentsDir` that is not
  * excluded by `conventions.nonComponentFileSuffixes` (Storybook stories, test
- * files, Code Connect sidecars) — absolute and sorted. A missing directory is
- * zero files, never a crash.
+ * files, Code Connect sidecars) — absolute and sorted, through the one walk
+ * every census uses (`core/paths.mjs`: `node_modules`, dot-directories and
+ * `paths.ignore` skipped). A missing directory is zero files, never a crash;
+ * a walk problem is a diagnostic in `diagnostics`, never a throw.
  *
  * @param {object} config the project's (unresolved) config
  * @param {object} [options]
  * @param {string} [options.root] project root a relative `componentsDir`
  *   resolves against (default `process.cwd()`)
- * @param {{existsSync: Function, readdirSync: Function}} [options.fs]
- * @returns {{dir: string, files: string[]}} `dir` is the resolved absolute
- *   components directory; `files` are absolute paths in sorted order
+ * @param {{existsSync: Function, readdirSync: Function, statSync?: Function}} [options.fs]
+ * @returns {{dir: string, files: string[], diagnostics: object[]}} `dir` is
+ *   the resolved absolute components directory; `files` are absolute paths in
+ *   sorted order
  */
 export function findComponentFiles(
   config,
   { root = process.cwd(), fs = defaultFs } = {},
 ) {
-  const { componentsDir } = resolvePaths(config)
-  // The adapter's own default applies when the project sets none (issue
-  // #117): `.tsx` conventions are React's, not the engine's.
+  const { componentsDir, ignore } = resolvePaths(config)
+  // The adapter's own default applies when the project sets none (the
+  // framework-adapter change): `.tsx` conventions are React's, not the
+  // engine's.
   const nonComponentFileSuffixes =
     resolveConventions(config).nonComponentFileSuffixes ??
     REACT_NON_COMPONENT_FILE_SUFFIXES
   const dir = isAbsolute(componentsDir)
     ? componentsDir
     : join(root, componentsDir)
-  return {
-    dir,
-    files: collectTsxFilesSorted(dir, nonComponentFileSuffixes, fs),
-  }
+  const diagnostics = []
+  const files = collectFilesSorted(dir, [".tsx"], fs, {
+    root,
+    ignore,
+    key: "paths.componentsDir",
+    diagnostics,
+  }).filter(
+    file => !nonComponentFileSuffixes.some(suffix => file.endsWith(suffix)),
+  )
+  return { dir, files, diagnostics }
 }

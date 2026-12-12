@@ -251,7 +251,7 @@ describe("core/config — resolve* merge behavior", () => {
       conventions: { groupedDirs: ["only-this-one"] },
     })
     expect(resolved.groupedDirs).toEqual(["only-this-one"])
-    // Since issue #117 the engine ships no default here — the framework
+    // Since the framework-adapter change the engine ships no default here — the framework
     // adapter supplies it (sources/react/adapter.mjs), so `undefined` is the
     // correct resolved value when a project sets none.
     expect(resolved.nonComponentFileSuffixes).toBeUndefined()
@@ -348,7 +348,10 @@ describe("core/config — resolveRunConfig (the CLI's shared config step)", () =
     const cwd = process.cwd()
     process.chdir(dir)
     try {
-      expect(resolveRunConfig(undefined)).toEqual({ config: {} })
+      expect(resolveRunConfig(undefined)).toEqual({
+        config: {},
+        root: process.cwd(),
+      })
     } finally {
       process.chdir(cwd)
       rmSync(dir, { recursive: true, force: true })

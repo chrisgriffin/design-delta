@@ -282,7 +282,7 @@ export const RULES = [
     // `tokens/token-unreferenced`'s options like `tokens/token-unemitted`.
     defaultSeverity: "error",
     description:
-      "No component references this component-tier token and no other token aliases it, whether or not its var is emitted. The component tier is the one named `component` or `components`, or the third of three `lint.tiers`. Scoped by `tokens/token-unreferenced`'s `ignorePrefixes` and `ignoreSources`; an `exemptions` entry under `tokens/token-unreferenced` or `tokens/token-unemitted` also covers it.",
+      "No component references this component-tier token and no other token aliases it, whether or not its var is emitted. The component tier is the one named `component` or `components`, or the third of three `lint.tiers`; a token whose id or folder names it in either form belongs to it, whichever form the list holds. Scoped by `tokens/token-unreferenced`'s `ignorePrefixes` and `ignoreSources`; an `exemptions` entry under `tokens/token-unreferenced` or `tokens/token-unemitted` also covers it.",
   },
   {
     id: "tokens/emitted-value-mismatch",
@@ -307,7 +307,18 @@ export const RULES = [
     surface: "tokens",
     defaultSeverity: "error",
     description:
-      "A component uses var(--x) for a custom property with no declaration anywhere in the scanned code and no token in the contract accounting for it — almost always a typo, and a real bug.",
+      "A component uses var(--x), with no fallback, for a custom property with no declaration anywhere in the scanned code (a stylesheet declaration, an `@property` rule, a quoted style key or a `setProperty` call) and no token in the contract accounting for it — almost always a typo, and a real bug.",
+  },
+  {
+    id: "tokens/var-fallback-only",
+    surface: "tokens",
+    // `warn`, not `error`: the fallback renders, so nothing is broken on
+    // screen, and an undeclared var with a fallback is also how a component
+    // exposes an override hook on purpose. A typo looks the same, though, and
+    // it silently pins the fallback forever (issue #133).
+    defaultSeverity: "warn",
+    description:
+      "A component uses var(--x) only with a fallback, for a custom property with no declaration anywhere in the scanned code and no token in the contract accounting for it — the fallback is what always renders. Often a typo or a removed token; an override hook left undeclared on purpose can be exempted.",
   },
   {
     id: "tokens/design-token-mismatch",
@@ -655,8 +666,9 @@ export function candidateTokenIds(name, value, tokens, options = {}) {
  *
  * Kinds: `color` (hex, in any of the four CSS lengths — 3 and 4 digits are
  * expanded digit-doubled, 8 digits keep their alpha byte unless it is `ff`,
- * so every spelling of one color reduces to the same 6- or 8-digit form);
- * `length` (a bare number, `px`, or `rem` at
+ * so every spelling of one color reduces to the same 6- or 8-digit form,
+ * and `sameForm` lets each channel differ by one step, issue #134);
+ * `length` (a bare number against a `dimension` token, `px`, or `rem` at
  * the CSS default 16px root — the ONE unit conversion here, since a design
  * tool reports pixels and a DTCG file commonly authors rem; rounded to 4
  * places, because a design tool's floats arrive as `0.30000001192092896`);
@@ -665,7 +677,14 @@ export function candidateTokenIds(name, value, tokens, options = {}) {
  * number the project declared `ms`/`s`, issue #447; a bare number NOT so
  * declared stays a length, so it can never coincide with a duration
  * token); `text` (anything
- * else that is a plain string, compared after `normalizeValueForCompare`).
+ * else that is a plain string, compared after `normalizeValueForCompare`;
+ * against a `fontFamily` token, only the first family, issue #134).
+ * `number` (a bare number against a `fontWeight` token, whose scale is
+ * fixed, or against a `number` token once the project declared the
+ * variable's unit `number` or `%`, issue #134). A bare number with no
+ * declared unit against a `number` token (a 24px line height against a 1.5
+ * ratio, a 50% opacity against 0.5), or against any other non-`dimension`
+ * token, is `null`: nothing says what scale the design side is in.
  * `em`/`%`/`Font(…)`/`Effect(…)` and other unit-bearing or composite forms
  * are `null`: an `em` needs a font size to mean anything, and a composite
  * has no one value to equal.
@@ -674,10 +693,29 @@ export function candidateTokenIds(name, value, tokens, options = {}) {
  * project with a different root font-size would see false mismatches on
  * rem tokens. Add a `design.options.rootFontSize` when one exists.
  */
-function comparableForm(value, { unit } = {}) {
+function comparableForm(value, { unit, type, code = false } = {}) {
   const text = String(value).trim().toLowerCase()
   if (text === "") return null
+  // A font stack falls back after its first family, and a design tool names
+  // one family: the first is what renders, so it is what compares.
+  if (type === "fontFamily") return { kind: "text", value: foldFamily(value) }
   const bare = /^-?\d*\.?\d+$/.test(text)
+  // A bare number against a token whose `$type` is a plain number. A
+  // `fontWeight` has one scale (CSS's 1–1000), so it always compares. A
+  // `number` (a ratio, an opacity, a z-index) does not say what scale the
+  // design side is in, so it compares only once the project declared it:
+  // `number` (the token's own scale), or `%` (hundredths of it). Any other
+  // declared unit, or none, leaves the pair incomparable. The code side
+  // (`code`) IS the token's own scale, so it always has its number.
+  if (type === "fontWeight" && WEIGHT_KEYWORDS[text])
+    return { kind: "number", value: WEIGHT_KEYWORDS[text] }
+  if (bare && NUMBER_TYPES.has(type)) {
+    const n = Number(text)
+    if (code || type === "fontWeight" || unit === "number")
+      return { kind: "number", value: String(round4(n)) }
+    if (unit === "%") return { kind: "number", value: String(round4(n / 100)) }
+    return null
+  }
   // A bare number whose unit the PROJECT declared (`design.options.units`,
   // issue #380 part 3): a design tool's FLOAT variable carries none, so the
   // declaration is the only honest source. `%` is a fraction of the font
@@ -692,8 +730,13 @@ function comparableForm(value, { unit } = {}) {
     if (unit === "ms") return { kind: "duration", value: String(round4(n)) }
     if (unit === "s")
       return { kind: "duration", value: String(round4(n * 1000)) }
+    if (unit === "number") return null // a plain number only for a number token
     return { kind: "length", value: String(round4(n)) }
   }
+  // A bare number is a length only for a `dimension` token. Against any
+  // other type (a `duration`, a `color`) it has no unit to read it in, so it
+  // is not compared at all.
+  if (bare && type !== undefined && type !== "dimension") return null
   const em = /^(-?\d*\.?\d+)em$/.exec(text)
   if (em) return { kind: "em", value: String(round4(Number(em[1]))) }
   const hex = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.exec(text)
@@ -724,6 +767,28 @@ function comparableForm(value, { unit } = {}) {
   if (/^(font|effect)\(/.test(text)) return null
   if (/^-?\d*\.?\d+(%|deg|vw|vh|ch|ex)$/.test(text)) return null
   return { kind: "text", value: normalizeValueForCompare(value) }
+}
+
+// The token `$type`s whose value is a unitless number, compared as one.
+const NUMBER_TYPES = new Set(["fontWeight", "number"])
+
+// The channels of a 6- or 8-digit `#hex`, alpha last (255 when absent).
+function hexChannels(hex) {
+  const digits = hex.slice(1)
+  const channels = digits.match(/../g).map(pair => parseInt(pair, 16))
+  return channels.length === 3 ? [...channels, 255] : channels
+}
+
+// Do two comparable forms of one kind agree? Colors within one step (1/255)
+// per channel, so a tool's rounding of one channel is not a disagreement;
+// everything else exactly.
+function sameForm(a, b) {
+  if (a.kind === "color" && b.kind === "color") {
+    const x = hexChannels(a.value)
+    const y = hexChannels(b.value)
+    return x.every((channel, i) => Math.abs(channel - y[i]) <= 1)
+  }
+  return a.value === b.value
 }
 
 // The unit `design.options.units` declares for a design variable NAME: the
@@ -823,8 +888,17 @@ function canonicalTypographyFromToken(value) {
   if (size !== null && value.fontSize !== undefined) out.fontSize = round4(size)
   if (value.lineHeight !== undefined) {
     const lh = value.lineHeight
-    if (typeof lh === "number") out.lineHeight = round4(lh)
-    else if (out.fontSize) {
+    if (typeof lh === "number") {
+      out.lineHeight = round4(lh)
+      // The precision the ratio was authored at (1.33 → 2), which the design
+      // side is rounded to before comparing: a tool that stores 21.28px on a
+      // 16px font means the same 1.33. At least one place, so an integer
+      // ratio of 1 never absorbs a 1.4. Not enumerable, so it never reaches a
+      // finding's `fields`.
+      Object.defineProperty(out, "lineHeightDecimals", {
+        value: Math.max(1, (String(lh).split(".")[1] ?? "").length),
+      })
+    } else if (out.fontSize) {
       const px = toPx(lh, out.fontSize)
       if (px !== null) out.lineHeight = round4(px / out.fontSize)
     }
@@ -878,8 +952,12 @@ function diffTypography(design, code) {
     f => design[f] !== undefined && code[f] !== undefined,
   )
   if (comparable.length === 0) return null
+  const designValue = f =>
+    f === "lineHeight" && code.lineHeightDecimals !== undefined
+      ? Number(design[f].toFixed(code.lineHeightDecimals))
+      : design[f]
   return comparable
-    .filter(f => design[f] !== code[f])
+    .filter(f => designValue(f) !== code[f])
     .map(f => ({ field: f, design: design[f], code: code[f] }))
 }
 
@@ -933,11 +1011,11 @@ function designModeValue(raw) {
  * @param {{values?: object}} entry a design token census entry
  * @param {Array<{id: string, cssValue?: string}>} matched the code tokens
  *   sharing the collapsed id the entry's identity resolved to
- * @param {{unit?: string}} options the declared unit for the entry's name
+ * @param {{unit?: string, type?: string}} options the declared unit for the entry's name, and its token's `$type`
  * @returns {{compared: number, mismatches: object[], missingInDesign:
  *   object[], missingInCode: object[]}|null}
  */
-function compareModes(entry, matched, { unit } = {}) {
+function compareModes(entry, matched, { unit, type } = {}) {
   const designModes = new Map()
   if (isPlainObjectValue(entry.values))
     for (const [name, raw] of Object.entries(entry.values))
@@ -971,18 +1049,20 @@ function compareModes(entry, matched, { unit } = {}) {
     const design = designModes.get(key)
     const code = codeModes.get(key)
     const designForm =
-      design.value === null ? null : comparableForm(design.value, { unit })
+      design.value === null
+        ? null
+        : comparableForm(design.value, { unit, type })
     for (const token of code.tokens) {
       const codeForm =
         typeof token.cssValue === "string"
-          ? comparableForm(token.cssValue)
+          ? comparableForm(token.cssValue, { type: token.$type, code: true })
           : null
       // Identity is known, but a VERDICT still needs both sides in one
       // comparable kind — the same rule the folded path applies, per mode.
       if (designForm === null || codeForm === null) continue
       if (designForm.kind !== codeForm.kind) continue
       compared++
-      if (designForm.value !== codeForm.value)
+      if (!sameForm(designForm, codeForm))
         mismatches.push({
           mode: design.name,
           value: design.value,
@@ -1057,6 +1137,11 @@ function hasComparableValue(value) {
 const CSS_COLOR =
   /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)/gi
 
+// A bare word that may be a CSS named color (`red`, `rebeccapurple`). One the
+// color parser does not know is left as written, and a function name (`tan(`)
+// is never read as one.
+const CSS_WORD = /(?<![\w#-])[a-z]+(?![\w(-])/gi
+
 // One color in the form `cssValue` itself uses (Terrazzo's `legacyHex`), so
 // a token's value and an emitter's `rgb(…%)` for the same color meet. A
 // color that does not parse is left as written.
@@ -1073,9 +1158,12 @@ function canonicalColor(text) {
 
 /**
  * One comparable form of a CSS value: every color canonicalized (see
- * `canonicalColor`), `rem` read as 16px (the CSS initial root size, the same
- * ceiling `comparableForm` documents), `0px` as `0`, lowercased, and
- * whitespace and comma spacing collapsed. Applied identically to both sides.
+ * `canonicalColor`), a named color included, `rem` read as 16px (the CSS
+ * initial root size, the same ceiling `comparableForm` documents), a time in
+ * `ms`, a decimal in its shortest form (`.50` is `0.5`), `0px` as `0`,
+ * lowercased, and whitespace and comma spacing collapsed. Applied identically
+ * to both sides (issue #134). A weight keyword is read as its number by the
+ * caller, for a `fontWeight` token only.
  *
  * @param {string} value
  * @returns {string}
@@ -1083,11 +1171,17 @@ function canonicalColor(text) {
 export function canonicalCssValue(value) {
   return String(value)
     .replace(CSS_COLOR, canonicalColor)
+    .replace(CSS_WORD, canonicalColor)
     .toLowerCase()
     .replace(
       /(-?\d*\.?\d+)rem\b/g,
       (_, n) => `${Math.round(Number(n) * 16 * 1e4) / 1e4}px`,
     )
+    .replace(
+      /(?<![\w#.])(-?\d*\.?\d+)(ms|s)\b/g,
+      (_, n, unit) => `${round4(Number(n) * (unit === "s" ? 1000 : 1))}ms`,
+    )
+    .replace(/(?<![\w#.])(-?)(\d*\.\d+)/g, (_, sign, n) => sign + Number(n))
     .replace(/(^|[^\d.])0px\b/g, "$10")
     .replace(/\s*,\s*/g, ", ")
     .replace(/\s+/g, " ")
@@ -1150,6 +1244,9 @@ function comparableForms(value, declaredByName) {
     ),
   ]
 }
+
+// CSS's two absolute weight keywords, as the numbers they compute to.
+const WEIGHT_KEYWORDS = { normal: "400", bold: "700" }
 
 function fontFamilies(value) {
   return value
@@ -1427,7 +1524,16 @@ export function runTokensCheck(
     // shorthand: measured on a real design system, all 45 composite tokens
     // were consumed as `var(--x-font-size)` and none as `var(--x)`, so judging
     // the parent name alone called every one of them dead.
-    if (candidates.some(name => (varsByName.get(name)?.usages.length || 0) > 0))
+    //
+    // Any exact occurrence of the name counts, not only `var(`: a utility
+    // class (`gap-(--x)`), a script reading it (`getPropertyValue("--x")`)
+    // references the var just as surely (issue #133).
+    if (
+      candidates.some(name => {
+        const entry = varsByName.get(name)
+        return (entry?.usages.length || 0) + (entry?.mentions?.length || 0) > 0
+      })
+    )
       continue // referenced — fine
 
     const emitted = candidates.some(
@@ -1552,7 +1658,7 @@ export function runTokensCheck(
   }
 
   // ---------------------------------------------------------------------
-  // Var-centric rules: token-untracked, var-unresolved.
+  // Var-centric rules: token-untracked, var-unresolved, var-fallback-only.
   // ---------------------------------------------------------------------
   for (const varEntry of vars) {
     if (tokenIdsByCandidate.has(varEntry.name)) continue // some token accounts for it
@@ -1566,10 +1672,20 @@ export function runTokensCheck(
       continue // declared — not "unresolved" (that rule is about absence of a declaration)
     }
 
-    if (varEntry.usages.length > 0) {
+    // A usage with a fallback (`var(--x, 8px)`) works whether or not `--x`
+    // is declared; only one without a fallback is unresolved (issue #133).
+    if (varEntry.usages.some(usage => !usage.fallback)) {
       emit("tokens/var-unresolved", {
         entity: varEntry.name,
         message: `"${varEntry.name}" is used by a component but never declared, and no token in the contract accounts for it`,
+        data: { var: varEntry.name },
+      })
+    } else if (varEntry.usages.length > 0) {
+      // Every usage carries a fallback: nothing breaks, but the var itself
+      // never resolves, so a typo here would go unseen (issue #133).
+      emit("tokens/var-fallback-only", {
+        entity: varEntry.name,
+        message: `"${varEntry.name}" is used only with a fallback and never declared, and no token in the contract accounts for it — the fallback always renders`,
         data: { var: varEntry.name },
       })
     }
@@ -1599,10 +1715,15 @@ export function runTokensCheck(
     for (const { name, value, file, selector } of emitted) {
       const matched = tokensByVar.get(name)
       if (!matched) continue // no token maps to it: `token-untracked`'s case
-      const actual = comparableForms(value, declaredByName)
+      // A weight keyword computes to a number, so `bold` and `700` agree.
+      const weight =
+        matched[0].$type === "fontWeight"
+          ? forms => forms.map(form => WEIGHT_KEYWORDS[form] ?? form)
+          : forms => forms
+      const actual = weight(comparableForms(value, declaredByName))
       const expectedValues = [...new Set(matched.flatMap(tokenCssValues))]
-      const expected = expectedValues.flatMap(css =>
-        comparableForms(css, declaredByName),
+      const expected = weight(
+        expectedValues.flatMap(css => comparableForms(css, declaredByName)),
       )
       if (actual.length === 0 || expected.length === 0) continue
 
@@ -1960,8 +2081,10 @@ export function runTokensCheck(
         // invisible. `null` — no shared mode vocabulary — falls through
         // unchanged, and so does a shared vocabulary in which nothing turned
         // out to be comparable.
+        const type = matched[0]?.$type
         const modes = compareModes(entry, matched, {
           unit: declaredUnit(entry.name, options.units),
+          type,
         })
         if (modes) {
           emitModeFindings(entry, modes, () => candidates[0])
@@ -1970,11 +2093,13 @@ export function runTokensCheck(
 
         const design = comparableForm(entry.value, {
           unit: declaredUnit(entry.name, options.units),
+          type,
         })
         const forms = matched
-          .map(token => token.cssValue)
-          .filter(value => typeof value === "string")
-          .map(comparableForm)
+          .filter(token => typeof token.cssValue === "string")
+          .map(token =>
+            comparableForm(token.cssValue, { type: token.$type, code: true }),
+          )
           .filter(form => form !== null && form.kind === design?.kind)
         // Identity is known; a VERDICT needs both sides in one comparable
         // kind. A composite (typography, a shadow), an `em` against a bare
@@ -1983,7 +2108,7 @@ export function runTokensCheck(
         // below, exactly as before Amendment 4, rather than manufacturing
         // an error out of a unit the engine cannot convert.
         if (design !== null && forms.length > 0) {
-          if (forms.some(form => form.value === design.value)) continue
+          if (forms.some(form => sameForm(form, design))) continue
           emitDisagreement("tokens/design-token-mismatch", {
             side: "design",
             entity: entry.name,

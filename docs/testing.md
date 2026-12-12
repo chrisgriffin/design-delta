@@ -80,7 +80,7 @@ Nothing needs a build, a browser or a registry token first.
   `workflow-stubs.test.js`, `workflow-timeouts.test.js` and
   `registry-url.test.js` pin the job-to-check mapping, the reusable-workflow
   stubs, every `timeout-minutes`, and the three places the registry URL is
-  written. `action.test.js` plays `action.yml`'s step conditions over
+  written. `codeowners.test.js` fails unless in `.github/CODEOWNERS` the first rule is `* @chrisgriffin`, the unowned rules are exactly `*.md`, `/docs/`, `/specs/`, `package.json` and `package-lock.json`, and every other rule is `@chrisgriffin`'s, comes after them and names a path that exists; those rules are exactly `/skills/` and an unanchored `CLAUDE.md`, which hands back every `CLAUDE.md` at any depth. `action.test.js` plays `action.yml`'s step conditions over
   simulated step outcomes, so a failed `dock --check` still runs `verify`.
 - **End to end** — `__tests__/synthetic-project.test.js` materializes a whole
   synthetic project on disk and runs config resolution against it.

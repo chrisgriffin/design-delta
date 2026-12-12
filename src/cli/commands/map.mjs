@@ -118,9 +118,8 @@ function renderHuman(result) {
  * @returns {Promise<{result: object, findings: object[], skipped: object, provenance?: object, contracts: object[]} | {error: string}>}
  */
 export async function computeMap({ globalOpts = {}, bus, stderr }) {
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) return { error }
-  const root = process.cwd()
 
   const captured = sink()
   await runAudit(["--json", "--components", "--tokens"], {

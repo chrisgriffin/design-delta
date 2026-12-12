@@ -4,6 +4,69 @@ design-delta was cut from its earlier, privately developed source at 0.26.0.
 Entries start with the first release from this repo; `release-pr.yml` writes
 each one from the Conventional Commits since the previous tag.
 
+## [0.32.0](https://github.com/chrisgriffin/design-delta/compare/v0.31.0...v0.32.0) (2026-12-11)
+
+### Features
+
+* **tokens:** warn when a var is used only with a fallback and never declared ([489c490](https://github.com/chrisgriffin/design-delta/commit/489c490b8f60d081f8fd8f983cca5e3cf20c6391))
+
+### Bug Fixes
+
+* **anatomy:** fold an unresolved position as unresolved, not a component ([baecbd9](https://github.com/chrisgriffin/design-delta/commit/baecbd9d8e468bb8ee055600701cbafab731f83b))
+* **anatomy:** keep lowercase tags literal and draft variant-only styles ([fd9a867](https://github.com/chrisgriffin/design-delta/commit/fd9a8677b16977676669315bacbf6573a756dada))
+* **anatomy:** map every SVG and XML attribute React renames to its DOM name ([62709cf](https://github.com/chrisgriffin/design-delta/commit/62709cf685c940ea3a9f9ca11d2fbe6f3a672124))
+* **anatomy:** raise no error on correct markup ([508d744](https://github.com/chrisgriffin/design-delta/commit/508d744632ed8fd8ca669d9c44673721d3a0ad2a))
+* **anatomy:** read a non-component-shaped tag value as unresolved ([1a43c0f](https://github.com/chrisgriffin/design-delta/commit/1a43c0f5eefe7e57a9858e1ad99eecb97ce68eb6))
+* **anatomy:** read a tag held in a prop as unresolved ([9d5e1cc](https://github.com/chrisgriffin/design-delta/commit/9d5e1cc5421e158dbd88d2d9c7e902db9bc4f576))
+* **anatomy:** read tag bindings through type-only wrappers and name attributes by namespace ([0e156cb](https://github.com/chrisgriffin/design-delta/commit/0e156cbffda7378bef436c2d302e3bb046c582e0))
+* **anatomy:** read unfollowed and aliased tag bindings, lower-case aria/data on HTML ([8060e3c](https://github.com/chrisgriffin/design-delta/commit/8060e3cfe4a3faac1fc1f6d912de71c155ad02d1))
+* **anatomy:** scope names lexically and keep scaffold notes out of styles ([1388e21](https://github.com/chrisgriffin/design-delta/commit/1388e2114558f8027822996183a1ef44695dafd0))
+* **ci:** grant the evaluator gate checks: read ([3a3ab78](https://github.com/chrisgriffin/design-delta/commit/3a3ab781c00a100311e0d8a68236ad11453c08ea))
+* **ci:** the gate stub names the gate job's five grants ([9db14f4](https://github.com/chrisgriffin/design-delta/commit/9db14f44cc807f1851037fbcdda878d3c145b707))
+* **codegen:** render prop keys that are not binding names as valid Code Connect ([c0c0070](https://github.com/chrisgriffin/design-delta/commit/c0c00708ce5989b020460ca0e89266f2a2944211))
+* **contracts:** resolve the contracts folder from the config's folder ([6450e89](https://github.com/chrisgriffin/design-delta/commit/6450e89286053bef6a9d4c00e8ce6b1851b88dab))
+* **deps:** bump jest to 30.5.2 so no dependency pins glob@7 ([ab10010](https://github.com/chrisgriffin/design-delta/commit/ab10010f374e6bcf1c08babda8b132a641f8e1f7))
+* **deps:** resolve cross-spawn to 7.1.2 to clear the critical dev advisory ([e045662](https://github.com/chrisgriffin/design-delta/commit/e045662b471f9e490dd9b4db88444e6d5c22a6ad))
+* **react:** keep numeric cva keys as numbers and each export's own props type ([3efd107](https://github.com/chrisgriffin/design-delta/commit/3efd107bab8eb6b1bcd52fd6724a4844ccaf7f1b))
+* **scaffold:** write only contracts that validate, and accept real prop names and token ids ([6a212b4](https://github.com/chrisgriffin/design-delta/commit/6a212b4efa3e8b9a0e9955d1aca3ef3d0da0a35d))
+* **sources:** apply the case rule only to the name an importer receives ([d52053f](https://github.com/chrisgriffin/design-delta/commit/d52053faaae4a9f2e8002d5918ba83ffee605b54))
+* **sources:** choose and name a component only by what the module exports ([6c4911b](https://github.com/chrisgriffin/design-delta/commit/6c4911b7939f285707a835bbe5bda6654c393a5c))
+* **sources:** count a partly read style root as unseen and name a tokens walk problem ([79fcdf5](https://github.com/chrisgriffin/design-delta/commit/79fcdf51e348d8468528764256581d95aaa5d8ff))
+* **sources:** find the contracted component and its props in common React shapes ([9799ad6](https://github.com/chrisgriffin/design-delta/commit/9799ad6b2b5f5b9030f3867925bd0dd74e663cc5))
+* **sources:** one CSS tokenizer for strings, url(), comments, at-rules and names ([8663d57](https://github.com/chrisgriffin/design-delta/commit/8663d57447ca612185ee381e370b2a0ac5ffb371))
+* **sources:** read a declaration boundary from the nearest real character ([ba0aaa0](https://github.com/chrisgriffin/design-delta/commit/ba0aaa048ae1d25d2dff90c965d327ddb8731057))
+* **sources:** skip regex literals and concatenated names in a script ([e34a483](https://github.com/chrisgriffin/design-delta/commit/e34a4833891b38d46ce596b09669c3a6e6c61ba1))
+* **sources:** take only the titled component, and agree on it everywhere ([8333b77](https://github.com/chrisgriffin/design-delta/commit/8333b776cc89b347321274cd0881108e65dcd2ed))
+* **sources:** walk once, skip node_modules and dot-directories, and report read failures ([bbe2151](https://github.com/chrisgriffin/design-delta/commit/bbe215146baeb8e908359ba01aab91a7c591a893))
+* **spec:** run the 107 Runnable line through npm test ([1f16eca](https://github.com/chrisgriffin/design-delta/commit/1f16eca8dc4ab3d91c2f2fbaec96389cd7f3fc92))
+* **tiers:** match a tier name's singular when lint.tiers is plural ([c2b16e0](https://github.com/chrisgriffin/design-delta/commit/c2b16e03813dbcbddf2f0a5a8e46e26ec299531a))
+* **tiers:** say a tier name matches with or without one trailing s ([8570805](https://github.com/chrisgriffin/design-delta/commit/857080529d1f4bd6c22ea070ef4357c6b4be7833))
+* **tokens:** compare a bare number on a scale the token or the project fixes ([fb03e36](https://github.com/chrisgriffin/design-delta/commit/fb03e36f8266481b7e80ae60df0e90feca2035c0))
+* **tokens:** exclude only a bad leaf and compare equal values as equal ([687d7cd](https://github.com/chrisgriffin/design-delta/commit/687d7cd8145e2846e06359e08c27ee2588681d0a))
+* **tokens:** fold a $root token's sibling-mode-set alias like a leaf's ([0d8f78c](https://github.com/chrisgriffin/design-delta/commit/0d8f78c7aa40073d1556bbd12ebdb4fc638cbfef))
+* **verify:** fail when the run checked nothing ([31a7a7d](https://github.com/chrisgriffin/design-delta/commit/31a7a7d1b99fd2a755c8e2cbb728346885fac13d))
+* **verify:** keep an absolute reportDir in decide, and skip no extractor on zero files ([cb4c75f](https://github.com/chrisgriffin/design-delta/commit/cb4c75f9669bdf6150166a968e2453e73b7109c7))
+
+### Documentation
+
+* drop predecessor-repo issue numbers from comments, test names and docs ([110543c](https://github.com/chrisgriffin/design-delta/commit/110543c5532de5d151d7ce4d76e5c765c82319f5))
+* name issue-filing.md where CLAUDE.md pointed at the retired conventions doc ([ff740fb](https://github.com/chrisgriffin/design-delta/commit/ff740fbc6e560dde5c3f4f2d5e10cbae90b5c0c8))
+* **readme:** fix skill names, decide routing and the verify note ([d47be48](https://github.com/chrisgriffin/design-delta/commit/d47be48dfc30bf78b107e78b136d67c084ce7218))
+* **readme:** rewrite the README shorter and in plain words ([9264b4c](https://github.com/chrisgriffin/design-delta/commit/9264b4cf246e377f4a014748016f5cffbfaad44f)), closes [#104](https://github.com/chrisgriffin/design-delta/issues/104)
+* reword the predecessor-repo [#117](https://github.com/chrisgriffin/design-delta/issues/117) and [#88](https://github.com/chrisgriffin/design-delta/issues/88) citations the grep missed ([37298d3](https://github.com/chrisgriffin/design-delta/commit/37298d319e80bb2b432c3327210b49fa817cd277))
+* say the README reads a saved design snapshot and new skills need dock again ([154c11b](https://github.com/chrisgriffin/design-delta/commit/154c11b73a5243b23d356435038050244a518fdc))
+* say the workflow stubs call their bodies at develop, not v1 ([992bddb](https://github.com/chrisgriffin/design-delta/commit/992bddbb0fb61fcfae83be79ace83cea21dca1b5))
+* **spec:** code comments, test names and docs cite no issue number from the predecessor repository ([9a516dd](https://github.com/chrisgriffin/design-delta/commit/9a516dd29b3562d4501376405ff1d8eb983e8959))
+* **spec:** give the owner every CLAUDE.md in CODEOWNERS ([a9573c9](https://github.com/chrisgriffin/design-delta/commit/a9573c976ad42abe458e496ded5d48f53e649c17))
+* **spec:** narrow CODEOWNERS to the paths that wait for the owner ([b2f2433](https://github.com/chrisgriffin/design-delta/commit/b2f2433993fab74a0cf9fbb9784759bfa130cee6))
+* **spec:** point CLAUDE.md at the laid docs that hold the conventions rules ([27ae421](https://github.com/chrisgriffin/design-delta/commit/27ae4212a7dc576f9ac1b065dcc18e15f877f479))
+* **spec:** rewrite the README shorter and in plain words ([1fa1696](https://github.com/chrisgriffin/design-delta/commit/1fa1696aab320e2325c15adfe15e0ba89a819582))
+* **spec:** the README says the tool reads a saved snapshot of the design file, and that a skill new in a release needs dock run again ([6b9928d](https://github.com/chrisgriffin/design-delta/commit/6b9928d13ced967b7754fd36b759b33253cf0909))
+* **spec:** The repo installs with no critical npm advisory ([e828cc3](https://github.com/chrisgriffin/design-delta/commit/e828cc3b23cc3b26363ee7a3cac86e4665db6084))
+* **spec:** the workflow-timeouts test checks .yaml files and refuses a non-positive timeout ([d7122a2](https://github.com/chrisgriffin/design-delta/commit/d7122a209f6b4a168a78f347c127b74ddacaa1ca))
+* **spec:** the workflow-timeouts test states only reasons that are true now that the repo ships js-yaml ([de6b690](https://github.com/chrisgriffin/design-delta/commit/de6b690601adad599a26f3d1cba27816a9b776e4))
+* split the README's dock sentence in two ([f642f39](https://github.com/chrisgriffin/design-delta/commit/f642f3923ea0d1145f8a29fcc36957172e14631e))
+
 ## [0.31.0](https://github.com/chrisgriffin/design-delta/compare/v0.30.0...v0.31.0) (2026-12-02)
 
 ### Features

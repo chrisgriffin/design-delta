@@ -48,7 +48,11 @@ The work happens in five layers inside `src/`, and they only ever flow one way:
   **census**: a plain, sorted list of what is there. `src/sources/react/` is the
   framework **adapter** — the module that knows one UI framework's syntax and
   translates it into the neutral census shape. React is the only adapter today,
-  and it is the only place in the repo allowed to say "React" or "JSX".
+  and it is the only place in the repo allowed to say "React" or "JSX". Both
+  stylesheet readers — the selector census (`styles.mjs`) and the
+  custom-property census (`code.mjs`) — read text through
+  `src/sources/css-tokenizer.mjs`, so a brace, a `var(` or a `--name` inside a
+  comment, a string or a `url()` is never mistaken for CSS.
 - `src/providers/` — the design side, by the same trick. A design tool is a
   **provider**: a module behind a five-member interface that censuses that
   tool's components and tokens. `src/providers/figma/` is the only one, and
@@ -72,7 +76,8 @@ the checkers, resolve each finding's severity against the project's config, and
 print the result. `verify` is `audit` composed into a CI gate — it also runs the
 `lint` pass to compute the run's health score, and it exits non-zero on an
 invalid contract, on a finding at or above `--fail-on`'s threshold (`error` by
-default), or on a score below `--fail-below` when that is given. `report` writes
+default), on a score below `--fail-below` when that is given, or on a run that
+checked nothing: no contract loaded, or a configured surface skipped. `report` writes
 the same findings out as markdown, SARIF or a PR comment.
 
 The design side takes an extra step, because the engine has no agent inside it
@@ -126,9 +131,10 @@ being public is what lets CI run with no registry auth.
 
 **The build loop.** Six of the seven workflows in `.github/workflows/` are thin
 stubs that call a reusable workflow in the public
-[chrisgriffin/workflows](https://github.com/chrisgriffin/workflows) repo,
-pinned at its `v1` tag. The seventh, `publish.yml`, runs its own steps: it is
-the manual fallback that publishes the package by hand when
+[chrisgriffin/workflows](https://github.com/chrisgriffin/workflows) repo
+at its `develop` branch, since that repo cuts no releases. The seventh,
+`publish.yml`, runs its own steps: it is the manual fallback that publishes
+the package by hand when
 `create-github-release.yml`'s own publish step failed. This repo carries no
 agent harness of its own and never commits `.agents/`: the build loop that
 runs it lays its role protocols over a checkout at run time. The flow is one
@@ -153,8 +159,7 @@ never hand-bump `version`.
 
 ## Where to look next
 
-- [`README.md`](../README.md) — the model, the subcommand tour and the contract
-  shape; [`CLAUDE.md`](../CLAUDE.md) is the rulebook for working in this repo.
+- [`README.md`](../README.md) — the subcommand tour and the contract shape; [`CLAUDE.md`](../CLAUDE.md) is the rulebook for working in this repo.
 - [`docs/cli.md`](./cli.md) — every subcommand, flag and output in detail.
 - [`docs/rules.md`](./rules.md) and [`docs/deferred-rules.md`](./deferred-rules.md)
   — what the engine checks, and what it deliberately does not.

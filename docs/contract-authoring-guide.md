@@ -161,7 +161,8 @@ overwritten, not reconciled; the one customization that survives is an
 `"authored"` example body. See [who owns a generated
 file](./cli.md#who-owns-a-generated-file) before touching one by hand.
 
-**`props`** — keyed by the CODE prop name. `children` is `type: "slot"`
+**`props`** — keyed by the CODE prop name, `-` and `_` allowed after the
+first character (`aria-label`, `UNSAFE_className`). `children` is `type: "slot"`
 (arbitrary renderable content) and `required: false`; `size` is
 `type: "enum"` with its `values` in code casing — enum matching is exact and
 case-sensitive everywhere in this engine (`Size`/`SM` vs `size`/`sm` is
@@ -483,13 +484,16 @@ variant (`anatomy.$variants.asLink.root.children[1]`). Because a variant
 resolves to the base tree with its own nodes layered over it, `styles` keys
 and `children` references resolve against the **union** of the base and every
 variant's nodes: a node only one branch renders is still a real node, so
-styling it or parenting it is legitimate.
+styling it or parenting it is legitimate, and `styles` bound to such a node
+are compared like any other.
 
 **A variant overrides the base field by field.** A node the variant names
 keeps every field of the base node it does not restate, which is why
 `asLink` above changes `root`'s `element` without repeating the `children`
 list the base declares. A node the variant does not name at all is inherited
-whole.
+whole. To say a branch has none of a base field, restate it empty
+(`"children": []`, `"attributes": {}`); a field with no empty form, such as
+`content`, needs a node of its own name, which is what `scaffold` writes.
 
 **Writing the block turns the check on.** Each rendered branch is matched to
 the shape claiming its root element — the base anatomy, or one of the
@@ -538,6 +542,8 @@ literal already seen, `anatomy` accepts: `text`, `glyph`, `vector`, `slot`,
   drift — and a value the code computes is `review`, never an `error`; a
   spread onto the element makes every declared attribute `review`, since
   anything may arrive through it. A bare boolean attribute is `"true"`.
+  Names are the DOM's (`for`, `tabindex`, `class`), whatever spelling the
+  framework uses for them in code.
 - `presentIf` — the prop name that conditionally renders this node at all.
 - `designLayer` — the design-tool layer name, when it differs from the
   node's own name (tool-neutral naming — v1 named this field after its one
@@ -559,7 +565,8 @@ stylesheet to keep hand-synced with the real one. The full property list:
 Every value is either:
 
 - **A token reference** — `{ "token": "system.radius.full" }`. The dot-path
-  is checked against the project's tokens file; nothing here is pinned to
+  (one or more non-empty segments, so `brand` and `color.text_primary` are
+  both ids) is checked against the project's tokens file; nothing here is pinned to
   any particular namespace (v1 hardcoded `^system\.` and had to patch
   around its own schema at runtime to un-hardcode it — this format never
   repeats that).

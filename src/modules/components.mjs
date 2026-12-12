@@ -975,6 +975,11 @@ export function runComponentsCheck(
       }
 
       if (!codeProp) {
+        // Some arm of the component's props type could not be read (a
+        // third-party type, an unresolvable import), so the prop may be
+        // declared there. Absence is not evidence, and reporting it would turn
+        // "we could not look" into an error (issue #131).
+        if (component.partialProps) continue
         emit("components/prop-missing", {
           side: "code",
           entity: id,

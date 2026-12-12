@@ -88,6 +88,14 @@
           },
           "default": [],
           "description": "Extra directories to scan for CSS custom-property DECLARATIONS, beyond `componentsDir`. Generated token stylesheets normally live outside the component tree (`tokens/css/`, `styles/`), and without them the census sees a var used but never declared and reports `tokens/var-unresolved` at error severity — 49 false errors measured on a real design system, enough to fail `verify` on a healthy project. They are also the build output `tokens/emitted-value-mismatch` reads: each custom property declared there is compared against its token's value. Empty by default: the engine assumes nothing about where a project emits its tokens."
+        },
+        "ignore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Root-relative paths, each a file or a directory, that every directory walk skips: the component, contract, style-root and tokens-directory scans. Added to the two every walk always skips, `node_modules` and any directory whose name starts with `.`. A walk never follows a link to a directory; one under a scan root is reported as `path-not-followed` unless it is listed here. A directory the walk cannot read, a link whose target is missing, and a `paths.*` key that names a file where a directory belongs are each reported as a diagnostic naming the path and the key, and the run goes on."
         }
       }
     },
@@ -257,7 +265,7 @@
             "type": "string",
             "minLength": 1
           },
-          "description": "The project's token TIERS, ordered lowest first. Defaults to [\"primitive\", \"semantic\", \"component\"] (design-delta's ADR-006); a list here replaces the defaults. A token belongs to the tier its id's FIRST dot-segment names (a mode suffix like `system/dark` is matched on the part before the `/`); when the id names none, to the tier named by the outermost folder under `paths.tokensFile` that names one, when that path is a directory. A tier name also matches its plural (`components` for `component`). A token in no tier is skipped by the tier rules. Lower tiers hold raw values and higher tiers alias downward toward them, never upward: `lint/tier-alias-inverted` checks that, and `lint/tier-alias-missing` (a token above the first tier holding a literal) also reads this list, but runs only when `rules` names it. The component tier is the one named `component` or `components`, or the third of a three-name list: `tokens/component-token-unreferenced` reports an unused token in it."
+          "description": "The project's token TIERS, ordered lowest first. Defaults to [\"primitive\", \"semantic\", \"component\"] (design-delta's ADR-006); a list here replaces the defaults. A token belongs to the tier its id's FIRST dot-segment names (a mode suffix like `system/dark` is matched on the part before the `/`); when the id names none, to the tier named by the outermost folder under `paths.tokensFile` that names one, when that path is a directory. A tier name also matches with or without one trailing `s` (`component` and `components` name the same tier, whichever the list holds); no other plural form matches, so `alias` does not name `aliases`; an exact name wins, so a list holding both `brand` and `brands` keeps them apart. A token in no tier is skipped by the tier rules. Lower tiers hold raw values and higher tiers alias downward toward them, never upward: `lint/tier-alias-inverted` checks that, and `lint/tier-alias-missing` (a token above the first tier holding a literal) also reads this list, but runs only when `rules` names it. The component tier is the one named `component` or `components`, or the third of a three-name list: `tokens/component-token-unreferenced` reports an unused token in it."
         },
         "vocabularies": {
           "type": "array",

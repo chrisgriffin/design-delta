@@ -29,6 +29,14 @@ extractJsxComponents }`. The shapes those functions return are documented
 below; the object was shaped against the one adapter that exists, so a
 second adapter gets a vote on the interface when it arrives.
 
+`findComponentFiles(config, { root, fs })` returns `{ dir, files, diagnostics }`
+and discovers files through `src/core/paths.mjs`'s `collectFilesSorted`, the
+one walk every census uses: it skips `node_modules`, dot-directories and
+`paths.ignore`, does not follow a link to a directory, and returns a folder it
+cannot read as a `path-unreadable` diagnostic naming the path and
+`paths.componentsDir` rather than throwing. An adapter never
+writes its own walk.
+
 ## Props census
 
 Feeds `modules/components.mjs`'s prop-parity check. One entry per prop:
@@ -42,15 +50,17 @@ type ∈ boolean | string | number | enum | slot | function | unknown
 - `values` — present only when `type: "enum"`, the canonical values in code
   casing.
 - `type: "slot"` — arbitrary renderable content (React's `ReactNode`, roughly).
+  A claim, made only for a type that says so.
 - `type: "unknown"` — the type could not be resolved (an unresolvable import,
-  a path alias with no tsconfig, …). **Not `"slot"`** — the parity check
-  declines the comparison for an unknown-typed prop rather than inventing a
-  mismatch against whatever the contract declares.
+  a path alias with no tsconfig, …), or it is one the vocabulary has no word
+  for (an object type, `boolean | "indeterminate"`). **Not `"slot"`** — the
+  parity check declines the comparison for an unknown-typed prop rather than
+  inventing a mismatch against whatever the contract declares.
 
 **Per-component envelope** (`extractComponent`):
 
 ```
-{ ok: true,  component: {file, props, name?, namedExport}, diagnostics: [] }
+{ ok: true,  component: {file, props, name?, namedExport, partialProps?}, diagnostics: [] }
 { ok: false, componentConfirmed: true,  component: null, diagnostics: [...] }  // component found, props unreadable
 { ok: false, componentConfirmed: false, component: null, diagnostics: [...] }  // no component here at all
 ```
@@ -59,6 +69,22 @@ type ∈ boolean | string | number | enum | slot | function | unknown
 `namedExport` says whether it is a NAMED export (`export const X`,
 `export function X`) rather than the file's default export — what a
 generated import of the component has to match.
+
+`partialProps: true` says some part of the props type could not be read — a
+third-party or unresolvable type, a mapped type — so a prop missing from
+`props` may still exist. The parity check then never reports a contracted
+prop as missing from code; absence is evidence only when every part was read.
+Present only when true.
+
+**Which component.** A file can export more than one function. Both readers
+take an optional `title` (the whole-set forms a `titles` map, keyed by file
+label) and census the export carrying that name, never simply the first one
+in the file, or else the default export, never another export under another
+name; with no title, the one named after the file. A titled miss is
+`no-component-found`, naming the components the file does export. The CLI
+passes each contract's `title`, keyed by its `sources.code.path`, except for a
+file two contracts name under different titles, which gets none, in `audit`
+and `snapshot` alike.
 
 `componentConfirmed` is the answer to a DIFFERENT question than `ok`: whether
 this file declares an exported component AT ALL, independent of whether its
@@ -100,12 +126,23 @@ element:
 {kind: "unresolved"}
 ```
 
-- `kind: "element"` — a DOM tag (`div`, `button`).
+- `kind: "element"` — a DOM tag (`div`, `button`). A tag the code holds in a
+  local resolves to the element its value names (`const Tag = "h2"`, a
+  polymorphic `as` prop's default, a `const` aliasing a local that names
+  one); a local that may hold an element or a component is `unresolved`,
+  never a component by the local's name. So is a tag bound by `let`, `var`,
+  a parameter, a loop or `catch` variable; only a function or class
+  declaration names a component. A prop
+  with no string default (`({as: Tag})`, `const Tag = props.as`) is whatever
+  the caller passes, so it is `unresolved` too.
 - `kind: "component"` — another component instance, by name.
 - `kind: "expression"` — dynamic content bound to a prop
   (`{props.label}` → `{kind: "expression", prop: "label"}`) — never a name
   filtered out by convention; the parser reads exactly what the JSX
-  interpolates.
+  interpolates. `prop` names the PROP: a local that destructuring renamed
+  (`({label: text}) => {text}`) reports `label`.
+- `kind: "text"` — literal text, as rendered: character references are
+  decoded (`&amp;` → `&`), in text and in attribute strings alike.
 - `kind: "unknown"` — content whose shape the walker declined to interpret
   further (a call expression the walker doesn't special-case, etc.) —
   content-only, doesn't affect the surrounding structure.
@@ -115,7 +152,10 @@ element:
   contents are unknown), and the checker asserts nothing about it. Emit this
   rather than picking a branch.
 
-An `element` node may also carry `attributes` — its DOM attributes by name,
+An `element` node may also carry `attributes` — its DOM attributes by their
+DOM name (`for`, `tabindex`, `class`; never the framework's own spelling;
+lower-cased on an HTML element, `aria-*` and `data-*` included, as the HTML
+DOM records them),
 each a literal string as written (a bare `disabled` is `"true"`), or
 `{unresolved: true}` when the value is computed. A spread onto the element
 (`{...rest}`) sets `attributesResolved: false` on the node: any attribute may
@@ -220,13 +260,20 @@ stated reason.
   follows the same rule.
 - **A missing `typescript` install is reported once, not per file** —
   `skipped: true` on the whole-set envelope, since nothing in the set COULD
-  extract without it (an optional peer dependency, loaded lazily).
+  extract without it (an optional peer dependency, loaded lazily). It is
+  resolved from the project's `root` first, then from the engine's own
+  install; a major outside the engine's peer range is the same skip, with
+  code `typescript-unsupported-version`, and `verify` fails on either.
 
 ## What's still React-specific here, by design
 
-The higher-order-component unwrapping (`forwardRef`/`memo`, and which type
-argument carries the props type for each) lives in
-[`src/sources/react/hoc.mjs`](../src/sources/react/hoc.mjs) — genuinely React
-vocabulary, not part of the adapter CONTRACT above. A second adapter's own
+Finding the component — every way a file exports a function, the wrappers
+around it, and the choice by title — lives in
+[`src/sources/react/find.mjs`](../src/sources/react/find.mjs), the one finder
+both React readers share. The higher-order-component unwrapping it uses
+(`forwardRef`/`memo`/`Object.assign`, and which type argument carries the
+props type for each) lives in
+[`src/sources/react/hoc.mjs`](../src/sources/react/hoc.mjs). Both are
+genuinely React vocabulary, not part of the adapter CONTRACT above. A second adapter's own
 equivalent (Angular has no analog; a web component might) is that adapter's
 own concern, not something this document prescribes.

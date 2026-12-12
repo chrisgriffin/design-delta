@@ -159,8 +159,9 @@ describe("module layering (ADR-001 D4)", () => {
   // name the DEFAULT framework (`code.framework`), and that default cannot
   // come from `sources/`: `ALLOWED.core` is empty, so core imports nothing
   // internal outside itself. The second line is the comment pointing at the
-  // adapter that now owns the non-component file suffixes (#117). Anything
-  // else framework-flavoured in the file is reported like anywhere else.
+  // adapter that now owns the non-component file suffixes (the
+  // framework-adapter change). Anything else framework-flavoured in the file
+  // is reported like anywhere else.
   const FRAMEWORK_ALLOWED = {
     [join("core", "config.mjs")]: new Set([
       'export const DEFAULT_CODE = { framework: "react" }',

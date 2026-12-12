@@ -58,8 +58,20 @@ import { transformCSSValue } from "@terrazzo/token-tools/css"
 
 import { compareEntities } from "../core/findings.mjs"
 import { resolveConventions, resolvePaths } from "../core/config.mjs"
-import { formatList, compareStrings } from "../core/text.mjs"
+import {
+  formatList,
+  compareStrings,
+  parseJson,
+  stripBom,
+} from "../core/text.mjs"
 import { toPosixRelative, collectFilesSorted } from "../core/paths.mjs"
+import {
+  CUSTOM_PROPERTY_SOURCE,
+  continuesIdentifier,
+  hasLineComments,
+  maskCss,
+  maskScriptComments,
+} from "./css-tokenizer.mjs"
 import { censusStylesheetText } from "./styles.mjs"
 
 // The real filesystem, used unless a caller injects one (tests pass a fake
@@ -120,16 +132,43 @@ function collectAliasStrings(value, out) {
 // "." for the default, the mode name otherwise, so a bad alias hidden inside
 // a mode override is named precisely in diagnostics rather than silently
 // missed by only checking the default value.
+// A mode's override is either a token node (`{"$value": …}`) or the bare value
+// itself (`"dark": "{base.ink}"`); the parser resolves both.
 function collectAliasSources(node) {
   const sources = [{ mode: ".", value: node.$value }]
   const modeExt = node.$extensions && node.$extensions.mode
   if (modeExt !== null && typeof modeExt === "object") {
-    for (const [modeName, modeNode] of Object.entries(modeExt)) {
-      if (isTokenNode(modeNode))
-        sources.push({ mode: modeName, value: modeNode.$value })
-    }
+    for (const [modeName, modeNode] of Object.entries(modeExt))
+      sources.push({
+        mode: modeName,
+        value: isTokenNode(modeNode) ? modeNode.$value : modeNode,
+      })
   }
   return sources
+}
+
+// Every token node in `doc`, with its id, a group's `$root` token included:
+// the parser ids it as the group (`color.$root` is `color`), and an alias
+// reaches it as `{color.$root}`.
+function forEachToken(doc, visit) {
+  function walk(node, idParts) {
+    if (node === null || typeof node !== "object" || Array.isArray(node)) return
+    if (isTokenNode(node)) {
+      visit(node, idParts.join("."))
+      return
+    }
+    for (const [key, child] of Object.entries(node)) {
+      if (key === "$root" && idParts.length > 0 && isTokenNode(child))
+        visit(child, idParts.join("."))
+      else if (!key.startsWith("$")) walk(child, [...idParts, key])
+    }
+  }
+  walk(doc, [])
+}
+
+// The token id an alias body names: `{color.$root}` is the token `color`.
+function aliasTokenId(aliasBody) {
+  return aliasBody.endsWith(".$root") ? aliasBody.slice(0, -6) : aliasBody
 }
 
 // Does `{aliasBody}` resolve to a real token in `doc`? Dot-separated path
@@ -320,10 +359,16 @@ function foldSiblingModeAliases(tree, resolutionDoc = tree) {
     if (modeExt !== null && typeof modeExt === "object") {
       let modes = modeExt
       for (const [modeName, modeNode] of Object.entries(modeExt)) {
-        if (!isTokenNode(modeNode)) continue
-        const modeValue = mapAliasStrings(modeNode.$value, rewrite)
-        if (modeValue === modeNode.$value) continue
-        modes = { ...modes, [modeName]: { ...modeNode, $value: modeValue } }
+        const tokenNode = isTokenNode(modeNode)
+        const before = tokenNode ? modeNode.$value : modeNode
+        const modeValue = mapAliasStrings(before, rewrite)
+        if (modeValue === before) continue
+        modes = {
+          ...modes,
+          [modeName]: tokenNode
+            ? { ...modeNode, $value: modeValue }
+            : modeValue,
+        }
       }
       if (modes !== modeExt)
         out = { ...out, $extensions: { ...out.$extensions, mode: modes } }
@@ -339,7 +384,14 @@ function foldSiblingModeAliases(tree, resolutionDoc = tree) {
     const out = {}
     for (const [key, child] of Object.entries(node)) {
       if (key.startsWith("$")) {
-        out[key] = child
+        // A group's `$root` token carries the group's id and is a token the
+        // parser resolves, so its aliases fold on the same terms as any
+        // other token's — `forEachToken` visits it the same way.
+        out[key] =
+          key === "$root" && idParts.length > 0 && isTokenNode(child)
+            ? foldToken(child, idParts.join("."))
+            : child
+        if (out[key] !== child) changed = true
         continue
       }
       out[key] = walk(child, [...idParts, key])
@@ -363,52 +415,122 @@ function foldSiblingModeAliases(tree, resolutionDoc = tree) {
 export function findUnresolvableAliases(doc) {
   const diagnostics = []
 
-  function walk(node, idParts) {
-    if (node === null || typeof node !== "object" || Array.isArray(node)) return
-    if (isTokenNode(node)) {
-      const tokenId = idParts.join(".")
-      for (const { mode, value } of collectAliasSources(node)) {
-        const aliasBodies = []
-        collectAliasStrings(value, aliasBodies)
-        for (const target of aliasBodies) {
-          if (resolvesInDocument(doc, target)) continue
-          const suggestions = suggestAliasTargets(doc, target)
-          const modeNote = mode === "." ? "" : ` (mode "${mode}")`
-          // The suggestions were already computed and were already right —
-          // they just never reached the human-readable message, which stated
-          // the problem accurately and gave no way to act on it (issue #171).
-          // Diagnosing a real instance by hand reproduced exactly what this
-          // array already held.
-          const didYouMean = suggestions.length
-            ? ` — did you mean ${formatList(
-                suggestions.map(c => `"{${c}}"`),
-                "or",
-              )}?`
-            : ""
-          diagnostics.push({
-            code: "unresolvable-alias",
-            tokenId,
-            target,
-            ...(mode === "." ? {} : { mode }),
-            message: `token "${tokenId}"${modeNote} has an alias "{${target}}" that does not resolve to any token in this file${didYouMean}`,
-            ...(suggestions.length ? { suggestions } : {}),
-          })
-        }
+  forEachToken(doc, (node, tokenId) => {
+    for (const { mode, value } of collectAliasSources(node)) {
+      const aliasBodies = []
+      collectAliasStrings(value, aliasBodies)
+      for (const target of aliasBodies) {
+        if (resolvesInDocument(doc, target)) continue
+        const suggestions = suggestAliasTargets(doc, target)
+        const modeNote = mode === "." ? "" : ` (mode "${mode}")`
+        // The suggestions were already computed and were already right —
+        // they just never reached the human-readable message, which stated
+        // the problem accurately and gave no way to act on it (issue #171).
+        // Diagnosing a real instance by hand reproduced exactly what this
+        // array already held.
+        const didYouMean = suggestions.length
+          ? ` — did you mean ${formatList(
+              suggestions.map(c => `"{${c}}"`),
+              "or",
+            )}?`
+          : ""
+        diagnostics.push({
+          code: "unresolvable-alias",
+          tokenId,
+          target,
+          ...(mode === "." ? {} : { mode }),
+          message: `token "${tokenId}"${modeNote} has an alias "{${target}}" that does not resolve to any token in this file${didYouMean}`,
+          ...(suggestions.length ? { suggestions } : {}),
+        })
       }
-      return
     }
-    for (const [key, child] of Object.entries(node)) {
-      if (key.startsWith("$")) continue
-      walk(child, [...idParts, key])
-    }
+  })
+
+  return diagnostics.sort(compareDiagnostics)
+}
+
+/**
+ * The leaves the parser cannot be handed, beyond the pre-scan's own: a token
+ * with no value (`"$value": null`, in its default or a mode), and every token
+ * whose alias reaches an excluded one, to a fixed point (`b → a →
+ * {missing}` excludes `b` with `a`). Each is a diagnostic naming why, so the
+ * census drops only those leaves and parses the rest.
+ *
+ * @param {object} doc the (folded) document the parser is given
+ * @param {string[]} excluded the ids already excluded
+ * @returns {object[]} diagnostics, sorted
+ */
+function findDependentExclusions(doc, excluded) {
+  const diagnostics = []
+  const out = new Set(excluded)
+  const tokens = []
+  forEachToken(doc, (node, tokenId) => tokens.push({ node, tokenId }))
+
+  for (const { node, tokenId } of tokens) {
+    if (out.has(tokenId)) continue
+    const empty = collectAliasSources(node).find(
+      ({ mode, value }) =>
+        value === null || (mode === "." && value === undefined),
+    )
+    if (!empty) continue
+    out.add(tokenId)
+    const modeNote = empty.mode === "." ? "" : ` (mode "${empty.mode}")`
+    diagnostics.push({
+      code: "token-value-missing",
+      tokenId,
+      ...(empty.mode === "." ? {} : { mode: empty.mode }),
+      message: `token "${tokenId}"${modeNote} has no value — excluded from this census`,
+    })
   }
 
-  for (const [key, child] of Object.entries(doc)) {
-    if (key.startsWith("$")) continue
-    walk(child, [key])
+  for (let grew = true; grew;) {
+    grew = false
+    for (const { node, tokenId } of tokens) {
+      if (out.has(tokenId)) continue
+      for (const { mode, value } of collectAliasSources(node)) {
+        const bodies = []
+        collectAliasStrings(value, bodies)
+        const target = bodies.find(body => out.has(aliasTokenId(body)))
+        if (target === undefined) continue
+        out.add(tokenId)
+        grew = true
+        const modeNote = mode === "." ? "" : ` (mode "${mode}")`
+        diagnostics.push({
+          code: "alias-to-excluded-token",
+          tokenId,
+          target,
+          ...(mode === "." ? {} : { mode }),
+          message: `token "${tokenId}"${modeNote} aliases "{${target}}", which is excluded from this census — so it is excluded too`,
+        })
+        break
+      }
+    }
   }
 
   return diagnostics.sort(compareDiagnostics)
+}
+
+/**
+ * Every leaf the census drops before parsing, and why: the judged alias
+ * diagnostics plus `findDependentExclusions`'. Shared by both censuses.
+ *
+ * @returns {{diagnostics: object[], excluded: string[]}}
+ */
+function excludeUnparseable(doc, aliasDiagnostics) {
+  const direct = aliasDiagnostics.map(d => d.tokenId).filter(Boolean)
+  const dependent = findDependentExclusions(doc, direct)
+  return {
+    diagnostics: [...aliasDiagnostics, ...dependent],
+    excluded: [
+      ...new Set([...direct, ...dependent.map(d => d.tokenId)]),
+    ].sort(),
+  }
+}
+
+// A parser error's first line. Its later lines are a code frame, and for a
+// re-serialised source that frame can be the whole document.
+function firstLine(message) {
+  return String(message).split("\n")[0]
 }
 
 // ---------------------------------------------------------------------------
@@ -794,6 +916,7 @@ function judgeAliasesAgainstResolved(
       ...withoutSuggestions(aliasDiagnostics),
       {
         code: "resolved-tokens-file-unreadable",
+        key: "paths.resolvedTokensFile",
         message: `could not read ${resolvedTokensFile}: ${err.message} — alias targets were judged against ${tokensFile} instead`,
       },
     ]
@@ -801,7 +924,7 @@ function judgeAliasesAgainstResolved(
 
   let resolvedDoc
   try {
-    resolvedDoc = JSON.parse(contents)
+    resolvedDoc = parseJson(contents)
   } catch (err) {
     return [
       ...withoutSuggestions(aliasDiagnostics),
@@ -879,6 +1002,16 @@ function omitTokenLeaves(doc, ids) {
     const out = {}
     for (const [key, child] of Object.entries(node)) {
       if (key.startsWith("$")) {
+        // A group's `$root` token carries the group's id.
+        if (
+          key === "$root" &&
+          idParts.length > 0 &&
+          isTokenNode(child) &&
+          drop.has(idParts.join("."))
+        ) {
+          removed++
+          continue
+        }
         out[key] = child
         continue
       }
@@ -924,12 +1057,14 @@ function isDirectory(absPath, fs) {
 function readTokenFile(absPath, label, fs, extra = {}) {
   let raw
   try {
-    raw = fs.readFileSync(absPath, "utf8")
+    // BOM-free, so the text the parser is handed parses too (issue #135).
+    raw = stripBom(fs.readFileSync(absPath, "utf8"))
   } catch (err) {
     return {
       diagnostic: {
         code: "read-error",
-        message: `could not read ${label}: ${err.message}`,
+        key: "paths.tokensFile",
+        message: `could not read ${label} (paths.tokensFile): ${err.message}`,
         ...extra,
       },
     }
@@ -1059,7 +1194,7 @@ function mergeTokenTree(target, src, file, path, owners, diagnostics) {
  * A single file comes back exactly as it was read, so the single-file path
  * hands the parser the same text it always did.
  */
-function loadTokenDocument(tokensFile, { root, fs }) {
+function loadTokenDocument(tokensFile, { root, fs, ignore = [] }) {
   const absPath = isAbsolute(tokensFile) ? tokensFile : join(root, tokensFile)
 
   if (!fs.existsSync(absPath)) {
@@ -1094,8 +1229,25 @@ function loadTokenDocument(tokensFile, { root, fs }) {
     }
   }
 
-  const files = collectFilesSorted(absPath, [".json"], fs)
+  const walkDiagnostics = []
+  const files = collectFilesSorted(absPath, [".json"], fs, {
+    root,
+    ignore,
+    key: "paths.tokensFile",
+    diagnostics: walkDiagnostics,
+  })
   if (files.length === 0) {
+    // A walk problem is why the folder looks empty: name it, not emptiness.
+    if (walkDiagnostics.length > 0) {
+      const [first, ...rest] = sortWalkDiagnostics(walkDiagnostics)
+      return {
+        ok: false,
+        diagnostic: {
+          ...first,
+          message: `no *.json files could be read under ${tokensFile}: ${[first, ...rest].map(d => d.message).join("; ")}`,
+        },
+      }
+    }
     return {
       ok: false,
       diagnostic: {
@@ -1108,7 +1260,7 @@ function loadTokenDocument(tokensFile, { root, fs }) {
   const base = tokensFile.replace(/[\\/]+$/, "")
   const doc = {}
   const owners = new Map()
-  const diagnostics = []
+  const diagnostics = [...walkDiagnostics]
   const sources = []
   for (const abs of files) {
     const file = `${base}/${toPosixRelative(absPath, abs)}`
@@ -1229,7 +1381,11 @@ export async function censusTokens(
     return { ok: false, tokens: [], diagnostics: [diagnostic] }
   }
 
-  const loaded = loadTokenDocument(tokensFile, { root, fs })
+  const loaded = loadTokenDocument(tokensFile, {
+    root,
+    fs,
+    ignore: resolvePaths(config).ignore,
+  })
   if (!loaded.ok) return fail(loaded.diagnostic)
   const { doc } = loaded
 
@@ -1242,17 +1398,19 @@ export async function censusTokens(
   // Judged against the document the PARSER resolves when one is declared —
   // see `judgeAliasesAgainstResolved`, shared with `censusTokenLint` so a
   // second caller cannot inherit the old behaviour by omission (issue #176).
-  const aliasDiagnostics = judgeAliasesAgainstResolved(
-    findUnresolvableAliases(doc),
-    { resolvedTokensFile, tokensFile, root, fs },
-  )
-
   // Only alias diagnostics name a token; the resolved-file ones the helper can
   // append are about the FILE, so they must not contribute an `undefined` leaf
-  // to exclude.
-  const excluded = [
-    ...new Set(aliasDiagnostics.map(d => d.tokenId).filter(Boolean)),
-  ].sort()
+  // to exclude. A leaf whose alias reaches an excluded one, or that has no
+  // value, is dropped with it (#134): either would refuse the whole parse.
+  const { diagnostics: aliasDiagnostics, excluded } = excludeUnparseable(
+    doc,
+    judgeAliasesAgainstResolved(findUnresolvableAliases(doc), {
+      resolvedTokensFile,
+      tokensFile,
+      root,
+      fs,
+    }),
+  )
   if (excluded.length > 0) {
     onProgress?.skip?.(
       "tokens",
@@ -1281,7 +1439,7 @@ export async function censusTokens(
     // alias, etc.) must degrade the same honest way, never throw past here.
     return fail({
       code: "parse-error",
-      message: `@terrazzo/parser could not parse ${tokensFile}: ${err.message}`,
+      message: `@terrazzo/parser could not parse ${tokensFile}: ${firstLine(err.message)}`,
     })
   }
 
@@ -1481,7 +1639,11 @@ export async function censusTokenLint(
     return { ok: true, violations: [], diagnostics: [], delegated: false }
   }
 
-  const loaded = loadTokenDocument(tokensFile, { root, fs: defaultFs })
+  const loaded = loadTokenDocument(tokensFile, {
+    root,
+    fs: defaultFs,
+    ignore: resolvePaths(config).ignore,
+  })
   if (!loaded.ok) return fail(loaded.diagnostic)
   const { doc } = loaded
 
@@ -1497,15 +1659,15 @@ export async function censusTokenLint(
   // (issue #176). Fixing one caller left `lint` emitting the exact suggestion
   // `docs/spikes/terrazzo-fit.md` retracts as build-breaking, on any project
   // that configures lint rules and runs a token prep step.
-  const aliasDiagnostics = judgeAliasesAgainstResolved(
-    findUnresolvableAliases(doc),
-    // No `fs` — this census has no injected seam of its own, so the helper's
-    // default applies rather than inventing a half-honoured one here.
-    { resolvedTokensFile, tokensFile, root },
+  const { diagnostics: aliasDiagnostics, excluded } = excludeUnparseable(
+    doc,
+    judgeAliasesAgainstResolved(
+      findUnresolvableAliases(doc),
+      // No `fs` — this census has no injected seam of its own, so the helper's
+      // default applies rather than inventing a half-honoured one here.
+      { resolvedTokensFile, tokensFile, root },
+    ),
   )
-  const excluded = [
-    ...new Set(aliasDiagnostics.map(d => d.tokenId).filter(Boolean)),
-  ].sort()
   if (excluded.length > 0) {
     onProgress?.skip?.(
       "lint",
@@ -1573,7 +1735,7 @@ export async function censusTokenLint(
   } catch (err) {
     return fail({
       code: "lint-error",
-      message: `@terrazzo/parser could not lint ${tokensFile}: ${err.message}`,
+      message: `@terrazzo/parser could not lint ${tokensFile}: ${firstLine(err.message)}`,
     })
   }
 
@@ -1629,9 +1791,135 @@ function isInterpolatedAt(content, index) {
   return next === "${" || next === "#{"
 }
 
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+// Every custom property name in a file, by the CSS identifier grammar
+// (`css-tokenizer.mjs`), matched against masked text so a name inside a
+// comment (and, in a stylesheet, a string or a `url()`) is never read.
+const NAME_RE = new RegExp(CUSTOM_PROPERTY_SOURCE, "g")
+
+// Index of the nearest non-whitespace character before `index`, or -1.
+function previousNonSpace(text, index) {
+  let j = index - 1
+  while (j >= 0 && /\s/.test(text[j])) j--
+  return j
 }
+
+// True when the character at `index` is the second half of a backslash
+// escape (an odd run of `\` precedes it): in a script string `\n--x` the `n`
+// is a line break, not part of an identifier.
+function escapedAt(text, index) {
+  let run = 0
+  for (let j = index - 1; j >= 0 && text[j] === "\\"; j--) run++
+  return run % 2 === 1
+}
+
+/**
+ * Read one file's custom-property declarations, `var()` usages and other
+ * mentions (issue #133). Pure; exported for direct testing.
+ *
+ * - A STYLESHEET declaration is a name at a declaration boundary (the start
+ *   of the file, or after `{`, `}` or `;`, comments and whitespace aside; in
+ *   SCSS also `(` or `,`, a map key) followed by `:`, or the name a
+ *   `@property` rule registers. `.btn--primary:hover` is a selector.
+ * - A SCRIPT declaration is a quoted object key (`style={{"--x": v}}`, the
+ *   quote after `{` or `,`), a `setProperty("--x", …)` call, or a CSS
+ *   declaration in a string (a name no identifier character precedes, an
+ *   escape like `\n` aside, followed by `:`).
+ * - A usage is a `var(` reference. `fallback: true` marks one with a
+ *   fallback (`var(--x, 8px)`): it still works when nothing declares `--x`.
+ * - Every other occurrence of a name is a mention (`gap-(--x)`,
+ *   `getPropertyValue("--x")`): it references the var without being a
+ *   `var()` usage.
+ *
+ * A name composed at runtime (`--x-${slot}`, `--x-#{$n}`, or in a script
+ * `"--x-" + slot`) is skipped: the text holds only its prefix (issue #127).
+ *
+ * @param {string} content the file's text
+ * @param {{script: boolean, lineComments: boolean}} kind
+ * @returns {Array<{name: string, kind: "declarations"|"usages"|"mentions", index: number, fallback?: true}>}
+ */
+export function scanCustomProperties(content, { script, lineComments }) {
+  const text = script
+    ? maskScriptComments(content)
+    : maskCss(content, { lineComments }).masked
+  const found = []
+  for (const m of text.matchAll(NAME_RE)) {
+    const index = m.index
+    const end = index + m[0].length
+    if (
+      continuesIdentifier(text, index) &&
+      !(script && escapedAt(text, index - 1))
+    )
+      continue
+    if (isInterpolatedAt(text, end)) continue
+    // A script name whose string closes and is concatenated
+    // (`"--x-" + tone`, `"var(--x-" + n + ")"`) is composed at runtime too:
+    // the text holds only its prefix, whatever reads it.
+    if (script && /^['"`]\s*\+/.test(text.slice(end, end + 200))) continue
+    const name = content.slice(index, end)
+    // What sits next to the name, measured from the nearest non-space
+    // character rather than a fixed distance: a masked comment is spaces, so
+    // any fixed window can hold nothing else.
+    const prevIndex = previousNonSpace(text, index)
+    const prev = prevIndex < 0 ? "" : text[prevIndex]
+    const before = text.slice(Math.max(0, prevIndex - 199), index)
+    const after = text.slice(end, end + 200)
+    let kind = "mentions"
+    let fallback = false
+    if (/(?<![A-Za-z0-9_-])var\(\s*$/i.test(before)) {
+      kind = "usages"
+      fallback = /^\s*,/.test(after)
+    } else if (script) {
+      const quote = text[index - 1]
+      const quoted = /['"`]/.test(quote) && after.startsWith(quote)
+      if (quoted) {
+        // A quoted key is a declaration only in an object-key position: a
+        // ternary branch (`a ? "--x" : y`) or a `case "--x":` is a mention.
+        const keyPosition = "{,".includes(
+          text[previousNonSpace(text, index - 1)],
+        )
+        if (
+          (keyPosition && /^.\s*:/.test(after)) ||
+          /setProperty\(\s*['"`]$/.test(before)
+        )
+          kind = "declarations"
+      } else if (/^\s*:(?!:)/.test(after)) kind = "declarations"
+    } else if (
+      /^\s*:/.test(after) &&
+      (prev === "" ||
+        "{};".includes(prev) ||
+        // An SCSS map key (`$m: (--x: 1, --y: 2)`), emitted by `@each`.
+        (lineComments && "(,".includes(prev)))
+    )
+      kind = "declarations"
+    else if (/@property\s+$/i.test(before)) kind = "declarations"
+    found.push(
+      fallback ? { name, kind, index, fallback } : { name, kind, index },
+    )
+  }
+  return found
+}
+
+// A file a walk found, read as text; `null`, with a `read-error` diagnostic
+// naming the file and the config key, when it cannot be (issue #135).
+function readScannedFile(fileAbs, key, root, fs, diagnostics) {
+  try {
+    return fs.readFileSync(fileAbs, "utf8")
+  } catch (err) {
+    const file = toPosixRelative(root, fileAbs)
+    diagnostics.push({
+      code: "read-error",
+      file,
+      key,
+      message: `could not read ${file} (under ${key}): ${err.message}`,
+    })
+    return null
+  }
+}
+
+const sortWalkDiagnostics = list =>
+  [...list].sort(
+    (a, b) => compareStrings(a.file, b.file) || compareStrings(a.code, b.code),
+  )
 
 function lineOf(content, index) {
   return content.slice(0, index).split("\n").length
@@ -1663,8 +1951,10 @@ function sortOccurrences(list) {
  *   this module only ever applies the answer (`cli/commands/audit.mjs` passes
  *   the `--staged` scope, issue #220).
  * @returns {{ok: boolean, vars: object[], emitted: object[], missingStyleRoots: string[], diagnostics: object[]}}
- *   `vars` is sorted by name; each entry's `declarations`/`usages` are
- *   sorted by file then line. `emitted` is every custom-property declaration
+ *   `vars` is sorted by name; each entry's `declarations`/`usages`/
+ *   `mentions` are sorted by file then line, as `scanCustomProperties`
+ *   reads them: a usage with a fallback carries `fallback: true`, and a
+ *   mention is any other occurrence of the name. `emitted` is every custom-property declaration
  *   in a stylesheet under `paths.styleRoots` ONLY, as `{name, value, file,
  *   selector}` sorted by file, selector, then name — the build's output,
  *   which `tokens/emitted-value-mismatch` compares against the tokens (issue
@@ -1672,15 +1962,17 @@ function sortOccurrences(list) {
  *   (`censusStylesheetText`'s rule: an `@media` override never displaces
  *   it), and every `--*` name is kept, not only prefixed ones, so a
  *   `var()` reference into another namespace can still be followed.
- *   `missingStyleRoots` lists each configured `paths.styleRoots` entry not
- *   on disk, as configured.
+ *   `missingStyleRoots` lists each configured `paths.styleRoots` entry the
+ *   census could not fully see, as configured: not on disk, a file, or with a
+ *   subfolder, link or stylesheet under it that could not be read.
  */
 export function censusCssVars(
   config,
   { root = process.cwd(), fs = defaultFs, onProgress, include } = {},
 ) {
-  const { componentsDir, styleRoots } = resolvePaths(config)
+  const { componentsDir, styleRoots, ignore } = resolvePaths(config)
   const { cssVarPrefix } = resolveConventions(config)
+  const diagnostics = []
   // Config-driven roots. `componentsDir` is where vars are USED; `styleRoots`
   // is where a project emits its generated token stylesheets, which normally
   // sit outside the component tree.
@@ -1695,9 +1987,16 @@ export function censusCssVars(
   // means the census cannot see the stylesheet it was pointed at.
   // `tokens/token-unemitted` reads this and stays silent rather than calling
   // every unused token unemitted (issue #562).
-  const missingStyleRoots = (styleRoots || []).filter(
-    styleRoot =>
-      !fs.existsSync(isAbsolute(styleRoot) ? styleRoot : join(root, styleRoot)),
+  // A root that names a file is as unseen as a missing one (issue #135): the
+  // walk reports it and reads nothing under it.
+  // So is a root the census saw only part of: a subfolder or a link it could
+  // not read, or a stylesheet that failed to read, means its declarations are
+  // missing from the census, and every var it emits would look unresolved.
+  const unseenStyleRoots = new Set(
+    (styleRoots || []).filter(styleRoot => {
+      const abs = isAbsolute(styleRoot) ? styleRoot : join(root, styleRoot)
+      return !fs.existsSync(abs) || (fs.statSync && !isDirectory(abs, fs))
+    }),
   )
 
   onProgress?.start?.(
@@ -1705,46 +2004,61 @@ export function censusCssVars(
     `scanning for "${cssVarPrefix}*" custom properties`,
   )
 
-  const escapedPrefix = escapeRegExp(cssVarPrefix)
-  const declRe = new RegExp(`(${escapedPrefix}[a-zA-Z0-9-]+)\\s*:`, "g")
-  const usageRe = new RegExp(`var\\(\\s*(${escapedPrefix}[a-zA-Z0-9-]+)`, "g")
-
   const byName = new Map()
-  function record(name, kind, file, line) {
+  function record(name, kind, file, line, fallback) {
     if (!byName.has(name))
-      byName.set(name, { name, declarations: [], usages: [] })
-    byName.get(name)[kind].push({ file, line })
+      byName.set(name, { name, declarations: [], usages: [], mentions: [] })
+    const occurrence = fallback
+      ? { file, line, fallback: true }
+      : { file, line }
+    byName.get(name)[kind].push(occurrence)
   }
 
-  for (const scanRoot of scanRoots) {
+  // Read once: the emitted pass below re-reads the style files under
+  // `styleRoots`, and a file that failed is reported once.
+  const contents = new Map()
+  scanRoots.forEach((scanRoot, index) => {
+    const key = index === 0 ? "paths.componentsDir" : "paths.styleRoots"
     const dirAbs = isAbsolute(scanRoot) ? scanRoot : join(root, scanRoot)
-    for (const fileAbs of collectFilesSorted(
-      dirAbs,
-      DEFAULT_SCAN_EXTENSIONS,
-      fs,
-    )) {
+    const walkDiagnostics = []
+    const files = collectFilesSorted(dirAbs, DEFAULT_SCAN_EXTENSIONS, fs, {
+      root,
+      ignore,
+      key,
+      diagnostics: walkDiagnostics,
+    })
+    diagnostics.push(...walkDiagnostics)
+    if (index > 0 && walkDiagnostics.length > 0) unseenStyleRoots.add(scanRoot)
+    for (const fileAbs of files) {
       if (include && !include(fileAbs)) continue
-      const content = fs.readFileSync(fileAbs, "utf8")
+      if (!contents.has(fileAbs))
+        contents.set(
+          fileAbs,
+          readScannedFile(fileAbs, key, root, fs, diagnostics),
+        )
+      const content = contents.get(fileAbs)
+      if (content === null) {
+        if (index > 0) unseenStyleRoots.add(scanRoot)
+        continue
+      }
       const fileRel = toPosixRelative(root, fileAbs)
-      for (const m of content.matchAll(declRe))
-        record(m[1], "declarations", fileRel, lineOf(content, m.index))
-      for (const m of content.matchAll(usageRe)) {
-        // A DYNAMICALLY COMPOSED name is not a var reference this scanner can
-        // resolve, and recording the truncated prefix asserts a var nobody
-        // wrote. `var(--system-color-fg-${slot}-default)` matches as far as
-        // the `$` and yields `--system-color-fg-`, which nothing declares
-        // because nothing could — one false `tokens/var-unresolved` at ERROR
-        // severity, enough on its own to fail `verify` on a healthy project
-        // (issue #127). v1's linter skipped these too; the rewrite lost it.
-        //
-        // Matched on the INTERPOLATION SYNTAX (`${…}` in JS/TS, `#{…}` in
-        // SCSS), never on "the name ends in a dash" — a genuinely malformed
-        // literal in a stylesheet must still be caught.
-        if (isInterpolatedAt(content, m.index + m[0].length)) continue
-        record(m[1], "usages", fileRel, lineOf(content, m.index))
+      const script = !STYLE_EXTENSIONS.some(ext => fileAbs.endsWith(ext))
+      for (const occurrence of scanCustomProperties(content, {
+        script,
+        lineComments: hasLineComments(fileAbs),
+      })) {
+        const { name } = occurrence
+        if (!name.startsWith(cssVarPrefix) || name === cssVarPrefix) continue
+        record(
+          name,
+          occurrence.kind,
+          fileRel,
+          lineOf(content, occurrence.index),
+          occurrence.fallback,
+        )
       }
     }
-  }
+  })
 
   // The build's output, read as values rather than names: style files under
   // `styleRoots` only. A `componentsDir` declaration is a component's own
@@ -1752,12 +2066,18 @@ export function censusCssVars(
   const emitted = []
   for (const styleRoot of styleRoots || []) {
     const dirAbs = isAbsolute(styleRoot) ? styleRoot : join(root, styleRoot)
-    for (const fileAbs of collectFilesSorted(dirAbs, STYLE_EXTENSIONS, fs)) {
+    // Its walk problems were reported by the pass above, over the same root.
+    for (const fileAbs of collectFilesSorted(dirAbs, STYLE_EXTENSIONS, fs, {
+      root,
+      ignore,
+    })) {
       if (include && !include(fileAbs)) continue
+      const content = contents.get(fileAbs)
+      if (content == null) continue
       const file = toPosixRelative(root, fileAbs)
-      for (const { selector, declarations } of censusStylesheetText(
-        fs.readFileSync(fileAbs, "utf8"),
-      ))
+      for (const { selector, declarations } of censusStylesheetText(content, {
+        lineComments: hasLineComments(fileAbs),
+      }))
         for (const decl of declarations)
           if (decl.property.startsWith("--"))
             emitted.push({
@@ -1780,11 +2100,20 @@ export function censusCssVars(
       name: entry.name,
       declarations: sortOccurrences(entry.declarations),
       usages: sortOccurrences(entry.usages),
+      mentions: sortOccurrences(entry.mentions),
     }))
     .sort((a, b) => compareStrings(a.name, b.name))
 
   onProgress?.done?.("css-vars", `${vars.length} var(s)`)
-  return { ok: true, vars, emitted, missingStyleRoots, diagnostics: [] }
+  return {
+    ok: true,
+    vars,
+    emitted,
+    missingStyleRoots: (styleRoots || []).filter(styleRoot =>
+      unseenStyleRoots.has(styleRoot),
+    ),
+    diagnostics: sortWalkDiagnostics(diagnostics),
+  }
 }
 
 /**
@@ -1808,18 +2137,25 @@ export function censusCssVars(
  */
 export function findStyleFiles(
   config,
-  { root = process.cwd(), fs = defaultFs } = {},
+  { root = process.cwd(), fs = defaultFs, diagnostics = [] } = {},
 ) {
-  const { componentsDir, styleRoots } = resolvePaths(config)
+  const { componentsDir, styleRoots, ignore } = resolvePaths(config)
   const { stylesSuffix } = resolveConventions(config)
   if (!stylesSuffix) return []
 
   const scanRoots = [componentsDir, ...(styleRoots || [])]
   const files = []
-  for (const scanRoot of scanRoots) {
+  scanRoots.forEach((scanRoot, index) => {
     const dirAbs = isAbsolute(scanRoot) ? scanRoot : join(root, scanRoot)
-    files.push(...collectFilesSorted(dirAbs, [stylesSuffix], fs))
-  }
+    files.push(
+      ...collectFilesSorted(dirAbs, [stylesSuffix], fs, {
+        root,
+        ignore,
+        key: index === 0 ? "paths.componentsDir" : "paths.styleRoots",
+        diagnostics,
+      }),
+    )
+  })
   return [...new Set(files)].sort(compareStrings)
 }
 
@@ -1893,6 +2229,16 @@ const RESOLVE_SUFFIXES = [
   "/index.js",
 ]
 
+// A stat that fails (a permission, a link that went away between the two
+// calls) is "not a file": the import resolves to nothing rather than crashing.
+function isFile(absPath, fs) {
+  try {
+    return fs.statSync(absPath).isFile()
+  } catch {
+    return false
+  }
+}
+
 function resolveRelativeImport(fromFileAbs, specifier, fs) {
   const base = resolve(dirname(fromFileAbs), specifier)
   for (const suffix of RESOLVE_SUFFIXES) {
@@ -1901,8 +2247,7 @@ function resolveRelativeImport(fromFileAbs, specifier, fs) {
     // the `icon/` directory itself would win over `icon/index.tsx` and the
     // census would then record a usage for a path nothing ever emits as a
     // component file (issue #223's own test caught this).
-    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile())
-      return candidate
+    if (fs.existsSync(candidate) && isFile(candidate, fs)) return candidate
   }
   return null
 }
@@ -1931,10 +2276,12 @@ export function censusComponentUsage(
   config,
   { root = process.cwd(), fs = defaultFs, onProgress } = {},
 ) {
-  const { componentsDir } = resolvePaths(config)
+  const { componentsDir, ignore } = resolvePaths(config)
   const dirAbs = isAbsolute(componentsDir)
     ? componentsDir
     : join(root, componentsDir)
+  const diagnostics = []
+  const key = "paths.componentsDir"
 
   onProgress?.start?.(
     "component-usage",
@@ -1958,8 +2305,10 @@ export function censusComponentUsage(
     dirAbs,
     DEFAULT_SCAN_EXTENSIONS,
     fs,
+    { root, ignore, key, diagnostics },
   )) {
-    const content = fs.readFileSync(fileAbs, "utf8")
+    const content = readScannedFile(fileAbs, key, root, fs, diagnostics)
+    if (content === null) continue
     const fileRel = toPosixRelative(root, fileAbs)
     for (const m of content.matchAll(RELATIVE_IMPORT_RE))
       recordUsage(fileAbs, fileRel, content, m[1], m.index)
@@ -1972,5 +2321,5 @@ export function censusComponentUsage(
     .sort((a, b) => compareStrings(a.file, b.file))
 
   onProgress?.done?.("component-usage", `${usages.length} file(s) referenced`)
-  return { ok: true, usages, diagnostics: [] }
+  return { ok: true, usages, diagnostics: sortWalkDiagnostics(diagnostics) }
 }

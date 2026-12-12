@@ -47,6 +47,7 @@ const CODE_SURFACES = new Set(["components", "styles", "anatomy"])
  */
 export const PILE_RULES = {
   "tokens/var-unresolved": "code",
+  "tokens/var-fallback-only": "code",
 
   "coverage/contract-only": "contract",
   "coverage/uncontracted-component": "contract",
