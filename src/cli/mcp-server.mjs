@@ -33,7 +33,15 @@
  * same answer.
  */
 
-import { resolveConfig, resolveConventions } from "../core/config.mjs"
+import { existsSync, readFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+
+import {
+  DEFAULT_CONFIG_PATH,
+  resolveConfig,
+  resolveConventions,
+  resolveRunConfig,
+} from "../core/config.mjs"
 import { compareEntities, SEVERITIES, SURFACES } from "../core/findings.mjs"
 import { resolveRuleConfig } from "../core/rules.mjs"
 import { CONTRACT_SCHEMA_VERSION, loadContracts } from "../spec/contracts.mjs"
@@ -51,8 +59,63 @@ import { buildFullRuleRegistry } from "./rule-registry.mjs"
 const PROTOCOL_VERSION = "2024-11-05"
 
 // JSON-RPC error codes this server uses.
+const INVALID_REQUEST = -32600
 const METHOD_NOT_FOUND = -32601
 const INVALID_PARAMS = -32602
+
+// Every list a tool returns is paged (issue #140): an unpaged answer on a
+// large project ran past a megabyte. `limit` defaults to DEFAULT_LIMIT and
+// never exceeds MAX_LIMIT; `cursor` is the `nextCursor` of the page before.
+const DEFAULT_LIMIT = 100
+const MAX_LIMIT = 1000
+const PAGE_PROPERTIES = {
+  limit: { type: "integer", minimum: 1, maximum: MAX_LIMIT },
+  cursor: { type: "string" },
+}
+
+/**
+ * Read `limit` and `cursor` from a call's arguments. Returns `{error}` for a
+ * value that is not a page, else `{offset, limit}`.
+ */
+function pageArgs({ limit, cursor } = {}) {
+  if (
+    limit !== undefined &&
+    !(Number.isInteger(limit) && limit >= 1 && limit <= MAX_LIMIT)
+  )
+    return {
+      error: `\`limit\` must be an integer from 1 to ${MAX_LIMIT}`,
+    }
+  if (cursor !== undefined && !/^(0|[1-9][0-9]*)$/.test(String(cursor)))
+    return {
+      error: `\`cursor\` must be the \`nextCursor\` of an earlier page`,
+    }
+  return {
+    offset: cursor === undefined ? 0 : Number(cursor),
+    limit: limit ?? DEFAULT_LIMIT,
+  }
+}
+
+/** One page of `items`: the slice, the total, and where the next page starts. */
+function paged(key, items, { offset, limit }) {
+  const end = offset + limit
+  return {
+    [key]: items.slice(offset, end),
+    total: items.length,
+    limit,
+    ...(end < items.length ? { nextCursor: String(end) } : {}),
+  }
+}
+
+/**
+ * The config a call answers from (issue #140): read from disk on every call,
+ * so an edit mid-session reaches every tool at once. No config file is an
+ * error naming the file looked for, never an empty project served as one.
+ */
+function resolveMcpConfig(configPath) {
+  const path = configPath ?? DEFAULT_CONFIG_PATH
+  if (!existsSync(path)) return { error: `no config at ${resolve(path)}` }
+  return resolveRunConfig(path)
+}
 
 const STOPWORDS = new Set(
   "a an and are as at be by for from how i in is it my of on or that the this to use used using want what when which with".split(
@@ -94,13 +157,17 @@ export const TOOLS = [
   {
     name: "list_components",
     description:
-      "Every contracted component, with enough to choose between them: id, title, description, status, and intent (when authored). Read live from the project's contracts.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: true },
+      "Every contracted component, with enough to choose between them: id, title, description, status, and intent (when authored), plus every contract that fails to load under `invalidContracts`, with its file and diagnostics. Read live from the project's contracts. Paged by `limit` and `cursor`.",
+    inputSchema: {
+      type: "object",
+      properties: { ...PAGE_PROPERTIES },
+      additionalProperties: true,
+    },
   },
   {
     name: "get_contract",
     description:
-      "One component's full contract by id — props, anatomy, token bindings, intent. Fails plainly when no contract has that id.",
+      "One component's full contract by id — props, anatomy, token bindings, intent. A contract that fails to load is an error carrying its file and diagnostics; no contract with that id fails plainly.",
     inputSchema: {
       type: "object",
       required: ["id"],
@@ -111,39 +178,39 @@ export const TOOLS = [
   {
     name: "find_component",
     description:
-      "Find components from a plain description of what you are building. Deterministic word overlap over id, title, description and intent; says clearly when nothing fits rather than returning the closest thing.",
+      "Find components from a plain description of what you are building. Deterministic word overlap over id, title, description and intent; says clearly when nothing fits rather than returning the closest thing. Paged by `limit` and `cursor`.",
     inputSchema: {
       type: "object",
       required: ["description"],
-      properties: { description: { type: "string" } },
+      properties: { description: { type: "string" }, ...PAGE_PROPERTIES },
       additionalProperties: true,
     },
   },
   {
     name: "list_tokens",
     description:
-      "The project's design tokens (DTCG), optionally under an id prefix such as `system.color`: id, $type, resolved CSS value, alias target.",
+      "The project's design tokens (DTCG), optionally under an id prefix such as `system.color`: id, $type, resolved CSS value, alias target. Paged by `limit` and `cursor`.",
     inputSchema: {
       type: "object",
-      properties: { prefix: { type: "string" } },
+      properties: { prefix: { type: "string" }, ...PAGE_PROPERTIES },
       additionalProperties: true,
     },
   },
   {
     name: "find_token",
     description:
-      "Which token applies to a use, from a plain description (`background of a primary button`, `spacing between list items`). Deterministic word overlap over token ids; says clearly when nothing fits.",
+      "Which token applies to a use, from a plain description (`background of a primary button`, `spacing between list items`). Deterministic word overlap over token ids; says clearly when nothing fits. Paged by `limit` and `cursor`.",
     inputSchema: {
       type: "object",
       required: ["use"],
-      properties: { use: { type: "string" } },
+      properties: { use: { type: "string" }, ...PAGE_PROPERTIES },
       additionalProperties: true,
     },
   },
   {
     name: "get_coverage",
     description:
-      "Coverage counts and one row per component: whether it has a contract, is a draft, declares a design source, and whether its design-to-code binding file is present, missing, stale or not applicable. Read from the same audit `map` runs; a count is null when the check behind it did not run, never 0. `missing` narrows the rows to one gap.",
+      "Coverage counts and one row per component: whether it has a contract, is a draft, declares a design source, and whether its design-to-code binding file is present, missing, stale or not applicable. Read from the same audit `map` runs; a count is null when the check behind it did not run, never 0. `missing` narrows the rows to one gap. The rows are paged by `limit` and `cursor`.",
     inputSchema: {
       type: "object",
       properties: {
@@ -151,6 +218,7 @@ export const TOOLS = [
           type: "string",
           enum: COVERAGE_GAPS,
         },
+        ...PAGE_PROPERTIES,
       },
       additionalProperties: true,
     },
@@ -158,7 +226,7 @@ export const TOOLS = [
   {
     name: "get_findings",
     description:
-      "The drift findings `audit` and `lint` report, filtered by exact `entity`, `ruleId`, `severity` or `surface`. An unknown rule id, severity or surface is an error naming the valid ones, never an empty list. Exempted findings matching the same filter come back under `decided`, each with its `decision` (kind, reason, issue); they are not counted in `count`.",
+      "The drift findings `audit` and `lint` report, filtered by exact `entity`, `ruleId`, `severity` or `surface`. An unknown rule id, severity or surface is an error naming the valid ones, never an empty list. Exempted findings matching the same filter come back under `decided`, each with its `decision` (kind, reason, issue); they are not counted in `count`. `findings` and `decided` are paged together by `limit` and `cursor`.",
     inputSchema: {
       type: "object",
       properties: {
@@ -166,6 +234,7 @@ export const TOOLS = [
         ruleId: { type: "string" },
         severity: { type: "string", enum: SEVERITIES },
         surface: { type: "string", enum: SURFACES },
+        ...PAGE_PROPERTIES,
       },
       additionalProperties: true,
     },
@@ -190,16 +259,23 @@ export const TOOLS = [
   {
     name: "query_raw_values",
     description:
-      "Every literal CSS declaration in the scanned stylesheets, and whether a token carries that exact value, as `design-delta query raw-values` reports it — the candidates to replace with a token.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: true },
+      "Every literal CSS declaration in the scanned stylesheets, and whether a token carries that exact value, as `design-delta query raw-values` reports it — the candidates to replace with a token. Paged by `limit` and `cursor`.",
+    inputSchema: {
+      type: "object",
+      properties: { ...PAGE_PROPERTIES },
+      additionalProperties: true,
+    },
   },
   {
     name: "list_rules",
     description:
-      "Every rule the engine can report, optionally under one `surface`: id, surface, description, default severity, and the severity this project's config resolves it to.",
+      "Every rule the engine can report, optionally under one `surface`: id, surface, description, default severity, and the severity this project's config resolves it to. Paged by `limit` and `cursor`.",
     inputSchema: {
       type: "object",
-      properties: { surface: { type: "string", enum: SURFACES } },
+      properties: {
+        surface: { type: "string", enum: SURFACES },
+        ...PAGE_PROPERTIES,
+      },
       additionalProperties: true,
     },
   },
@@ -207,19 +283,26 @@ export const TOOLS = [
 
 /**
  * @param {object} options
- * @param {object} options.config the project's (raw) config
- * @param {string} options.root the project root every path resolves against
+ * @param {object} [options.config] a fixed (raw) config to answer from, with
+ *   `root`. Omitted — as `design-delta mcp` omits it — the config is resolved
+ *   from `globalOpts.config` (or `design-delta.json`) on every call.
+ * @param {string} [options.root] the project root every path resolves against
  * @param {string} options.packageVersion this package's version
  * @param {object} [options.globalOpts] the run's global flags — `--config`
- *   reaches the `audit` that `get_coverage` runs
+ *   reaches the commands the delegating tools run, and the per-call config
  * @returns {{handle: (message: object) => Promise<object|null>, version: object}}
  */
 export function createMcpServer({
-  config,
-  root,
+  config: fixedConfig,
+  root: fixedRoot,
   packageVersion,
   globalOpts = {},
 }) {
+  const loadConfig =
+    fixedConfig === undefined
+      ? () => resolveMcpConfig(globalOpts.config)
+      : () => ({ config: fixedConfig, root: fixedRoot })
+
   const version = {
     package: packageVersion,
     contractSchema: CONTRACT_SCHEMA_VERSION,
@@ -238,17 +321,41 @@ export function createMcpServer({
     return `this server reflects package ${version.package} / contract schema v${version.contractSchema}; a request for ${JSON.stringify(asked)} cannot be answered from it`
   }
 
-  function contractsNow() {
+  // Every contract that failed to load, one entry per file with all of its
+  // diagnostics (issue #140): an invalid contract is reported as invalid,
+  // never as missing. The id comes from a diagnostic that names it, else
+  // from the file's own `id` when the JSON parses at all.
+  function invalidContracts(diagnostics, root) {
+    const byFile = new Map()
+    for (const diagnostic of diagnostics) {
+      const file = diagnostic.file ?? null
+      if (!byFile.has(file)) byFile.set(file, [])
+      byFile.get(file).push(diagnostic)
+    }
+    return [...byFile].map(([file, list]) => {
+      let id = list.find(d => typeof d.contractId === "string")?.contractId
+      if (id === undefined && file) {
+        try {
+          const parsed = JSON.parse(readFileSync(join(root, file), "utf8"))
+          if (typeof parsed?.id === "string") id = parsed.id
+        } catch {
+          // unreadable or not JSON: the diagnostics already say so
+        }
+      }
+      return { file, ...(id !== undefined ? { id } : {}), diagnostics: list }
+    })
+  }
+
+  function contractsNow({ config, root }) {
     const { contracts, diagnostics } = loadContracts(config, { root })
     return {
       contracts: [...contracts].sort((a, b) => compareEntities(a.id, b.id)),
-      diagnostics,
+      invalid: invalidContracts(diagnostics, root),
     }
   }
 
-  async function tokensNow() {
-    const census = await censusTokens(config, { root })
-    return census
+  function tokensNow({ config, root }) {
+    return censusTokens(config, { root })
   }
 
   // One existing command, run in-process with `--json` (issue #513): the
@@ -275,37 +382,60 @@ export function createMcpServer({
   }
 
   const tools = {
-    async list_components() {
-      const { contracts, diagnostics } = contractsNow()
+    async list_components(args, ctx) {
+      const page = pageArgs(args)
+      if (page.error) return page
+      const { contracts, invalid } = contractsNow(ctx)
       return {
-        components: contracts.map(({ id, contract }) => ({
-          id,
-          title: contract.title,
-          status: contract.status || "published",
-          description: contract.description,
-          intent: contract.intent,
-          props: Object.keys(contract.props || {}).sort(compareEntities),
-        })),
-        invalidContracts: diagnostics.length,
+        ...paged(
+          "components",
+          contracts.map(({ id, contract }) => ({
+            id,
+            title: contract.title,
+            status: contract.status || "published",
+            description: contract.description,
+            intent: contract.intent,
+            props: Object.keys(contract.props || {}).sort(compareEntities),
+          })),
+          page,
+        ),
+        invalidContracts: invalid,
       }
     },
-    async get_contract({ id }) {
+    async get_contract({ id }, ctx) {
       if (typeof id !== "string" || id.length === 0)
         return { error: "get_contract needs a non-empty string `id`" }
-      const { contracts } = contractsNow()
+      const { contracts, invalid } = contractsNow(ctx)
       const entry = contracts.find(candidate => candidate.id === id)
-      if (!entry)
+      if (!entry) {
+        const broken = invalid.find(candidate => candidate.id === id)
+        if (broken)
+          return {
+            error: `contract "${id}" is invalid: ${broken.diagnostics.length} diagnostic(s) in ${broken.file}`,
+            id,
+            file: broken.file,
+            diagnostics: broken.diagnostics,
+          }
         return {
           error: `no contract with id "${id}"`,
           nothingFits: true,
           knownIds: contracts.map(candidate => candidate.id),
+          ...(invalid.length > 0
+            ? {
+                invalidContracts: invalid.map(({ file, id }) => ({ file, id })),
+              }
+            : {}),
         }
+      }
       return { id, file: entry.file, contract: entry.contract }
     },
-    async find_component({ description }) {
+    async find_component(args, ctx) {
+      const { description } = args
       if (typeof description !== "string")
         return { error: "find_component needs a string `description`" }
-      const { contracts } = contractsNow()
+      const page = pageArgs(args)
+      if (page.error) return page
+      const { contracts } = contractsNow(ctx)
       const { wanted, ranked } = rank(
         description,
         contracts.map(({ id, contract }) => ({
@@ -330,8 +460,9 @@ export function createMcpServer({
               ? "the description has no searchable words"
               : `no contract mentions any of: ${[...wanted].join(", ")}`,
         }
-      return {
-        matches: ranked.map(({ entity, contract, score, hits }) => ({
+      return paged(
+        "matches",
+        ranked.map(({ entity, contract, score, hits }) => ({
           id: entity,
           title: contract.title,
           description: contract.description,
@@ -339,10 +470,14 @@ export function createMcpServer({
           score,
           matched: hits,
         })),
-      }
+        page,
+      )
     },
-    async list_tokens({ prefix } = {}) {
-      const census = await tokensNow()
+    async list_tokens(args, ctx) {
+      const { prefix } = args
+      const page = pageArgs(args)
+      if (page.error) return page
+      const census = await tokensNow(ctx)
       if (!census.ok)
         return { error: census.diagnostics[0]?.message || "no tokens" }
       const tokens = census.tokens
@@ -353,12 +488,15 @@ export function createMcpServer({
           cssValue: token.cssValue,
           aliasOf: token.aliasChain?.[0],
         }))
-      return { tokens, count: tokens.length }
+      return { ...paged("tokens", tokens, page), count: tokens.length }
     },
-    async find_token({ use }) {
+    async find_token(args, ctx) {
+      const { use } = args
       if (typeof use !== "string")
         return { error: "find_token needs a string `use`" }
-      const census = await tokensNow()
+      const page = pageArgs(args)
+      if (page.error) return page
+      const census = await tokensNow(ctx)
       if (!census.ok)
         return { error: census.diagnostics[0]?.message || "no tokens" }
       const { wanted, ranked } = rank(
@@ -378,21 +516,26 @@ export function createMcpServer({
               ? "the description has no searchable words"
               : `no token id contains any of: ${[...wanted].join(", ")}`,
         }
-      return {
-        matches: ranked.map(({ entity, token, score, hits }) => ({
+      return paged(
+        "matches",
+        ranked.map(({ entity, token, score, hits }) => ({
           id: entity,
           $type: token.$type,
           cssValue: token.cssValue,
           score,
           matched: hits,
         })),
-      }
+        page,
+      )
     },
-    async get_coverage({ missing } = {}) {
+    async get_coverage(args, { config }) {
+      const { missing } = args
       if (missing !== undefined && !COVERAGE_GAPS.includes(missing))
         return {
           error: `get_coverage \`missing\` must be one of: ${COVERAGE_GAPS.join(", ")}`,
         }
+      const page = pageArgs(args)
+      if (page.error) return page
       // `map`'s own computation, not a second one (issue #512): audit's
       // stderr is captured so a run that cannot answer says why.
       const stderr = sink()
@@ -503,13 +646,16 @@ export function createMcpServer({
 
       return {
         counts,
-        components: keep ? rows.filter(keep) : rows,
+        ...paged("components", keep ? rows.filter(keep) : rows, page),
         exempted: result.exempted,
         ...(provenance ? { provenance } : {}),
         ...(Object.keys(skipped).length > 0 ? { skipped } : {}),
       }
     },
-    async get_findings({ entity, ruleId, severity, surface } = {}) {
+    async get_findings(args) {
+      const { entity, ruleId, severity, surface } = args
+      const page = pageArgs(args)
+      if (page.error) return page
       const registry = buildFullRuleRegistry()
       if (ruleId !== undefined && !registry.get(ruleId))
         return {
@@ -547,10 +693,19 @@ export function createMcpServer({
         ...(lint.json.decided || []),
       ].filter(matches)
       const notes = [audit.notes, lint.notes].filter(Boolean).join("\n")
+      // One cursor pages both lists: a page holds findings and decided
+      // entries from the same offset, and continues while either has more.
+      const findingsPage = paged("findings", findings, page)
+      const decidedPage = paged("decided", decided, page)
+      const nextCursor = findingsPage.nextCursor ?? decidedPage.nextCursor
       return {
-        findings,
+        findings: findingsPage.findings,
         count: findings.length,
-        decided,
+        decided: decidedPage.decided,
+        decidedTotal: decided.length,
+        total: findings.length,
+        limit: page.limit,
+        ...(nextCursor ? { nextCursor } : {}),
         exempted:
           (audit.json.counts?.exempted ?? 0) +
           (lint.json.counts?.exempted ?? 0),
@@ -572,15 +727,24 @@ export function createMcpServer({
       const { command, ...result } = movers.json
       return { ...result, ...(movers.notes ? { notes: movers.notes } : {}) }
     },
-    async query_raw_values() {
+    async query_raw_values(args) {
+      const page = pageArgs(args)
+      if (page.error) return page
       const query = await commandJson(runQuery, ["raw-values", "--json"])
       if (query.error) return { error: query.error }
-      const { command, subject, ...result } = query.json
-      return { ...result, ...(query.notes ? { notes: query.notes } : {}) }
+      const { command, subject, literals = [], ...result } = query.json
+      return {
+        ...result,
+        ...paged("literals", literals, page),
+        ...(query.notes ? { notes: query.notes } : {}),
+      }
     },
-    async list_rules({ surface } = {}) {
+    async list_rules(args, { config }) {
+      const { surface } = args
       if (surface !== undefined && !SURFACES.includes(surface))
         return { error: `surface must be one of: ${SURFACES.join(", ")}` }
+      const page = pageArgs(args)
+      if (page.error) return page
       const registry = buildFullRuleRegistry()
       const { rules: rulesConfig } = resolveConfig(config)
       try {
@@ -594,7 +758,7 @@ export function createMcpServer({
             severity: resolveRuleConfig(rule.id, rulesConfig, registry)
               .severity,
           }))
-        return { rules, count: rules.length }
+        return { ...paged("rules", rules, page), count: rules.length }
       } catch (err) {
         return { error: String(err?.message || err) }
       }
@@ -609,10 +773,18 @@ export function createMcpServer({
   }
 
   async function handle(message) {
-    const { id, method, params } = message || {}
-    const isNotification = id === undefined || id === null
+    // A batch, or anything that is not a request object, is an invalid
+    // request (issue #140): it is answered, never dropped. Batches are not
+    // supported; MCP over stdio sends one request per line.
+    if (Array.isArray(message))
+      return fail(null, INVALID_REQUEST, "batch requests are not supported")
+    if (message === null || typeof message !== "object")
+      return fail(null, INVALID_REQUEST, "a request must be a JSON object")
+    const { id, method, params } = message
+    const validId = typeof id === "string" || typeof id === "number" ? id : null
     if (typeof method !== "string")
-      return isNotification ? null : fail(id, INVALID_PARAMS, "no method")
+      return fail(validId, INVALID_REQUEST, "no method")
+    const isNotification = id === undefined || id === null
     if (method.startsWith("notifications/")) return null
 
     switch (method) {
@@ -638,7 +810,12 @@ export function createMcpServer({
         const args = params?.arguments || {}
         const mismatch = versionMismatch(args)
         if (mismatch) return fail(id, INVALID_PARAMS, mismatch)
-        const result = await tool(args)
+        // The config is read for this call alone (issue #140), so every
+        // tool in the session answers from the same, current file.
+        const current = loadConfig()
+        const result = current.error
+          ? { error: current.error }
+          : await tool(args, { config: current.config, root: current.root })
         const payload = { version, ...result }
         return reply(id, {
           content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
