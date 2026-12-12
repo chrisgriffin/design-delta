@@ -80,6 +80,8 @@ describe("buildTokenGatherPlan (ADR-003 Phase 5.3; file-level since #380)", () =
           format: "full",
           verbosity: "full",
           resolveAliases: true,
+          page: 1,
+          pageSize: 100,
         },
         outputPath: "snap/raw/abc-variables.json",
       },

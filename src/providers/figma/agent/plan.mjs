@@ -19,7 +19,7 @@
  */
 
 import { hashJson } from "../../../core/state.mjs"
-import { normalizeNodeId } from "../normalize.mjs"
+import { normalizeNodeId, variablePageOf } from "../normalize.mjs"
 
 const TOOL = "list_file_components_for_code_connect"
 // Issue #380: the token census reads STRUCTURE, from two file-level tools on
@@ -43,6 +43,14 @@ const TEXT_STYLES_TOOL = "figma_get_text_styles"
 // bindings on hidden, prop-toggled nodes and mixes text styles in as
 // variables. Legacy envelopes from the old tool still ingest.
 const BINDINGS_TOOL = "figma_execute"
+// Issue #138: the bindings script walks every addressed node of a file and
+// resolves each bound id one call at a time, which outruns the tool's 5 s
+// default on a real file. The tool's own maximum.
+const BINDINGS_TIMEOUT_MS = 300000
+// Issue #138: the variables tool pages a large file. Every variables target
+// asks for a page explicitly, at the tool's largest page size, so the answer
+// always says which page of how many it is.
+const VARIABLES_PAGE_SIZE = 100
 
 /**
  * @param {string[]} fileKeys every file key `sourceFileKey` resolved across
@@ -77,25 +85,45 @@ export function buildGatherPlan(fileKeys, rawDir) {
  *   the loaded contracts (`${fileKey}:${nodeId}`) — only the file keys are
  *   used now, but the input stays the address list so `gather` needs no
  *   provider-specific knowledge to call this
+ * The variables are paged (issue #138): a file's first target asks for page
+ * 1, and once that page is saved at its `outputPath`, `readRaw` lets the next
+ * plan read how many pages the file has and name one target per page. With
+ * nothing saved yet the plan has page 1 alone, and `ingest` reports the
+ * pages still to gather.
+ *
  * @param {string} rawDir see `buildGatherPlan`
+ * @param {{readRaw?: (path: string) => unknown}} [options] `readRaw` returns
+ *   the parsed raw envelope saved at a path, or `undefined`
  * @returns {{provider: string, tool: string, targets: Array<{fileKey: string, tool: string, args: object, outputPath: string}>, planHash: string}}
  */
-export function buildTokenGatherPlan(addresses, rawDir) {
+export function buildTokenGatherPlan(addresses, rawDir, { readRaw } = {}) {
   const fileKeys = [
     ...new Set(addresses.map(address => address.split(":")[0])),
   ].sort()
-  const targets = fileKeys.flatMap(fileKey => [
-    {
-      fileKey,
-      tool: VARIABLES_TOOL,
-      args: {
-        fileUrl: `https://www.figma.com/design/${fileKey}`,
-        format: "full",
-        verbosity: "full",
-        resolveAliases: true,
-      },
-      outputPath: `${rawDir}/${fileKey}-variables.json`,
+  const variablesTarget = (fileKey, page) => ({
+    fileKey,
+    tool: VARIABLES_TOOL,
+    args: {
+      fileUrl: `https://www.figma.com/design/${fileKey}`,
+      format: "full",
+      verbosity: "full",
+      resolveAliases: true,
+      page,
+      pageSize: VARIABLES_PAGE_SIZE,
     },
+    outputPath:
+      page === 1
+        ? `${rawDir}/${fileKey}-variables.json`
+        : `${rawDir}/${fileKey}-variables-page-${page}.json`,
+  })
+  const pagesOf = fileKey => {
+    const saved = readRaw?.(variablesTarget(fileKey, 1).outputPath)
+    return variablePageOf(saved?.payload)?.total ?? 1
+  }
+  const targets = fileKeys.flatMap(fileKey => [
+    ...Array.from({ length: pagesOf(fileKey) }, (_, i) =>
+      variablesTarget(fileKey, i + 1),
+    ),
     {
       fileKey,
       tool: TEXT_STYLES_TOOL,
@@ -225,7 +253,13 @@ export function buildBindingsGatherPlan(addresses, rawDir) {
       fileKey,
       nodeIds,
       tool: BINDINGS_TOOL,
-      args: { code: bindingsScript(nodeIds) },
+      // `fileKey` runs the script against that file without switching the
+      // active one, and `timeout` replaces the tool's 5 s default (#138).
+      args: {
+        code: bindingsScript(nodeIds),
+        fileKey,
+        timeout: BINDINGS_TIMEOUT_MS,
+      },
       fileUrl: `https://www.figma.com/design/${fileKey}`,
       outputPath: `${rawDir}/${fileKey}-bindings.json`,
     }

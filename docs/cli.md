@@ -1218,7 +1218,12 @@ Bridge tools that read the file the agent has open: `figma_get_variables`
 (every local variable, with its type, typed value per mode, alias target and
 collection) and `figma_get_text_styles` (every local text style, with
 unit-bearing line height and letter spacing). Structured, file-level, any
-plan tier. The two plans are separate (different tools,
+plan tier. The variables tool pages a large file, so each variables target
+asks for one page (`page`, `pageSize`). The first plan names page 1 alone;
+once that page is saved at its `outputPath`, `gather --tokens` reads how many
+pages the file has and names one target per page (`<fileKey>-variables-page-
+<n>.json` from page 2). `ingest --tokens` joins a file's pages into one
+census, and names any page not given as a skip. The two plans are separate (different tools,
 different output files), run as two separate agent passes, matching how
 `ingest`/`ingest --tokens` write to two distinct snapshot files.
 
@@ -1274,8 +1279,11 @@ result also carries its variant children, so the merge adds
 Like the other plans, `gather` only prints it; an agent executes.
 
 **What the agent does, per target:** open the target's `fileUrl`, run the
-named tool once with the target's `args.code`, and write the result verbatim
-to `outputPath`. One call per file, not per node.
+named tool once with the target's `args` (the script as `code`, the file as
+`fileKey`, and a `timeout` long enough for a whole file's walk), and write the
+answer verbatim to `outputPath`. One call per file, not per node. The tool's
+own answer, `{success, result, ...}`, ingests as returned; a failed run is
+skipped with the tool's error.
 
 **What the script returns** — an object keyed by node id, each value
 `{name, type, nodes, layers, usedVars, unresolved}`, plus `variantChildren`
@@ -1285,7 +1293,8 @@ for a `COMPONENT_SET`:
   the design tool, one lookup per bound id.
 - `unresolved` — the bound ids that would not resolve. Reported rather than
   passed off as names, so an unresolvable gather is visibly empty instead of
-  quietly wrong; `ingest` rejects an opaque id reaching `usedVars` anyway.
+  quietly wrong: `ingest` names each node's unresolved ids in `skipped`, and
+  rejects an opaque id reaching `usedVars` anyway.
 - `nodes` — how many nodes the walk visited, the walk's own sanity check.
 - `layers` — the SHAPE of that same walk: each node's `name`,
   `type` and `children`. `ingest --bindings` merges it as the entry's
@@ -1359,8 +1368,12 @@ Every record keeps a comparable string `value`; a
 structured gather adds `kind` (`variable` | `textStyle`), `resolvedType`,
 typed `values` per mode name, `collection`, `aliasOf`, and for a text style
 `style` with its unit-bearing fields — additive, so a snapshot written before
-these fields existed still reads. Either way the assembled snapshot is schema-validated
-before a single byte is written.
+these fields existed still reads. Either way the snapshot is schema-validated
+as the text it is about to write, read back, before a single byte is written,
+so a value with no JSON spelling (a non-finite number becomes `null`) fails
+here rather than at `audit`. A value the tool gives no finite number for, such
+as a text style's `lineHeight: {unit: "AUTO"}`, is omitted; a malformed raw
+entry (`null` in a list) is skipped with its reason, and the rest ingests.
 
 ### A partial gather never drops another pass's fields
 

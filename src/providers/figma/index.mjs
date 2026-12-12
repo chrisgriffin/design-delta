@@ -31,6 +31,7 @@ import {
   censusLayersFromRaw,
   censusTokensFromRaw,
   censusUnitOf,
+  combineVariablePages,
   indexTokens,
   componentProps as figmaComponentProps,
   isNodeId,
@@ -183,6 +184,19 @@ export function censusTokens(ctx) {
 export { indexTokens }
 
 /**
+ * Join the pages of one file's paged variables gather into one envelope
+ * before the census (issue #138) — see `normalize.mjs`'s
+ * `combineVariablePages`. `ingest --tokens` calls it once over every envelope
+ * it read; a page that was never gathered comes back as a stated skip.
+ *
+ * @param {Array<{rawPath: string, envelope: object}>} list
+ * @returns {{list: Array<{rawPath: string, envelope: object, sources?: object[]}>, skipped: Array<{file: string, reason: string}>}}
+ */
+export function combineTokenPages(list) {
+  return combineVariablePages(list)
+}
+
+/**
  * The style properties this design tool cannot express as a node-level
  * variable (issue #492, 2026-09-17). `modules/styles.mjs`'s bindings
  * comparison reads this and skips such a binding with a stated reason
@@ -251,10 +265,12 @@ export function componentProps(designComponent) {
  * @param {string[]} addresses every `designAddress` string resolved across
  *   the loaded contracts
  * @param {string} rawDir
+ * @param {{readRaw?: (path: string) => unknown}} [options] reads a raw file
+ *   an earlier gather saved, so a paged file gets one target per page
  * @returns {{provider: string, tool: string, targets: object[], planHash: string}}
  */
-export function buildTokenGatherPlan(addresses, rawDir) {
-  return buildFigmaTokenGatherPlan(addresses, rawDir)
+export function buildTokenGatherPlan(addresses, rawDir, options) {
+  return buildFigmaTokenGatherPlan(addresses, rawDir, options)
 }
 
 /**
