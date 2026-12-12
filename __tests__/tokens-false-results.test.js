@@ -177,18 +177,18 @@ describe("#134 — design values compare as equal when they are", () => {
     const token = {
       id: "acme.fontFamily.sans",
       $type: "fontFamily",
-      cssValue: '"Instrument Sans", system-ui',
+      cssValue: '"Acme Sans", system-ui',
     }
     expect(
       designFindings(
         [token],
-        [{ name: "fontFamily/sans", value: "Instrument Sans" }],
+        [{ name: "fontFamily/sans", value: "Acme Sans" }],
       ),
     ).toEqual([])
     expect(
       designFindings(
         [token],
-        [{ name: "fontFamily/sans", value: "Inter" }],
+        [{ name: "fontFamily/sans", value: "Acme Serif" }],
       ).map(f => f.entity),
     ).toEqual(["fontFamily/sans"])
   })
@@ -320,7 +320,7 @@ describe("#134 — design values compare as equal when they are", () => {
       id: "acme.typography.body",
       $type: "typography",
       value: {
-        fontFamily: ["Instrument Sans"],
+        fontFamily: ["Acme Sans"],
         fontSize: { value: 16, unit: "px" },
         lineHeight: 1.33,
       },
@@ -330,7 +330,7 @@ describe("#134 — design values compare as equal when they are", () => {
       kind: "textStyle",
       value: "Font(…)",
       style: {
-        fontFamily: "Instrument Sans",
+        fontFamily: "Acme Sans",
         fontSize: 16,
         lineHeight: { value: px, unit: "PIXELS" },
       },
