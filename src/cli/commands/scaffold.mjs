@@ -70,7 +70,7 @@
  * note — never a guess, never a refusal reason.
  */
 
-import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 import {
@@ -92,8 +92,10 @@ import { candidateVarNames } from "../../modules/tokens.mjs"
 import {
   ANATOMY_VARIANTS_KEY,
   anatomyNodes,
+  findContractFiles,
   loadContracts,
   stripCommentKeys,
+  validateContract,
 } from "../../spec/contracts.mjs"
 import {
   buildScaffoldAnatomy,
@@ -335,6 +337,35 @@ function titleFromFile(file) {
 }
 
 /**
+ * Every id and code path an existing contract file already declares, read
+ * from the raw JSON so a contract that fails to load still holds its own
+ * (issue #136). Keyed to the project-relative file that declares it; a file
+ * that does not parse holds nothing it could be matched on.
+ *
+ * @param {object} config the project's (unresolved) config
+ * @param {string} root project root
+ * @returns {{ids: Map<string, string>, codePaths: Map<string, string>}}
+ */
+function takenByContracts(config, root) {
+  const ids = new Map()
+  const codePaths = new Map()
+  for (const fileAbs of findContractFiles(config, { root }).files) {
+    const file = toPosixRelative(root, fileAbs)
+    let doc
+    try {
+      doc = JSON.parse(readFileSync(fileAbs, "utf8"))
+    } catch {
+      continue
+    }
+    if (typeof doc?.id === "string" && !ids.has(doc.id)) ids.set(doc.id, file)
+    const codePath = doc?.sources?.code?.path
+    if (typeof codePath === "string" && !codePaths.has(codePath))
+      codePaths.set(codePath, file)
+  }
+  return { ids, codePaths }
+}
+
+/**
  * Draft and write one component's contract — the part of `scaffold` shared
  * between the single-`<Component>` path and `--uncontracted`'s per-component
  * pass. Never overwrites; returns a refusal reason instead of throwing so
@@ -351,6 +382,8 @@ function titleFromFile(file) {
  * @param {string} args.root project root
  * @param {(varName: string) => string[]} args.resolveTokenBinding see
  *   `buildTokenBindingResolver`
+ * @param {{ids: Map<string, string>, codePaths: Map<string, string>}} args.taken
+ *   see `takenByContracts`; a written contract adds its own id and path
  * @returns {{ok: true, record: object, textLine: string}|{ok: false, reason: string}}
  */
 function draftContractForComponent({
@@ -360,6 +393,7 @@ function draftContractForComponent({
   config,
   root,
   resolveTokenBinding,
+  taken,
 }) {
   const id = kebabCase(title)
   const { contractsDir } = resolvePaths(config)
@@ -368,10 +402,24 @@ function draftContractForComponent({
   const outputRel = join(contractsDir, `${id}${contractSuffix}`)
   const outputAbs = join(root, outputRel)
 
-  if (existsSync(outputAbs)) {
+  const alreadyExists = {
+    ok: false,
+    reason: `${outputRel} already exists — remove it first, scaffold never overwrites`,
+  }
+  if (existsSync(outputAbs)) return alreadyExists
+  // Anywhere under the contracts directory, not only at the output path: a
+  // second contract with the same id or code path is `duplicate-contract-id`
+  // or two contracts for one component (issue #136).
+  if (taken.ids.has(id)) {
     return {
       ok: false,
-      reason: `${outputRel} already exists — remove it first, scaffold never overwrites`,
+      reason: `id "${id}" is already declared by ${taken.ids.get(id)} — scaffold never writes a second contract for it`,
+    }
+  }
+  if (taken.codePaths.has(component.file)) {
+    return {
+      ok: false,
+      reason: `${component.file} is already claimed by ${taken.codePaths.get(component.file)} — scaffold never writes a second contract for it`,
     }
   }
 
@@ -444,8 +492,28 @@ function draftContractForComponent({
     styles,
   })
 
+  // The loader's own checks, so scaffold never writes what the next
+  // `contracts` run would refuse (issue #136).
+  const validation = validateContract(contract, { file: outputRel })
+  if (!validation.ok) {
+    return {
+      ok: false,
+      reason: `the drafted contract does not validate, so nothing was written: ${validation.diagnostics.map(diag => diag.message).join("; ")}`,
+    }
+  }
+
   mkdirSync(dirname(outputAbs), { recursive: true })
-  writeFileSync(outputAbs, `${JSON.stringify(contract, null, 2)}\n`)
+  try {
+    // `wx`: a file that appeared since the check above is never overwritten.
+    writeFileSync(outputAbs, `${JSON.stringify(contract, null, 2)}\n`, {
+      flag: "wx",
+    })
+  } catch (err) {
+    if (err.code === "EEXIST") return alreadyExists
+    throw err
+  }
+  taken.ids.set(id, outputRel)
+  taken.codePaths.set(component.file, outputRel)
   const anatomyNodeCount = anatomyNodeMap
     ? Object.keys(anatomyNodeMap).length
     : 0
@@ -525,6 +593,7 @@ async function runScaffoldUncontracted({
     files.map(file => [toPosixRelative(root, file), file]),
   )
 
+  const taken = takenByContracts(config, root)
   const uncontractedFiles = [
     ...census.components.map(component => component.file),
     ...census.unreadableProps,
@@ -551,6 +620,7 @@ async function runScaffoldUncontracted({
       config,
       root,
       resolveTokenBinding,
+      taken,
     })
     if (!result.ok) {
       io.stderr.write(
@@ -685,6 +755,7 @@ export async function runScaffold(cmdArgv, ctx) {
     config,
     root,
     resolveTokenBinding,
+    taken: takenByContracts(config, root),
   })
   if (!result.ok) {
     io.stderr.write(`design-delta scaffold: ${result.reason}\n`)
