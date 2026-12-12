@@ -123,6 +123,36 @@ describe("MCP server is truthful (issue #140)", () => {
     })
   })
 
+  it("returns a duplicate-id contract as invalid, from every owning file, never as valid", async () => {
+    await inProject(async project => {
+      const [first] = readdirSync(project.paths.contractsDir)
+      const suffix = first.slice(first.indexOf("."))
+      const body = readFileSync(join(project.paths.contractsDir, first), "utf8")
+      const { id } = JSON.parse(body)
+      writeFileSync(join(project.paths.contractsDir, `zz-copy${suffix}`), body)
+      const srv = liveServer(project.configPath)
+
+      const listed = await call(srv, "list_components")
+      expect(listed.components.map(c => c.id)).not.toContain(id)
+      const flagged = listed.invalidContracts.filter(entry => entry.id === id)
+      expect(flagged).toHaveLength(2)
+
+      const got = await call(srv, "get_contract", { id })
+      expect(got.isError).toBe(true)
+      expect(got.contract).toBeUndefined()
+      expect(got.error).toMatch(new RegExp(`contract "${id}" is invalid`))
+      expect(got.files).toEqual(flagged.map(entry => entry.file))
+      expect(got.file).toBe(got.files[0])
+      expect(got.diagnostics.map(d => d.code)).toEqual([
+        "duplicate-contract-id",
+        "duplicate-contract-id",
+      ])
+
+      const found = await call(srv, "find_component", { description: id })
+      expect((found.matches ?? []).map(m => m.id)).not.toContain(id)
+    })
+  })
+
   it("with no config, every tool call is an error result naming the missing file", async () => {
     const empty = mkdtempSync(join(tmpdir(), "dd-mcp-noconfig-"))
     const originalCwd = process.cwd()
@@ -184,11 +214,37 @@ describe("MCP server is truthful (issue #140)", () => {
         "get_findings",
         "get_coverage",
         "query_raw_values",
+        "get_movers",
       ]) {
         const page = await call(srv, name, { limit: 1 })
         expect(page.isError).toBe(false)
         expect(page.total).toEqual(expect.any(Number))
         expect(page.limit).toBe(1)
+      }
+
+      // get_impact pages `usedBy` with the same cursor walk.
+      const impact = await call(srv, "get_impact", { entity: "Badge" })
+      expect(impact.isError).toBe(false)
+      expect(impact.total).toBe(impact.usedBy.length)
+      const walked = []
+      cursor = undefined
+      do {
+        const page = await call(srv, "get_impact", {
+          entity: "Badge",
+          limit: 1,
+          ...(cursor ? { cursor } : {}),
+        })
+        expect(page.usedBy.length).toBeLessThanOrEqual(1)
+        expect(page.limit).toBe(1)
+        walked.push(...page.usedBy)
+        cursor = page.nextCursor
+      } while (cursor)
+      expect(walked).toEqual(impact.usedBy)
+
+      for (const name of ["get_impact", "get_movers"]) {
+        const result = await call(srv, name, { entity: "Badge", limit: 0 })
+        expect(result.isError).toBe(true)
+        expect(result.error).toMatch(/limit/)
       }
 
       for (const bad of [{ limit: 0 }, { limit: "5" }, { cursor: "nope" }]) {

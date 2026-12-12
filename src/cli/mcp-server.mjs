@@ -63,8 +63,9 @@ const INVALID_REQUEST = -32600
 const METHOD_NOT_FOUND = -32601
 const INVALID_PARAMS = -32602
 
-// Every list a tool returns is paged (issue #140): an unpaged answer on a
-// large project ran past a megabyte. `limit` defaults to DEFAULT_LIMIT and
+// Every tool that answers with a list pages it (issue #140): an unpaged
+// answer on a large project ran past a megabyte. `get_contract` answers with
+// one contract, so it is the one tool that takes no page. `limit` defaults to DEFAULT_LIMIT and
 // never exceeds MAX_LIMIT; `cursor` is the `nextCursor` of the page before.
 const DEFAULT_LIMIT = 100
 const MAX_LIMIT = 1000
@@ -242,19 +243,23 @@ export const TOOLS = [
   {
     name: "get_impact",
     description:
-      "Blast radius before a change, as `design-delta impact` reports it: every file and line that references a component (PascalCase name) or a token (dotted id).",
+      "Blast radius before a change, as `design-delta impact` reports it: every file and line that references a component (PascalCase name) or a token (dotted id). `usedBy` is paged by `limit` and `cursor`.",
     inputSchema: {
       type: "object",
       required: ["entity"],
-      properties: { entity: { type: "string" } },
+      properties: { entity: { type: "string" }, ...PAGE_PROPERTIES },
       additionalProperties: true,
     },
   },
   {
     name: "get_movers",
     description:
-      "Contracted components whose code, contract or design hash changed since the last `snapshot`, as `design-delta movers` reports them — where new drift is most likely.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: true },
+      "Contracted components whose code, contract or design hash changed since the last `snapshot`, as `design-delta movers` reports them — where new drift is most likely. `moved` is paged by `limit` and `cursor`.",
+    inputSchema: {
+      type: "object",
+      properties: { ...PAGE_PROPERTIES },
+      additionalProperties: true,
+    },
   },
   {
     name: "query_raw_values",
@@ -346,11 +351,19 @@ export function createMcpServer({
     })
   }
 
+  // A contract is valid only when its file has no diagnostic. `loadContracts`
+  // keeps a file that parsed and passed the schema in `contracts` even when a
+  // cross-file check (a duplicate id) then flags it, so every file with a
+  // diagnostic is moved out of `contracts`: no tool serves it as valid.
   function contractsNow({ config, root }) {
     const { contracts, diagnostics } = loadContracts(config, { root })
+    const invalid = invalidContracts(diagnostics, root)
+    const flagged = new Set(invalid.map(entry => entry.file))
     return {
-      contracts: [...contracts].sort((a, b) => compareEntities(a.id, b.id)),
-      invalid: invalidContracts(diagnostics, root),
+      contracts: contracts
+        .filter(entry => !flagged.has(entry.file))
+        .sort((a, b) => compareEntities(a.id, b.id)),
+      invalid,
     }
   }
 
@@ -408,14 +421,20 @@ export function createMcpServer({
       const { contracts, invalid } = contractsNow(ctx)
       const entry = contracts.find(candidate => candidate.id === id)
       if (!entry) {
-        const broken = invalid.find(candidate => candidate.id === id)
-        if (broken)
+        // Every invalid file claiming this id: one for a broken contract,
+        // each owner for a duplicate id.
+        const broken = invalid.filter(candidate => candidate.id === id)
+        if (broken.length > 0) {
+          const diagnostics = broken.flatMap(entry => entry.diagnostics)
+          const files = broken.map(entry => entry.file)
           return {
-            error: `contract "${id}" is invalid: ${broken.diagnostics.length} diagnostic(s) in ${broken.file}`,
+            error: `contract "${id}" is invalid: ${diagnostics.length} diagnostic(s) in ${files.join(", ")}`,
             id,
-            file: broken.file,
-            diagnostics: broken.diagnostics,
+            file: files[0],
+            ...(files.length > 1 ? { files } : {}),
+            diagnostics,
           }
+        }
         return {
           error: `no contract with id "${id}"`,
           nothingFits: true,
@@ -713,19 +732,32 @@ export function createMcpServer({
         ...(notes ? { notes } : {}),
       }
     },
-    async get_impact({ entity }) {
+    async get_impact(args) {
+      const { entity } = args
       if (typeof entity !== "string" || entity.length === 0)
         return { error: "get_impact needs a non-empty string `entity`" }
+      const page = pageArgs(args)
+      if (page.error) return page
       const impact = await commandJson(runImpact, [entity, "--json"])
       if (impact.error) return { error: impact.error }
-      const { command, ...result } = impact.json
-      return { ...result, ...(impact.notes ? { notes: impact.notes } : {}) }
+      const { command, usedBy = [], ...result } = impact.json
+      return {
+        ...result,
+        ...paged("usedBy", usedBy, page),
+        ...(impact.notes ? { notes: impact.notes } : {}),
+      }
     },
-    async get_movers() {
+    async get_movers(args) {
+      const page = pageArgs(args)
+      if (page.error) return page
       const movers = await commandJson(runMovers, ["--json"])
       if (movers.error) return { error: movers.error }
-      const { command, ...result } = movers.json
-      return { ...result, ...(movers.notes ? { notes: movers.notes } : {}) }
+      const { command, moved = [], ...result } = movers.json
+      return {
+        ...result,
+        ...paged("moved", moved, page),
+        ...(movers.notes ? { notes: movers.notes } : {}),
+      }
     },
     async query_raw_values(args) {
       const page = pageArgs(args)

@@ -1457,16 +1457,18 @@ can drift from what `audit` would report. With no config file, every tool call
 is an error result naming the file it looked for; the server still starts, so
 the agent hears why.
 
-**Paged.** Every list a tool returns takes `limit` (1–1000, default 100) and
-`cursor`, and says `total`, `limit`, and `nextCursor` while more remain; pass
-`nextCursor` back as `cursor` for the next page. `get_findings` pages
+**Paged.** Every tool but `get_contract` (one contract) pages the list it
+answers with: it takes `limit` (1–1000, default 100) and `cursor`, and says
+`total`, `limit`, and `nextCursor` while more remain; pass `nextCursor` back
+as `cursor` for the next page. `get_impact` pages `usedBy`, `get_movers`
+`moved`. `get_findings` pages
 `findings` and `decided` with one cursor (`count` and `decidedTotal` are the
 totals).
 
 | tool               | input                                       | returns                                                                                                                                                                                                                                   |
 | ------------------ | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `list_components`  | —                                           | every contracted component: id, title, description, status, `intent`, prop names; every contract that fails to load under `invalidContracts`, with its `file`, `id` and `diagnostics`                                                     |
-| `get_contract`     | `{ id }`                                    | the full contract; for an invalid one, an error with its `file` and `diagnostics`; else `nothingFits: true` with the known ids — never a near match                                                                                       |
+| `get_contract`     | `{ id }`                                    | the full contract; for an invalid one (a duplicate id included), an error with its `file` and `diagnostics`; else `nothingFits: true` with the known ids — never a near match                                                             |
 | `find_component`   | `{ description }`                           | components ranked by deterministic word overlap over id/title/description/intent; `nothingFits: true` with a reason                                                                                                                       |
 | `list_tokens`      | `{ prefix? }`                               | tokens under an id prefix: id, `$type`, resolved CSS value, alias target                                                                                                                                                                  |
 | `find_token`       | `{ use }`                                   | tokens ranked by word overlap over their ids; `nothingFits: true` with a reason                                                                                                                                                           |
