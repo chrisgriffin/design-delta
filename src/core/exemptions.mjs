@@ -101,16 +101,16 @@ function normalizeSubject(subject) {
 }
 
 /**
- * A subject as one stable string, `key=value` pairs joined by a space —
- * the form a stale report and a decision key print, and the form two entries
- * are compared by. Empty for no subject.
+ * A subject as one stable string, the JSON of its sorted keys — the form a
+ * decision key prints, and the form two entries are compared by. JSON, not
+ * `key=value` pairs joined by a space: a value may hold a space or an `=`,
+ * and `{a: "x y=z"}` must not read the same as `{a: "x", y: "z"}`. Empty for
+ * no subject.
  */
 export function subjectKey(subject) {
   const normalized = normalizeSubject(subject)
   if (!normalized) return ""
-  return Object.entries(normalized)
-    .map(([key, value]) => `${key}=${value}`)
-    .join(" ")
+  return JSON.stringify(normalized)
 }
 
 // Whether `entry`'s subject covers `finding`: every key it names carries the

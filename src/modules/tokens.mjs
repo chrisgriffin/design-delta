@@ -209,7 +209,6 @@ import {
   compareEntities,
   makeFinding,
   sortFindings,
-  withSubject,
 } from "../core/findings.mjs"
 import { createRegistry, resolveRuleConfig } from "../core/rules.mjs"
 import { resolveConfig, resolveTokenMapping } from "../core/config.mjs"
@@ -220,9 +219,24 @@ import { foldDesignName } from "./token-folding.mjs"
 import { parseColor } from "@terrazzo/token-tools"
 import { transformCSSValue } from "@terrazzo/token-tools/css"
 
-// The `data` fields that name the part of a finding's entity it is about,
-// so an exemption can cover that part alone (issue #137).
-const SUBJECT_KEYS = ["mode"]
+// The part of a finding's entity it is about, so an exemption can cover that
+// part alone (issue #137): for a per-mode finding, the mode and the code
+// token compared in it. The mode is FOLDED, the same identity
+// `compareModes` pairs the two sides by, so a design file respelling `Dark`
+// as `dark` keeps its exemption; the token is there because a per-mode
+// `tokenMap` entry may compare several tokens in one mode, and accepting
+// one's mismatch must not accept another's.
+function withModeSubject(data) {
+  if (!data || typeof data !== "object" || typeof data.mode !== "string")
+    return data
+  return {
+    ...data,
+    subject: {
+      mode: foldSegment(data.mode),
+      ...(typeof data.token === "string" ? { token: data.token } : {}),
+    },
+  }
+}
 
 // ---------------------------------------------------------------------------
 // The rule registry for this module (ADR-001 D5's "one registry" — each
@@ -1334,7 +1348,7 @@ export function runTokensCheck(
         side,
         entity,
         message,
-        ...(data ? { data: withSubject(data, SUBJECT_KEYS) } : {}),
+        ...(data ? { data: withModeSubject(data) } : {}),
       }),
     )
   }

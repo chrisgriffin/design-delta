@@ -9,7 +9,7 @@
  */
 
 import { applyAnswers, buildDecisions } from "../src/core/decisions.mjs"
-import { applyExemptions } from "../src/core/exemptions.mjs"
+import { applyExemptions, subjectKey } from "../src/core/exemptions.mjs"
 import { withSubject } from "../src/core/findings.mjs"
 import { runComponentsCheck } from "../src/modules/components.mjs"
 
@@ -184,6 +184,41 @@ describe("#137 decide writes the narrow form", () => {
     expect(next.exemptions[RULE]).toHaveLength(1)
   })
 
+  it("selects one subject of an entity without the others", () => {
+    const { decisions } = buildDecisions({
+      findings: [propFinding("label"), propFinding("tone")],
+    })
+    const decision = decisions.find(d => d.ruleId === RULE)
+    expect(decision.entities).toEqual([
+      'field {"prop":"label"}',
+      'field {"prop":"tone"}',
+    ])
+    const { config: next } = applyAnswers({
+      config,
+      decisionsFile: { version: 1, entries: [] },
+      decisions,
+      answers: {
+        version: 1,
+        answers: [
+          {
+            id: decision.id,
+            answer: "accept",
+            reason: "by design",
+            entities: ['field {"prop":"label"}'],
+          },
+        ],
+      },
+    })
+    expect(next.exemptions[RULE]).toEqual([
+      {
+        entity: "field",
+        subject: { prop: "label" },
+        decision: "accepted",
+        reason: "by design",
+      },
+    ])
+  })
+
   it("removes only the stale entry whose subject it names", () => {
     const exemptions = {
       [RULE]: [
@@ -194,7 +229,7 @@ describe("#137 decide writes the narrow form", () => {
     const result = applyExemptions([propFinding("tone")], exemptions)
     const { decisions } = buildDecisions({ findings: result.findings })
     const decision = decisions.find(d => d.ruleId === STALE)
-    expect(decision.entities).toEqual([`${RULE} field prop=label`])
+    expect(decision.entities).toEqual([`${RULE} field {"prop":"label"}`])
     const { config: next } = applyAnswers({
       config: { exemptions },
       decisionsFile: { version: 1, entries: [] },
@@ -207,6 +242,49 @@ describe("#137 decide writes the narrow form", () => {
     expect(next.exemptions[RULE]).toEqual([
       { entity: "field", subject: { prop: "tone" } },
     ])
+  })
+})
+
+describe("#137 subjects never collide", () => {
+  const finding = subject => ({
+    ...propFinding("x"),
+    data: { subject },
+  })
+  const one = { a: "x y=z" }
+  const two = { a: "x", y: "z" }
+
+  it("keeps two subjects apart whose key=value spellings would match", () => {
+    expect(subjectKey(one)).not.toBe(subjectKey(two))
+    const result = applyExemptions([finding(one)], {
+      [RULE]: [
+        { entity: "field", subject: one },
+        { entity: "field", subject: two },
+      ],
+    })
+    expect(result.exempted).toBe(1)
+    expect(stale(result).map(f => f.data.subject)).toEqual([two])
+  })
+
+  it("removes only the stale entry it names", () => {
+    const exemptions = {
+      [RULE]: [
+        { entity: "field", subject: one },
+        { entity: "field", subject: two },
+      ],
+    }
+    const result = applyExemptions([finding(one)], exemptions)
+    const { decisions } = buildDecisions({ findings: result.findings })
+    const decision = decisions.find(d => d.ruleId === STALE)
+    const { config: next } = applyAnswers({
+      config: { exemptions },
+      decisionsFile: { version: 1, entries: [] },
+      decisions,
+      answers: {
+        version: 1,
+        answers: [{ id: decision.id, answer: "remove-exemption" }],
+      },
+    })
+    expect(next.exemptions[RULE]).toEqual([{ entity: "field", subject: one }])
   })
 })
 

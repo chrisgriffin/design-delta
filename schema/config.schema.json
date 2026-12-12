@@ -444,7 +444,7 @@
         "subject": {
           "type": "object",
           "additionalProperties": { "type": "string" },
-          "description": "The part of the entity this entry covers, matched against the finding's own `data.subject`: `{\"prop\": \"label\"}`, `{\"element\": \"icon\", \"property\": \"color\"}`, `{\"mode\": \"dark\"}`. A finding matches when its subject carries every key and value named here; one that declares no subject never matches. `decide` writes it from the finding it answers, so accepting one prop's mismatch leaves the next prop's reported."
+          "description": "The part of the entity this entry covers, matched against the finding's own `data.subject`: `{\"prop\": \"label\"}`, `{\"element\": \"icon\", \"property\": \"color\"}`, `{\"mode\": \"dark\", \"token\": \"color.fg\"}` (a per-mode token finding names its mode folded, lowercase with no `-`, `_` or space, and the code token it compared). A finding matches when its subject carries every key and value named here; one that declares no subject never matches. `decide` writes it from the finding it answers, so accepting one prop's mismatch leaves the next prop's reported."
         },
         "reason": {
           "type": "string"

@@ -83,17 +83,19 @@ const SEVERITY_RANK = { error: 0, warn: 1, review: 2 }
 const STALE = "coverage/stale-exemption"
 
 /**
- * The key an owner selects a finding by. A stale-exemption finding names the
- * exempted entity, which two rules can share, so its key carries the rule
- * the exemption sits under, and the entry's subject when it has one, since
- * one entity can carry a narrow entry per subject (issue #137).
+ * The key an owner selects a finding by: its entity, and its subject when it
+ * declares one, since one entity can carry a finding per subject and each is
+ * its own answer (issue #137) — accepting one prop's mismatch must not also
+ * accept the next prop's. A stale-exemption finding names the exempted
+ * entity, which two rules can share, so its key also carries the rule the
+ * exemption sits under.
  */
 function keyOf(finding) {
-  if (finding.ruleId === STALE && finding.data?.ruleId) {
-    const subject = subjectKey(finding.data.subject)
-    return `${finding.data.ruleId} ${finding.entity}${subject ? ` ${subject}` : ""}`
-  }
-  return finding.entity
+  const subject = subjectKey(finding.data?.subject)
+  const key = `${finding.entity}${subject ? ` ${subject}` : ""}`
+  if (finding.ruleId === STALE && finding.data?.ruleId)
+    return `${finding.data.ruleId} ${key}`
+  return key
 }
 
 function decisionId(ruleId, pile, keys) {
