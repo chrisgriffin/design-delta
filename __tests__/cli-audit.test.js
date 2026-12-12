@@ -184,7 +184,12 @@ describe("design-delta audit — components surface, end to end", () => {
         expect.objectContaining({
           ruleId: "components/enum-values-mismatch",
           entity: "badge",
-          data: { prop: "size", added: [], removed: ["lg"] },
+          data: {
+            prop: "size",
+            added: [],
+            removed: ["lg"],
+            subject: { prop: "size" },
+          },
         }),
       )
     })
@@ -603,7 +608,12 @@ describe("design-delta audit — anatomy surface, end to end (issue #104)", () =
             ruleId: "anatomy/element-mismatch",
             surface: "anatomy",
             entity: "tag.root",
-            data: { element: "root", expected: "span", found: "strong" },
+            data: {
+              element: "root",
+              expected: "span",
+              found: "strong",
+              subject: { element: "root" },
+            },
           }),
         ])
       },
@@ -1208,7 +1218,12 @@ describe("design-delta audit — design-side coverage (ADR-003 Phase 5.1)", () =
             ruleId: "components/enum-values-mismatch",
             side: "design",
             entity: "field",
-            data: { prop: "tone", added: [], removed: ["danger"] },
+            data: {
+              prop: "tone",
+              added: [],
+              removed: ["danger"],
+              subject: { prop: "tone" },
+            },
           }),
         )
       },

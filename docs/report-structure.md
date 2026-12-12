@@ -92,6 +92,7 @@ decision: {
   reason: string | null,
   issue: string | null,     // set for `tracked`, optional otherwise
   exemption: string,        // the entity or glob in config that matched
+  subject?: object,         // the entry's subject, when it narrowed by one
 }
 ```
 
