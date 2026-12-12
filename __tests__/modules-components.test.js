@@ -59,7 +59,7 @@ describe("runComponentsCheck — each rule firing", () => {
         side: "code",
         entity: "field",
         severity: "error",
-        data: { prop: "label", type: "string" },
+        data: { prop: "label", type: "string", subject: { prop: "label" } },
       }),
     ])
   })
@@ -78,7 +78,7 @@ describe("runComponentsCheck — each rule firing", () => {
         ruleId: "components/prop-unexpected",
         entity: "field",
         severity: "warn",
-        data: { prop: "label" },
+        data: { prop: "label", subject: { prop: "label" } },
       }),
     ])
   })
@@ -100,7 +100,12 @@ describe("runComponentsCheck — each rule firing", () => {
       expect.objectContaining({
         ruleId: "components/prop-type-mismatch",
         entity: "field",
-        data: { prop: "label", contractType: "string", codeType: "number" },
+        data: {
+          prop: "label",
+          contractType: "string",
+          codeType: "number",
+          subject: { prop: "label" },
+        },
       }),
     ])
   })
@@ -128,7 +133,11 @@ describe("runComponentsCheck — each rule firing", () => {
         ruleId: "components/prop-type-unresolved",
         severity: "review",
         entity: "field",
-        data: { prop: "label", contractType: "enum" },
+        data: {
+          prop: "label",
+          contractType: "enum",
+          subject: { prop: "label" },
+        },
       }),
     ])
   })
@@ -164,6 +173,7 @@ describe("runComponentsCheck — each rule firing", () => {
           // "SM" is NOT the same value as "sm" — case-sensitive, never folded.
           added: ["SM", "md"],
           removed: ["lg"],
+          subject: { prop: "size" },
         },
       }),
     ])
@@ -188,7 +198,12 @@ describe("runComponentsCheck — each rule firing", () => {
       expect.objectContaining({
         ruleId: "components/prop-default-mismatch",
         entity: "badge",
-        data: { prop: "size", contractDefault: "sm", codeDefault: "md" },
+        data: {
+          prop: "size",
+          contractDefault: "sm",
+          codeDefault: "md",
+          subject: { prop: "size" },
+        },
       }),
     ])
   })
@@ -210,7 +225,12 @@ describe("runComponentsCheck — each rule firing", () => {
       expect.objectContaining({
         ruleId: "components/prop-optionality-mismatch",
         entity: "field",
-        data: { prop: "label", contractRequired: true, codeRequired: false },
+        data: {
+          prop: "label",
+          contractRequired: true,
+          codeRequired: false,
+          subject: { prop: "label" },
+        },
       }),
     ])
   })
@@ -423,7 +443,7 @@ describe("runComponentsCheck — design-side prop parity (ADR-003 Phase 5.2)", (
         ruleId: "components/prop-missing",
         side: "design",
         entity: "field",
-        data: { prop: "label", type: "string" },
+        data: { prop: "label", type: "string", subject: { prop: "label" } },
       }),
     ])
   })
@@ -447,7 +467,7 @@ describe("runComponentsCheck — design-side prop parity (ADR-003 Phase 5.2)", (
         ruleId: "components/prop-unexpected",
         side: "design",
         entity: "field",
-        data: { prop: "label" },
+        data: { prop: "label", subject: { prop: "label" } },
       }),
     ])
   })
@@ -472,7 +492,12 @@ describe("runComponentsCheck — design-side prop parity (ADR-003 Phase 5.2)", (
         ruleId: "components/prop-type-mismatch",
         side: "design",
         entity: "field",
-        data: { prop: "label", contractType: "string", designType: "boolean" },
+        data: {
+          prop: "label",
+          contractType: "string",
+          designType: "boolean",
+          subject: { prop: "label" },
+        },
       }),
     ])
   })
@@ -501,7 +526,12 @@ describe("runComponentsCheck — design-side prop parity (ADR-003 Phase 5.2)", (
         ruleId: "components/enum-values-mismatch",
         side: "design",
         entity: "field",
-        data: { prop: "tone", added: ["warning"], removed: ["danger"] },
+        data: {
+          prop: "tone",
+          added: ["warning"],
+          removed: ["danger"],
+          subject: { prop: "tone" },
+        },
       }),
     ])
   })
@@ -589,7 +619,12 @@ describe("runComponentsCheck — design-side prop parity (ADR-003 Phase 5.2)", (
         expect.objectContaining({
           ruleId: "components/enum-values-mismatch",
           side: "design",
-          data: { prop: "columns", added: [4], removed: [3] },
+          data: {
+            prop: "columns",
+            added: [4],
+            removed: [3],
+            subject: { prop: "columns" },
+          },
         }),
       ])
     })
@@ -606,6 +641,7 @@ describe("runComponentsCheck — design-side prop parity (ADR-003 Phase 5.2)", (
         prop: "columns",
         added: ["02", "3.0"],
         removed: [2, 3],
+        subject: { prop: "columns" },
       })
     })
 
@@ -632,6 +668,7 @@ describe("runComponentsCheck — design-side prop parity (ADR-003 Phase 5.2)", (
         prop: "columns",
         added: ["2"],
         removed: [2],
+        subject: { prop: "columns" },
       })
     })
 
@@ -689,6 +726,7 @@ describe("runComponentsCheck — design-side prop parity (ADR-003 Phase 5.2)", (
           data: {
             prop: "internalOnly",
             reason: 'contract declares design: "none"',
+            subject: { prop: "internalOnly" },
           },
         }),
       ])
@@ -861,6 +899,7 @@ describe("runComponentsCheck — design-side prop parity (ADR-003 Phase 5.2)", (
             designType: "string",
             mechanism: "toggle",
             expectedDesignType: "boolean",
+            subject: { prop: "topSlot" },
           },
         }),
       ])
@@ -936,6 +975,7 @@ describe("runComponentsCheck — design-side prop parity (ADR-003 Phase 5.2)", (
           prop: "eyebrow",
           type: "slot",
           gates: "eyebrow",
+          subject: { prop: "eyebrow" },
         })
       })
 
@@ -955,6 +995,7 @@ describe("runComponentsCheck — design-side prop parity (ADR-003 Phase 5.2)", (
               mechanism: "toggle",
               gates: "eyebrow",
               expectedDesignType: "slot",
+              subject: { prop: "eyebrow" },
             },
           }),
         ])
@@ -1208,7 +1249,11 @@ describe("runComponentsCheck — deviation markers", () => {
       expect.objectContaining({
         ruleId: "components/prop-unexpected",
         entity: "button",
-        data: { prop: "state", reason: 'contract declares code: "none"' },
+        data: {
+          prop: "state",
+          reason: 'contract declares code: "none"',
+          subject: { prop: "state" },
+        },
       }),
     ])
   })
@@ -1392,7 +1437,12 @@ describe("runComponentsCheck — sanity check against a hand-built badge/field p
     expect(findings[0]).toEqual(
       expect.objectContaining({
         entity: "badge",
-        data: { prop: "size", added: [], removed: ["lg"] },
+        data: {
+          prop: "size",
+          added: [],
+          removed: ["lg"],
+          subject: { prop: "size" },
+        },
       }),
     )
   })

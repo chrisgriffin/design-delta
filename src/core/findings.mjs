@@ -109,6 +109,28 @@ const REQUIRED_STRING_FIELDS = [
 const isNonEmptyString = value => typeof value === "string" && value.length > 0
 
 /**
+ * Declare a finding's SUBJECT: the part of its entity it is about (issue
+ * #137). An exemption written with a `subject` covers only the findings whose
+ * `data.subject` carries every key and value it names, so accepting one
+ * prop's mismatch on a component no longer silences the next one. The caller
+ * names which of its own `data` fields identify that part (`["prop"]`,
+ * `["element", "property"]`); `core/` never names one itself. Only string
+ * values count, and `data` comes back untouched when none is present.
+ *
+ * @param {object|undefined} data
+ * @param {string[]} keys
+ * @returns {object|undefined}
+ */
+export function withSubject(data, keys) {
+  if (!data || typeof data !== "object") return data
+  const subject = {}
+  for (const key of keys)
+    if (typeof data[key] === "string") subject[key] = data[key]
+  if (Object.keys(subject).length === 0) return data
+  return { ...data, subject }
+}
+
+/**
  * Construct a finding, validating shape. Throws a clear Error when a
  * required field (`ruleId`, `severity`, `surface`, `side`, `entity`,
  * `message`) is missing, or when `severity`/`surface`/`side` isn't one of

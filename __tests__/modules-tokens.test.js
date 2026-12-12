@@ -1905,6 +1905,7 @@ describe("runTokensCheck — per-mode design values (#404)", () => {
       token: "acme.color.fg.default",
       mode: "Dark",
       expected: ["#eeeeee"],
+      subject: { mode: "Dark" },
     })
   })
 
@@ -1978,6 +1979,7 @@ describe("runTokensCheck — per-mode design values (#404)", () => {
       token: "acme.color.fg.default",
       mode: "dark",
       missingOn: "design",
+      subject: { mode: "dark" },
     })
   })
 
@@ -1998,6 +2000,7 @@ describe("runTokensCheck — per-mode design values (#404)", () => {
       token: "acme.color.fg.default",
       mode: "Contrast",
       missingOn: "code",
+      subject: { mode: "Contrast" },
     })
   })
 

@@ -61,38 +61,94 @@ export const RULES = [
 export const registry = createRegistry(RULES)
 
 /**
- * Turn one exemption entry into `{entity, reason}`. The schema allows a bare
- * string or an `{entity, reason}` object; both normalize here so no caller
- * has to know which form an author used.
+ * Turn one exemption entry into `{entity, reason, kind, issue, subject}`. The
+ * schema allows a bare string or an object; both normalize here so no caller
+ * has to know which form an author used. `subject` (issue #137) narrows the
+ * entry to the findings whose `data.subject` carries every key and value it
+ * names; an entry without one covers every finding on its entity.
  */
 function normalizeEntry(entry) {
   if (typeof entry === "string")
-    return { entity: entry, reason: null, kind: "waived", issue: null }
+    return {
+      entity: entry,
+      reason: null,
+      kind: "waived",
+      issue: null,
+      subject: null,
+    }
   if (entry && typeof entry === "object" && typeof entry.entity === "string")
     return {
       entity: entry.entity,
       reason: entry.reason || null,
       kind: entry.decision || "waived",
       issue: entry.issue || null,
+      subject: normalizeSubject(entry.subject),
     }
   return null
 }
 
+// A subject is a plain object of strings; anything else, or an empty one,
+// narrows nothing. Keys are sorted so two spellings of one subject compare
+// and print the same.
+function normalizeSubject(subject) {
+  if (!subject || typeof subject !== "object" || Array.isArray(subject))
+    return null
+  const keys = Object.keys(subject)
+    .filter(key => typeof subject[key] === "string")
+    .sort()
+  if (keys.length === 0) return null
+  return Object.fromEntries(keys.map(key => [key, subject[key]]))
+}
+
 /**
- * Whether `pattern` matches `entity`. `*` is the one metacharacter the
- * schema's "entity string/glob" promises, and it matches ANY run of
- * characters INCLUDING separators — `header/*` covers `header/a/b` as well as
- * `header/nav`. Everything else is escaped, so a token id full of dots cannot
- * accidentally act as a regex and waive more than its author wrote.
+ * A subject as one stable string, `key=value` pairs joined by a space —
+ * the form a stale report and a decision key print, and the form two entries
+ * are compared by. Empty for no subject.
  */
+export function subjectKey(subject) {
+  const normalized = normalizeSubject(subject)
+  if (!normalized) return ""
+  return Object.entries(normalized)
+    .map(([key, value]) => `${key}=${value}`)
+    .join(" ")
+}
+
+// Whether `entry`'s subject covers `finding`: every key it names carries the
+// same value on the finding's declared `data.subject`.
+function subjectMatches(entrySubject, finding) {
+  if (!entrySubject) return true
+  const declared = finding?.data?.subject
+  if (!declared || typeof declared !== "object") return false
+  return Object.entries(entrySubject).every(
+    ([key, value]) => declared[key] === value,
+  )
+}
+
 export function matchesEntity(pattern, entity) {
-  if (pattern === entity) return true
-  if (!pattern.includes("*")) return false
+  return compileEntity(pattern)(entity)
+}
+
+// One matcher per pattern, built once: a literal compares by `===`, a glob
+// compiles its regex here rather than on every test.
+function compileEntity(pattern) {
+  if (!pattern.includes("*")) return entity => entity === pattern
   const escaped = pattern
     .split("*")
     .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
     .join(".*")
-  return new RegExp(`^${escaped}$`).test(entity)
+  const regex = new RegExp(`^${escaped}$`)
+  return entity => entity === pattern || regex.test(entity)
+}
+
+function literalKey(ruleId, entry) {
+  return `${ruleId}\u0000${entry.entity}\u0000${subjectKey(entry.subject)}`
+}
+
+// `prop "label"`, `element "icon", property "color"` — for a message.
+function describeSubject(subject) {
+  return Object.entries(subject)
+    .map(([key, value]) => `${key} "${value}"`)
+    .join(", ")
 }
 
 function isGlob(pattern) {
@@ -170,7 +226,7 @@ function exemptionRuleIds(finding) {
  *   rule is assumed evaluated — correct only for a caller that ran everything.
  * @returns {{findings: object[], exempted: number, decided: object[]}}
  *   `decided` is every exempted finding, kept visible with the decision that
- *   covers it — `decision: {kind, reason, issue, exemption}`, where
+ *   covers it — `decision: {kind, reason, issue, exemption, subject?}`, where
  *   `exemption` is the entity or glob that matched.
  */
 export function applyExemptions(findings, exemptions, options = {}) {
@@ -179,38 +235,64 @@ export function applyExemptions(findings, exemptions, options = {}) {
   const ruleIds = Object.keys(byRule)
   if (ruleIds.length === 0) return { findings: list, exempted: 0, decided: [] }
 
-  // Which literal entities actually silenced something. A glob is never
-  // tracked here — see the module docblock for why it is not reported stale.
+  // Indexed once per rule (issue #137): literal entries by entity, globs
+  // compiled once, each keeping its config position so the first entry in
+  // the author's order still decides. Matching a finding is then a lookup
+  // per candidate identity plus one test per glob, not a scan of every entry.
+  const index = new Map()
+  for (const ruleId of ruleIds) {
+    const literals = new Map()
+    const globs = []
+    const entries = (Array.isArray(byRule[ruleId]) ? byRule[ruleId] : [])
+      .map(normalizeEntry)
+      .filter(Boolean)
+    entries.forEach((entry, position) => {
+      const indexed = { ...entry, ruleId, position }
+      if (isGlob(entry.entity))
+        globs.push({ ...indexed, test: compileEntity(entry.entity) })
+      else {
+        if (!literals.has(entry.entity)) literals.set(entry.entity, [])
+        literals.get(entry.entity).push(indexed)
+      }
+    })
+    index.set(ruleId, { entries, literals, globs })
+  }
+
+  // Which literal entries actually silenced something, keyed by rule, entity
+  // and subject. A glob is never tracked here — see the module docblock for
+  // why it is not reported stale.
   const matchedLiterals = new Set()
   const kept = []
   const decided = []
 
   for (const finding of list) {
-    // Each entry keeps the rule it was written under, so a literal that
-    // silences a finding of a declared `data.exemptionRules` rule is marked
-    // matched under ITS OWN rule — the key the stale check below reads.
-    const entries = exemptionRuleIds(finding).flatMap(ruleId =>
-      (byRule[ruleId] || [])
-        .map(normalizeEntry)
-        .filter(Boolean)
-        .map(entry => ({ ...entry, ruleId })),
-    )
-
     const candidates = entityCandidates(finding)
     let exemptedBy = null
-    // The first match decides, own rule first. Each rule still marks its own
-    // first matching literal, as a single rule always has: a declared rule's
-    // claim (this entity is reported) holds whichever half reported it, so
-    // its entry is not stale merely because the own rule's entry won.
-    const ruleMatched = new Set()
-    for (const entry of entries) {
-      if (ruleMatched.has(entry.ruleId)) continue
-      if (!candidates.some(candidate => matchesEntity(entry.entity, candidate)))
-        continue
-      ruleMatched.add(entry.ruleId)
-      if (!isGlob(entry.entity))
-        matchedLiterals.add(`${entry.ruleId}\u0000${entry.entity}`)
-      if (!exemptedBy) exemptedBy = entry
+    // Own rule first, then each rule the finding declares; within a rule the
+    // first entry in config order decides. EVERY matching literal is marked
+    // matched, not only the first: a grouped finding covered by one entry
+    // per declaring token makes each of those claims true, so none of them
+    // is stale (issue #137).
+    for (const ruleId of exemptionRuleIds(finding)) {
+      const rule = index.get(ruleId)
+      if (!rule) continue
+      let first = null
+      const consider = entry => {
+        if (!subjectMatches(entry.subject, finding)) return
+        if (!isGlob(entry.entity))
+          matchedLiterals.add(literalKey(ruleId, entry))
+        if (!first || entry.position < first.position) first = entry
+      }
+      const seen = new Set()
+      for (const candidate of candidates) {
+        if (typeof candidate !== "string" || seen.has(candidate)) continue
+        seen.add(candidate)
+        for (const entry of rule.literals.get(candidate) || []) consider(entry)
+      }
+      for (const entry of rule.globs)
+        if (candidates.some(c => typeof c === "string" && entry.test(c)))
+          consider(entry)
+      if (!exemptedBy && first) exemptedBy = first
     }
     if (!exemptedBy) kept.push(finding)
     else
@@ -221,6 +303,7 @@ export function applyExemptions(findings, exemptions, options = {}) {
           reason: exemptedBy.reason,
           issue: exemptedBy.issue,
           exemption: exemptedBy.entity,
+          ...(exemptedBy.subject ? { subject: exemptedBy.subject } : {}),
         },
       })
   }
@@ -246,10 +329,10 @@ export function applyExemptions(findings, exemptions, options = {}) {
     // It reported nothing, so nothing matching the exemption is EXPECTED, and
     // "stale" would be a claim the run has no evidence for.
     if (!wasEvaluated(ruleId)) continue
-    const entries = (byRule[ruleId] || []).map(normalizeEntry).filter(Boolean)
-    for (const entry of entries) {
+    for (const entry of index.get(ruleId).entries) {
       if (isGlob(entry.entity)) continue
-      if (matchedLiterals.has(`${ruleId}\u0000${entry.entity}`)) continue
+      if (matchedLiterals.has(literalKey(ruleId, entry))) continue
+      const subject = subjectKey(entry.subject)
       stale.push(
         makeFinding({
           ruleId: "coverage/stale-exemption",
@@ -257,8 +340,12 @@ export function applyExemptions(findings, exemptions, options = {}) {
           surface: "coverage",
           side: "spec",
           entity: entry.entity,
-          message: `"${entry.entity}" is exempted from "${ruleId}", but nothing that rule reports matches it — the exemption is stale, or the entity no longer exists${entry.reason ? ` (recorded reason: ${entry.reason})` : ""}`,
-          data: { ruleId, entity: entry.entity },
+          message: `"${entry.entity}"${subject ? ` (${describeSubject(entry.subject)})` : ""} is exempted from "${ruleId}", but nothing that rule reports matches it — the exemption is stale, or the entity no longer exists${entry.reason ? ` (recorded reason: ${entry.reason})` : ""}`,
+          data: {
+            ruleId,
+            entity: entry.entity,
+            ...(entry.subject ? { subject: entry.subject } : {}),
+          },
         }),
       )
     }

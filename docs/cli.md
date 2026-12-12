@@ -516,13 +516,19 @@ same findings always give the same ids.
 
 | Answer             | Written to                                                                  |
 | ------------------ | --------------------------------------------------------------------------- |
-| `accept`           | `exemptions`, as `{entity, decision: "accepted", reason}`                   |
-| `waive`            | `exemptions`, as `{entity, decision: "waived", reason}`                     |
-| `track`            | `exemptions`, as `{entity, decision: "tracked", issue}`                     |
+| `accept`           | `exemptions`, as `{entity, subject, decision: "accepted", reason}`          |
+| `waive`            | `exemptions`, as `{entity, subject, decision: "waived", reason}`            |
+| `track`            | `exemptions`, as `{entity, subject, decision: "tracked", issue}`            |
 | `remove-exemption` | `exemptions`: the stale entry a `coverage/stale-exemption` names is deleted |
 | `fix-code`         | `paths.decisionsFile`, for the resolve skill to work                        |
 | `change-contract`  | `paths.decisionsFile`, for the resolve skill to make                        |
 | `change-design`    | `paths.decisionsFile`, for whoever edits the design file                    |
+
+`subject` is the finding's own `data.subject` (the prop, element, property,
+attribute or mode it is about), so the entry covers that finding and not the
+next one of the same rule on the same entity; it is left out for a finding
+that declares none. An entry already there that covers it is not written
+again.
 
 `accept` and `waive` need a reason and `track` an issue reference. An answer
 can cover some of a decision's entities and leave the rest for later. A
