@@ -61,6 +61,7 @@ import {
 } from "./dock.mjs"
 import { detectProject } from "../init-detect.mjs"
 import { parseFlags } from "../flags.mjs"
+import { parseJson } from "../../core/text.mjs"
 import { listProviders } from "../../providers/index.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
@@ -85,7 +86,7 @@ const SCHEMA_RELATIVE_PATH =
 function loadRawConfig(path, fs) {
   if (!fs.existsSync(path)) return {}
   try {
-    return JSON.parse(fs.readFileSync(path, "utf8"))
+    return parseJson(fs.readFileSync(path, "utf8"))
   } catch {
     // A malformed existing file is treated as absent — `init` is what fixes
     // it, not something that should refuse to run over it.

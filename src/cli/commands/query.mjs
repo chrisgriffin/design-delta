@@ -93,9 +93,11 @@ async function queryRawValues(config, root, bus) {
     }
   }
 
-  const stylePaths = findStyleFiles(config, { root }).map(abs =>
-    toPosixRelative(root, abs),
-  )
+  const walkDiagnostics = []
+  const stylePaths = findStyleFiles(config, {
+    root,
+    diagnostics: walkDiagnostics,
+  }).map(abs => toPosixRelative(root, abs))
   const styleCensus = censusStyles(stylePaths, { root, onProgress: bus })
   const tokenValues = new Set(
     tokenCensus.tokens.map(t => t.cssValue).filter(v => typeof v === "string"),
@@ -108,7 +110,8 @@ async function queryRawValues(config, root, bus) {
     // from `files` — so reporting only the count would present an undercount
     // as a complete answer. Carried through and surfaced instead: the listing
     // stays an answer (exit 0), it just says what it could not read.
-    diagnostics: styleCensus.diagnostics,
+    // A folder the walk could not read is the same undercount, one level up.
+    diagnostics: [...walkDiagnostics, ...styleCensus.diagnostics],
   }
 }
 

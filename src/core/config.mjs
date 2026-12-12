@@ -33,6 +33,7 @@ import Ajv from "ajv/dist/2020.js"
 import addFormats from "ajv-formats"
 
 import { DEFAULT_TIERS } from "./tiers.mjs"
+import { parseJson } from "./text.mjs"
 
 // ---------------------------------------------------------------------------
 // Schema location + compilation
@@ -202,7 +203,7 @@ export function loadConfig(path, { fs } = {}) {
 
   let config
   try {
-    config = JSON.parse(raw)
+    config = parseJson(raw)
   } catch (err) {
     throw new Error(`invalid JSON in ${path}: ${err.message}`)
   }
@@ -277,6 +278,9 @@ export const DEFAULT_PATHS = {
   // default: the engine assumes nothing about where a project emits its
   // generated token stylesheets (see schema/config.schema.json).
   styleRoots: [],
+  // Root-relative paths every directory walk skips, on top of the two it
+  // always skips (`node_modules` and dot-directories). Empty by default.
+  ignore: [],
   contractsDir: "contracts",
   reportDir: ".agents/design-delta/reports",
   // The owner's answers that ask for a change, written by `decide` for the

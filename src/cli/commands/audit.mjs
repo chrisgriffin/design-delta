@@ -189,7 +189,7 @@ import {
   censusCssVars,
   censusTokens,
 } from "../../sources/code.mjs"
-import { censusStyles } from "../../sources/styles.mjs"
+import { censusStyles, uncensusedStyleFiles } from "../../sources/styles.mjs"
 import { buildFullRuleRegistry } from "../rule-registry.mjs"
 import {
   RULES as componentRules,
@@ -217,6 +217,7 @@ import {
 import { componentTitles } from "../component-titles.mjs"
 import { parseFlags } from "../flags.mjs"
 import { stagedFileScope } from "../staged.mjs"
+import { parseJson } from "../../core/text.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = {
@@ -272,7 +273,7 @@ function failedContractFiles(contractsResult, id, root) {
       continue
     let declared
     try {
-      declared = JSON.parse(readFileSync(join(root, file), "utf8"))?.id
+      declared = parseJson(readFileSync(join(root, file), "utf8"))?.id
     } catch {
       declared = undefined
     }
@@ -548,9 +549,10 @@ export async function runAudit(cmdArgv, ctx) {
   // Both the components and anatomy surfaces walk the SAME `.tsx` files
   // under `paths.componentsDir` — discovered once here rather than twice.
   const needsComponentFiles = scopes.components || scopes.anatomy
-  const componentFiles = needsComponentFiles
-    ? framework.findComponentFiles(config, { root }).files.filter(inScope)
-    : []
+  const componentWalk = needsComponentFiles
+    ? framework.findComponentFiles(config, { root })
+    : { files: [], diagnostics: [] }
+  const componentFiles = componentWalk.files.filter(inScope)
 
   // -------------------------------------------------------------------
   // Design side (ADR-003 Phase 5.1 components + Phase 5.3 tokens) — feeds
@@ -753,6 +755,7 @@ export async function runAudit(cmdArgv, ctx) {
   // Components surface (Phase 1, #98).
   // -------------------------------------------------------------------
   let census = { ok: true, components: [], diagnostics: [], skipped: false }
+  let usageDiagnostics = []
   let componentFindings = []
 
   if (scopes.components) {
@@ -762,6 +765,7 @@ export async function runAudit(cmdArgv, ctx) {
       titles: componentTitles(contractsResult.contracts),
     })
     const usageCensus = censusComponentUsage(config, { root, onProgress: bus })
+    usageDiagnostics = usageCensus.diagnostics
 
     // A missing `typescript` install means NOTHING in the census could
     // extract — skip the whole check with one stated reason rather than
@@ -902,6 +906,18 @@ export async function runAudit(cmdArgv, ctx) {
       styleCensus,
       config,
     )
+    styleCensus = {
+      ...styleCensus,
+      diagnostics: [
+        ...styleCensus.diagnostics,
+        ...uncensusedStyleFiles(
+          contractsResult.contracts.filter(({ contract }) =>
+            inScope(contract?.sources?.code?.styles ?? ""),
+          ),
+          styleCensus,
+        ),
+      ],
+    }
 
     // Design-side bindings (issue #401): needs the design component census
     // (for `usedVars`), the token census (as the candidate match set), and
@@ -1213,7 +1229,11 @@ export async function runAudit(cmdArgv, ctx) {
     // either phase knows that the other does not still survives.
     diagnostics: dedupeDiagnostics([
       ...(needsContracts ? contractsResult.diagnostics : []),
+      // A walk problem (an unreadable folder, a link) is said once, though
+      // both surfaces walk the same tree.
+      ...(needsComponentFiles ? componentWalk.diagnostics : []),
       ...(scopes.components ? census.diagnostics : []),
+      ...(scopes.components ? usageDiagnostics : []),
       ...(scopes.tokens
         ? [...tokenCensus.diagnostics, ...cssVarCensus.diagnostics]
         : []),

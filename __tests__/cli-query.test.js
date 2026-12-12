@@ -240,8 +240,8 @@ describe("design-delta query raw-values — a query, not a gate", () => {
     // count and the listing with no word to the caller — an undercount
     // presented as a complete answer, which is the dishonest output this
     // engine's own standards forbid. A dangling symlink is the portable way
-    // to reach that path: `findStyleFiles` returns it (it is not a
-    // directory), and `censusStyleFile`'s `existsSync` then rejects it.
+    // to reach that path: since issue #135 the walk itself reports it, with
+    // the config key it was found under, and never hands it to the census.
     await withSyntheticProject(
       { components: literalComponents() },
       async project => {
@@ -263,9 +263,12 @@ describe("design-delta query raw-values — a query, not a gate", () => {
         expect(payload.files).toBe(1)
         expect(payload.diagnostics).toEqual([
           {
-            code: "missing-style-file",
+            code: "path-unreadable",
             file: "src/ui/field/ghost.styles.scss",
-            message: "no style file at src/ui/field/ghost.styles.scss",
+            key: "paths.componentsDir",
+            message: expect.stringContaining(
+              "could not read src/ui/field/ghost.styles.scss (under paths.componentsDir): ENOENT",
+            ),
           },
         ])
       },

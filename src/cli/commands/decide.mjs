@@ -59,6 +59,7 @@ import { parseFlags } from "../flags.mjs"
 import { sink } from "../gather-health-score.mjs"
 import { runAudit } from "./audit.mjs"
 import { runLint } from "./lint.mjs"
+import { parseJson } from "../../core/text.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = {
@@ -106,7 +107,7 @@ function readDecisionsFile(path) {
   let doc
   try {
     text = readFileSync(path, "utf8")
-    doc = JSON.parse(text)
+    doc = parseJson(text)
   } catch (err) {
     return { error: `could not read ${path}: ${err.message}` }
   }
@@ -137,7 +138,7 @@ function invalidContractsOf(config, root) {
     if (failedFiles.has(entry.file)) ids.add(entry.id)
   for (const file of failedFiles) {
     try {
-      const id = JSON.parse(readFileSync(join(root, file), "utf8"))?.id
+      const id = parseJson(readFileSync(join(root, file), "utf8"))?.id
       if (typeof id === "string") ids.add(id)
     } catch {
       // not JSON: matched by its file alone
@@ -458,7 +459,7 @@ export async function runDecide(cmdArgv, ctx) {
   if (opts.apply !== undefined) {
     let answers
     try {
-      answers = JSON.parse(readFileSync(resolve(String(opts.apply)), "utf8"))
+      answers = parseJson(readFileSync(resolve(String(opts.apply)), "utf8"))
     } catch (err) {
       return fail(`could not read ${opts.apply}: ${err.message}`)
     }
