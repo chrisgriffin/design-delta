@@ -476,13 +476,61 @@ function renderHeader(model) {
 const TOGGLE_TRUE_BRANCH_GAP =
   "/* GAP: replace with what this toggle stands for */"
 
+// A contract's prop key is the code prop's name, which may carry `-`
+// (`aria-label`) or be a reserved word (`class`). Neither is a binding name,
+// so each prop renders under a LOCAL name: the key itself when it is a plain
+// identifier that is not reserved, else its camel-cased form (`ariaLabel`),
+// with `Prop` appended when that is still reserved. The props object quotes a
+// key that is not an identifier, and the example destructures the key into
+// its local name and passes the local back under the original attribute.
+const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/
+const RESERVED = new Set(
+  (
+    "break case catch class const continue debugger default delete do else " +
+    "enum export extends false finally for function if implements import in " +
+    "instanceof interface let new null package private protected public " +
+    "return static super switch this throw true try typeof var void while " +
+    "with yield await arguments eval undefined"
+  ).split(" "),
+)
+
+function localName(name) {
+  if (IDENTIFIER.test(name) && !RESERVED.has(name)) return name
+  const camel = name.replace(/-+([A-Za-z0-9])/g, (_m, c) => c.toUpperCase())
+  const safe = camel.replace(/[^A-Za-z0-9_$]/g, "")
+  return IDENTIFIER.test(safe) && !RESERVED.has(safe) ? safe : `${safe}Prop`
+}
+
+// One local name per prop, unique within the model: a derived name that
+// collides with another prop's (`aria-label` beside `ariaLabel`) takes a
+// numeric suffix, in prop order, so the render stays deterministic.
+function localNames(props) {
+  const taken = new Set(props.map(p => p.name).filter(n => localName(n) === n))
+  const out = new Map()
+  for (const { name } of props) {
+    let local = localName(name)
+    if (local !== name) {
+      const base = local
+      for (let i = 2; taken.has(local); i++) local = `${base}${i}`
+      taken.add(local)
+    }
+    out.set(name, local)
+  }
+  return out
+}
+
+function propertyKey(name) {
+  return IDENTIFIER.test(name) ? name : JSON.stringify(name)
+}
+
 function renderPropEntry(prop) {
+  const key = propertyKey(prop.name)
   const target = JSON.stringify(prop.designName)
   if (prop.kind === "enum") {
     const body = prop.values
       .map(v => `      ${JSON.stringify(v)}: ${JSON.stringify(v)},`)
       .join("\n")
-    return `    ${prop.name}: figma.enum(${target}, {\n${body}\n    }),`
+    return `    ${key}: figma.enum(${target}, {\n${body}\n    }),`
   }
   // A `toggle` mechanism's boolean hides a region rather than passing a
   // value, so the binding needs both branches (issue #457). The true branch
@@ -490,18 +538,16 @@ function renderPropEntry(prop) {
   // with none named it is a GAP, not a guess.
   if (prop.mechanism === "toggle")
     return [
-      `    ${prop.name}: figma.boolean(${target}, {`,
+      `    ${key}: figma.boolean(${target}, {`,
       prop.gates === undefined
         ? `      true: undefined ${TOGGLE_TRUE_BRANCH_GAP},`
         : `      true: figma.instance(${JSON.stringify(prop.gates)}),`,
       "      false: undefined,",
       "    }),",
     ].join("\n")
-  if (prop.kind === "boolean")
-    return `    ${prop.name}: figma.boolean(${target}),`
-  if (prop.kind === "instance")
-    return `    ${prop.name}: figma.instance(${target}),`
-  return `    ${prop.name}: figma.string(${target}),`
+  if (prop.kind === "boolean") return `    ${key}: figma.boolean(${target}),`
+  if (prop.kind === "instance") return `    ${key}: figma.instance(${target}),`
+  return `    ${key}: figma.string(${target}),`
 }
 
 // Omitted entirely when nothing is mapped — a conformant propless Code
@@ -513,13 +559,20 @@ function renderPropsBlock(props) {
 }
 
 function renderExample(model) {
-  const paramNames = model.props.map(p => p.name)
-  const destructure = paramNames.length ? `{ ${paramNames.join(", ")} }` : ""
+  const locals = localNames(model.props)
+  const params = model.props.map(({ name }) =>
+    locals.get(name) === name
+      ? name
+      : `${propertyKey(name)}: ${locals.get(name)}`,
+  )
+  const destructure = params.length ? `{ ${params.join(", ")} }` : ""
   // `children` is structurally the element's CHILD in JSX, never an
   // attribute — emitting `children={children}` alongside a child is invalid
   // React and the child silently wins. Every other prop is an attribute.
   const attrProps = model.props.filter(p => p.name !== "children")
-  const attrs = attrProps.map(p => `${p.name}={${p.name}}`).join(" ")
+  const attrs = attrProps
+    .map(p => `${p.name}={${locals.get(p.name)}}`)
+    .join(" ")
   const openAttrs = attrs ? ` ${attrs}` : ""
   const name = model.componentName
 
@@ -620,7 +673,8 @@ ${inner}
  * destructured parameter, and an example element's attributes — because none
  * of those orderings mean anything to Code Connect, and the engine's own
  * prop-parity check already compares enum values as a set. An attribute run
- * is sorted only when every attribute in it is `name={name}`, the one shape
+ * is sorted only when every attribute in it is `name={name}` (or
+ * `aria-label={ariaLabel}`, a key bound under its local name), the one shape
  * the renderer emits: a spread's position decides what it overrides, so
  * anything else keeps its order (a false `match` is worse than a false
  * `stale`).
@@ -639,7 +693,8 @@ ${inner}
  * So is a string-literal attribute on an example element (issue #487): a prop
  * the design side does not model is declared `design: "none"` and the render
  * omits it, so a required one has to be supplied by hand for the example to
- * compile. Every attribute the renderer emits is `name={name}`, still compared.
+ * compile. Every attribute the renderer emits binds an identifier, still
+ * compared.
  *
  * `maskExample` cuts the `example` value out entirely, for an authored
  * contract whose body is hand-written and never itself drift.
@@ -746,7 +801,8 @@ function isToggleBranch(ts, node, key) {
   )
 }
 
-// `name={name}` — the one attribute shape the renderer emits.
+// `name={name}`, or `aria-label={ariaLabel}` for a key that is not a binding
+// name — the one attribute shape the renderer emits.
 function isSelfBound(ts, attr) {
   const value = attr.initializer
   return (
@@ -756,7 +812,8 @@ function isSelfBound(ts, attr) {
     ts.isJsxExpression(value) &&
     value.expression !== undefined &&
     ts.isIdentifier(value.expression) &&
-    value.expression.text === attr.name.text
+    (value.expression.text === attr.name.text ||
+      value.expression.text === localName(attr.name.text))
   )
 }
 
