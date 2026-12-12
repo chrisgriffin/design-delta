@@ -15,7 +15,9 @@
  * target per addressed contract's FILE KEY, since the component-listing
  * tool has a bulk per-file form. `--tokens`: the TOKEN plan (Phase 5.3) —
  * one target per addressed contract's `{fileKey, nodeId}` INSTEAD, since
- * the variable-lookup tool has no bulk form at all, only per-node. The two
+ * the variable-lookup tool has no bulk form at all, only per-node. (Since
+ * issue #380 the token plan is per file; since #138 it reads a page the last
+ * gather saved, so a paged file gets one target per page.) The two
  * are separate plans (different MCP tool, different target shape, different
  * output files) rather than one combined document — an agent runs one or
  * the other, matching how `ingest`/`ingest --tokens` already write to two
@@ -40,6 +42,7 @@
  * plan's one consumer is an agent, not a person reading a terminal.
  */
 
+import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
 import { resolveConfig, resolveRunConfig } from "../../core/config.mjs"
@@ -47,6 +50,7 @@ import { toPosixRelative } from "../../core/paths.mjs"
 import { loadContracts } from "../../spec/contracts.mjs"
 import { loadProvider } from "../../providers/index.mjs"
 import { parseFlags } from "../flags.mjs"
+import { parseJson } from "../../core/text.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = { boolean: ["--tokens", "--bindings"], value: [] }
@@ -116,7 +120,16 @@ export async function runGather(cmdArgv, ctx) {
       // A bare file identifier contributes its file to the token plan's
       // per-file targets (the plan only reads the file half of an address).
       .concat(configFiles)
-    const plan = provider.buildTokenGatherPlan(addresses, rawDir)
+    // A raw file an earlier gather saved, so a provider whose tool pages its
+    // answer can plan one target per page (issue #138). Unreadable is unsaved.
+    const readRaw = path => {
+      try {
+        return parseJson(readFileSync(resolve(process.cwd(), path), "utf8"))
+      } catch {
+        return undefined
+      }
+    }
+    const plan = provider.buildTokenGatherPlan(addresses, rawDir, { readRaw })
     io.stdout.write(JSON.stringify(plan, null, 2) + "\n")
     return 0
   }
