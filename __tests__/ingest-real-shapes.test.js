@@ -279,21 +279,33 @@ describe("ingest reads figma_execute's own answer (issue #138)", () => {
     })
   })
 
-  it("a failed run is a stated skip naming the tool's error", async () => {
-    await withProject(async project => {
-      const rawPath = write(project, "bindings.json", {
-        provider: "figma",
-        fileKey: "ACME123",
-        tool: "figma_execute",
-        payload: { success: false, result: null, error: "Execution timed out" },
+  it.each([
+    [
+      "with a null result",
+      { success: false, result: null, error: "Execution timed out" },
+    ],
+    [
+      "with no result key, as the tool returns it",
+      { success: false, error: "Execution timed out" },
+    ],
+  ])(
+    "a failed run is a stated skip naming the tool's error (%s)",
+    async (_label, payload) => {
+      await withProject(async project => {
+        const rawPath = write(project, "bindings.json", {
+          provider: "figma",
+          fileKey: "ACME123",
+          tool: "figma_execute",
+          payload,
+        })
+        const { code, result } = await ingest("--bindings", rawPath)
+        expect(code).toBe(0)
+        expect(result.skipped.map(s => s.reason).join("\n")).toContain(
+          "Execution timed out",
+        )
       })
-      const { code, result } = await ingest("--bindings", rawPath)
-      expect(code).toBe(0)
-      expect(result.skipped.map(s => s.reason).join("\n")).toContain(
-        "Execution timed out",
-      )
-    })
-  })
+    },
+  )
 
   it("the bindings plan passes timeout and fileKey", () => {
     const plan = buildBindingsGatherPlan(["ACME123:10:20"], "snap/raw")
@@ -428,4 +440,67 @@ describe("ingest skips a malformed entry and keeps the rest (issue #138)", () =>
       )
     })
   })
+
+  it("a VARIANT option list that is null reads as no options, as before", async () => {
+    await withProject(async project => {
+      const component = {
+        name: "Badge",
+        nodeId: "30:40",
+        type: "COMPONENT_SET",
+        properties: {
+          size: {
+            name: "size",
+            type: "VARIANT",
+            key: "size",
+            variantOptions: null,
+          },
+        },
+      }
+      const rawPath = write(project, "components.json", {
+        provider: "figma",
+        fileKey: "ACME123",
+        payload: [component],
+      })
+      const { code, result } = await ingest(rawPath)
+      expect(code).toBe(0)
+      expect(result.counts.components).toBe(1)
+      expect(result.skipped.map(s => s.reason).join("\n")).not.toContain(
+        "not a list",
+      )
+    })
+  })
+
+  it.each([
+    ["a string", "sm"],
+    ["an object", { a: 1 }],
+  ])(
+    "a VARIANT option list that is %s is still skipped",
+    async (_label, variantOptions) => {
+      await withProject(async project => {
+        const component = {
+          name: "Badge",
+          nodeId: "30:40",
+          type: "COMPONENT_SET",
+          properties: {
+            size: {
+              name: "size",
+              type: "VARIANT",
+              key: "size",
+              variantOptions,
+            },
+          },
+        }
+        const rawPath = write(project, "components.json", {
+          provider: "figma",
+          fileKey: "ACME123",
+          payload: [component],
+        })
+        const { code, result } = await ingest(rawPath)
+        expect(code).toBe(0)
+        expect(result.skipped.map(s => s.reason).join("\n")).toContain(
+          "has an option list that is not a list",
+        )
+      })
+    },
+  )
 })

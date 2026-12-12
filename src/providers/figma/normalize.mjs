@@ -309,7 +309,8 @@ function malformedVariantProperty(properties) {
   for (const prop of Object.values(properties)) {
     if (prop?.type !== "VARIANT") continue
     const options = prop.variantOptions
-    if (options !== undefined && !Array.isArray(options))
+    // null and undefined both read as no options, as the normalizer does.
+    if (options != null && !Array.isArray(options))
       return `VARIANT property "${prop.name}" has an option list that is not a list`
   }
   return null
@@ -1199,10 +1200,11 @@ export function censusBindingsFromRaw(payload) {
  */
 export function censusBindingsFromExecuteResult(raw) {
   // `figma_execute` answers `{success, result, ...}` (issue #138): the
-  // script's return value is `result`. A result saved as the tool returns it
-  // is unwrapped here; a bare result document (the shape before) still reads.
-  const wrapped =
-    isRecord(raw) && typeof raw.success === "boolean" && "result" in raw
+  // script's return value is `result`. A failed run answers
+  // `{success: false, error}` with no `result` key at all, so the unwrap keys
+  // on the boolean `success` alone. A bare result document (the shape before)
+  // still reads: its keys are node ids, never `success`.
+  const wrapped = isRecord(raw) && typeof raw.success === "boolean"
   if (wrapped && raw.success !== true)
     return {
       entries: [],
