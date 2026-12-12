@@ -115,6 +115,58 @@ describe("#134 — a bad alias excludes only its leaf, and the census continues"
     )
   })
 
+  // A `$root` token is a token like any other, so every walk that folds or
+  // checks an alias reaches it: a sibling-mode-set alias on one folds exactly
+  // as it would on a leaf, in its default value and in a mode override, and
+  // an alias AT a `$root` folds too.
+  describe("a $root token's alias in sibling mode sets folds like a leaf's", () => {
+    const modeSets = group => ({
+      sys: {},
+      "sys/light": { base: color("#ffffff"), ...group },
+      "sys/dark": { base: color("#000000"), ...group },
+    })
+
+    it.each([
+      [
+        "its default value",
+        { c: { $root: color("{sys.base}"), x: color("{sys.base}") } },
+        ["c", "c.x"],
+      ],
+      [
+        "a mode override",
+        {
+          c: {
+            $root: {
+              ...color("#123456"),
+              $extensions: { mode: { hc: "{sys.base}" } },
+            },
+          },
+        },
+        ["c"],
+      ],
+      [
+        "an alias at a $root",
+        {
+          c: { $root: color("{sys.base}") },
+          d: color("{sys.c.$root}"),
+        },
+        ["c", "d"],
+      ],
+    ])("in %s", async (_label, group, ids) => {
+      const result = await census(modeSets(group))
+      expect(result.ok).toBe(true)
+      expect(result.excluded).toEqual([])
+      expect(result.diagnostics).toEqual([])
+      expect(result.tokens.map(t => t.id)).toEqual(
+        expect.arrayContaining(
+          ["sys/light", "sys/dark"].flatMap(set =>
+            ids.map(id => `${set}.${id}`),
+          ),
+        ),
+      )
+    })
+  })
+
   it("excludes a token whose $value is null, and what aliases it", async () => {
     const result = await census({
       base,

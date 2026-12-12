@@ -372,7 +372,14 @@ function foldSiblingModeAliases(tree, resolutionDoc = tree) {
     const out = {}
     for (const [key, child] of Object.entries(node)) {
       if (key.startsWith("$")) {
-        out[key] = child
+        // A group's `$root` token carries the group's id and is a token the
+        // parser resolves, so its aliases fold on the same terms as any
+        // other token's — `forEachToken` visits it the same way.
+        out[key] =
+          key === "$root" && idParts.length > 0 && isTokenNode(child)
+            ? foldToken(child, idParts.join("."))
+            : child
+        if (out[key] !== child) changed = true
         continue
       }
       out[key] = walk(child, [...idParts, key])
