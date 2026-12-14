@@ -47,15 +47,17 @@ export async function gatherHealthScore(auditResult, { io, globalOpts, bus }) {
     bus,
   })
 
-  let lint = { findings: [] }
+  // `runLint --json` writes exactly one document, always carrying a
+  // `findings` array, or nothing at all when it fails first.
+  let lint
   try {
-    lint = JSON.parse(captured.writes.join("")) || lint
+    lint = JSON.parse(captured.writes.join(""))
   } catch {
     lint = { findings: [] }
   }
 
   return computeHealthScore({
-    findings: [...(auditResult.findings || []), ...(lint.findings || [])],
+    findings: [...(auditResult.findings || []), ...lint.findings],
     counts: auditResult.counts || {},
   })
 }

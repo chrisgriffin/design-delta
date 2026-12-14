@@ -78,7 +78,7 @@ const PAGE_PROPERTIES = {
  * Read `limit` and `cursor` from a call's arguments. Returns `{error}` for a
  * value that is not a page, else `{offset, limit}`.
  */
-function pageArgs({ limit, cursor } = {}) {
+function pageArgs({ limit, cursor }) {
   if (
     limit !== undefined &&
     !(Number.isInteger(limit) && limit >= 1 && limit <= MAX_LIMIT)
@@ -333,7 +333,8 @@ export function createMcpServer({
   function invalidContracts(diagnostics, root) {
     const byFile = new Map()
     for (const diagnostic of diagnostics) {
-      const file = diagnostic.file ?? null
+      // Every `loadContracts` diagnostic names its file.
+      const file = diagnostic.file
       if (!byFile.has(file)) byFile.set(file, [])
       byFile.get(file).push(diagnostic)
     }
@@ -638,9 +639,8 @@ export function createMcpServer({
           designSource: false,
           bindingFile: bindingChecked ? "not-applicable" : null,
         })),
-      ].sort((a, b) =>
-        compareEntities(a.id ?? a.file ?? "", b.id ?? b.file ?? ""),
-      )
+        // A contract row always has an id; an uncontracted one, a file.
+      ].sort((a, b) => compareEntities(a.id ?? a.file, b.id ?? b.file))
 
       const counts = {
         componentsInCode: rows.filter(row => row.inCode).length,

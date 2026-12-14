@@ -55,10 +55,9 @@ const FUNCTION_COMPONENT_TYPES = new Set([
   "VoidFunctionComponent",
 ])
 
+// A type reference's name is an EntityName: an identifier or a qualified name.
 function lastName(ts, typeName) {
-  if (ts.isIdentifier(typeName)) return typeName.text
-  if (ts.isQualifiedName(typeName)) return typeName.right.text
-  return undefined
+  return ts.isIdentifier(typeName) ? typeName.text : typeName.right.text
 }
 
 function annotationPropsType(ts, typeNode) {
@@ -114,7 +113,8 @@ function resolveDeclaration(ts, declaration, declarations, seen) {
       localName: declaration.name?.text,
     }
   }
-  if (!ts.isVariableDeclaration(declaration)) return null
+  // Every other declaration reaching here is a variable declaration with an
+  // identifier name: `localDeclarations` and `collectExports` keep no other.
   const resolved = resolveExpression(
     ts,
     declaration.initializer,
@@ -126,9 +126,7 @@ function resolveDeclaration(ts, declaration, declarations, seen) {
     ...resolved,
     propsTypeNode:
       resolved.propsTypeNode || annotationPropsType(ts, declaration.type),
-    localName: ts.isIdentifier(declaration.name)
-      ? declaration.name.text
-      : resolved.localName,
+    localName: declaration.name.text,
   }
 }
 

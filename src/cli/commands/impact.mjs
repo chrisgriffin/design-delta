@@ -73,7 +73,7 @@ async function tokenImpact(entity, config, root, bus) {
   const tokenCensus = await censusTokens(config, { root, onProgress: bus })
   if (!tokenCensus.ok) {
     return {
-      error: tokenCensus.diagnostics[0]?.message || "the tokens census failed",
+      error: tokenCensus.diagnostics[0].message,
     }
   }
 

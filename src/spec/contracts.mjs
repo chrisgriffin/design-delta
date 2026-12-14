@@ -207,7 +207,7 @@ function humanizeError(error) {
     const allowed =
       error.keyword === "const"
         ? String(error.params.allowedValue)
-        : (error.params.allowedValues || []).join(", ")
+        : error.params.allowedValues.join(", ")
     return `${path} must be one of: ${allowed}`
   }
 
@@ -232,7 +232,7 @@ function humanizeError(error) {
 }
 
 function schemaDiagnostics(errors, { file, contractId }) {
-  const relevant = (errors || []).filter(error => !isBranchNoise(error))
+  const relevant = errors.filter(error => !isBranchNoise(error))
   const out = []
   const seen = new Set()
   for (const error of relevant) {
@@ -392,9 +392,8 @@ function checkAnatomyNodes(
       push({
         code: "unknown-anatomy-child",
         path: pathAt(`${name}.children[${index}]`),
-        message: `anatomy node "${name}" lists child "${child}", which is not declared in anatomy${
-          knownNodes ? ` (declared: ${knownNodes})` : ""
-        }`,
+        // Never empty here: `name` itself is one of the known nodes.
+        message: `anatomy node "${name}" lists child "${child}", which is not declared in anatomy (declared: ${knownNodes})`,
       })
     })
 
@@ -440,10 +439,9 @@ function checkAnatomyNodes(
   }
 }
 
-/** `"a"`, `"a" and "b"`, `"a", "b" and "c"` — a readable list of names. */
+/** `"a" and "b"`, `"a", "b" and "c"` — a readable list of two or more names. */
 function joinNames(names) {
   const quoted = names.map(name => `"${name}"`)
-  if (quoted.length < 2) return quoted.join("")
   return `${quoted.slice(0, -1).join(", ")} and ${quoted[quoted.length - 1]}`
 }
 

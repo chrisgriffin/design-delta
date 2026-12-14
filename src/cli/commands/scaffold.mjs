@@ -202,7 +202,7 @@ function draftElementStyleProps(declarations, resolveTokenBinding) {
 // @returns {(varName: string) => string[]}
 function buildTokenBindingResolver(tokenCensus, cssVarPrefix) {
   const tokenIdsByVarName = new Map()
-  for (const token of tokenCensus?.tokens || []) {
+  for (const token of tokenCensus.tokens) {
     for (const candidate of candidateVarNames(token, cssVarPrefix)) {
       if (!tokenIdsByVarName.has(candidate))
         tokenIdsByVarName.set(candidate, [])
@@ -240,13 +240,10 @@ function draftStyles(anatomy, fileIndex, props, resolveTokenBinding) {
   let tokenBindingCount = 0
 
   // Root first, as `runStylesCheck` does — a child's descendant form and a
-  // child's variant under the root's modifier both resolve through it.
-  const rootSelector =
-    anatomy.root &&
-    typeof anatomy.root === "object" &&
-    !Array.isArray(anatomy.root)
-      ? locateElementSelector(anatomy.root, "root", fileIndex)
-      : null
+  // child's variant under the root's modifier both resolve through it. A
+  // drafted anatomy always has an object `root` (`buildScaffoldAnatomy`
+  // visits it first, and a variant base is one of its results).
+  const rootSelector = locateElementSelector(anatomy.root, "root", fileIndex)
 
   for (const elementName of Object.keys(anatomy).sort()) {
     const node = anatomy[elementName]

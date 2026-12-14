@@ -193,7 +193,7 @@ export async function runVerify(cmdArgv, ctx) {
 
   let audit = { findings: [], diagnostics: [] }
   try {
-    audit = JSON.parse(captured.writes.join("")) || audit
+    audit = JSON.parse(captured.writes.join(""))
   } catch {
     io.stderr.write(
       "design-delta verify: could not read the audit result — treating the run as failed.\n",
@@ -201,7 +201,7 @@ export async function runVerify(cmdArgv, ctx) {
     return 1
   }
 
-  const findings = sortFindings(audit.findings || [])
+  const findings = sortFindings(audit.findings)
   const counts = countBySeverity(findings)
 
   // Severities `--fail-on <severity>` gates on: that severity and everything
@@ -230,7 +230,7 @@ export async function runVerify(cmdArgv, ctx) {
     failBelow.value !== null && healthScore < failBelow.value
   const unchecked = uncheckedSurfaces(
     {
-      contracts: contracts.contracts || [],
+      contracts: contracts.contracts,
       diagnostics: contracts.diagnostics,
     },
     audit,
@@ -254,14 +254,14 @@ export async function runVerify(cmdArgv, ctx) {
           unchecked,
           contracts: {
             ok: contractsOk,
-            checked: (contracts.contracts || []).length,
+            checked: contracts.contracts.length,
             diagnostics: contracts.diagnostics,
           },
           findings: { counts, total: findings.length },
           healthScore,
           healthScorePillars,
           // Reported, never gating — see the module docblock.
-          diagnostics: audit.diagnostics || [],
+          diagnostics: audit.diagnostics,
         },
         null,
         2,
@@ -273,7 +273,7 @@ export async function runVerify(cmdArgv, ctx) {
   const lines = []
   lines.push(
     contractsOk
-      ? `OK    ${(contracts.contracts || []).length} contract(s) valid`
+      ? `OK    ${contracts.contracts.length} contract(s) valid`
       : `FAIL  ${contracts.diagnostics.length} contract diagnostic(s) under ${contractsDir}`,
   )
   for (const diagnostic of contracts.diagnostics) {
@@ -305,7 +305,7 @@ export async function runVerify(cmdArgv, ctx) {
   if (reportedParts.length > 0) {
     lines.push(`      (${reportedParts.join(", ")} — reported, not gating)`)
   }
-  const skipped = (audit.diagnostics || []).length
+  const skipped = audit.diagnostics.length
   if (skipped > 0) {
     lines.push(
       `      (${skipped} diagnostic(s) — reported; only a skipped surface above fails the gate)`,

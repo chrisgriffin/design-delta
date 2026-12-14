@@ -72,9 +72,9 @@ const FORMATS = {
       const decisions = renderDecisionsHuman(result.decided)
       return [
         renderHealthScoreLine(ctx.healthScore, ctx.healthScorePillars),
-        renderSeveritySummary(result.findings || []),
+        renderSeveritySummary(result.findings),
         "",
-        renderFindingsHuman(result.findings || [], {
+        renderFindingsHuman(result.findings, {
           noneMessage: "No findings.",
         }),
         ...(decisions ? ["", decisions] : []),
@@ -89,7 +89,7 @@ const FORMATS = {
   },
   sarif: {
     file: "drift-report.sarif",
-    render: result => renderFindingsSarif(result.findings || []),
+    render: result => renderFindingsSarif(result.findings),
   },
   "pr-comment": {
     file: "drift-report-pr-comment.md",
@@ -171,7 +171,7 @@ export async function runReport(cmdArgv, ctx) {
     io.stderr.write(
       "design-delta report: the audit produced no readable result\n",
     )
-    return auditCode || 1
+    return auditCode
   }
 
   const { reportDir } = resolvePaths(config)
@@ -197,7 +197,7 @@ export async function runReport(cmdArgv, ctx) {
     ? { total: null, pillars: null }
     : await gatherHealthScore(result, { io, globalOpts, bus })
   const renderCtx = {
-    actions: reportConfig.actions || {},
+    actions: reportConfig.actions,
     healthScore: health.total,
     healthScorePillars: health.pillars,
     ...(opts.noTimestamp

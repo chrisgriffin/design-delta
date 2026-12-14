@@ -137,7 +137,7 @@ export async function computeMap({ globalOpts = {}, bus, stderr }) {
     }
   }
 
-  const findings = audit.findings || []
+  const findings = audit.findings
   const skipped = audit.skipped || {}
   // A skipped surface (no `typescript` for components, an unparseable
   // `tokens.json`) ran NOTHING — `audit` itself never gates on this
@@ -186,7 +186,7 @@ export async function computeMap({ globalOpts = {}, bus, stderr }) {
     // "report the count, don't re-derive" precedent `audit`'s own human
     // renderer already sets for `counts.exempted`.
     const contracted =
-      (audit.counts?.contracts ?? 0) - contractOnly.length - draft.length
+      audit.counts.contracts - contractOnly.length - draft.length
     components = { contracted, uncontracted, contractOnly, draft }
   }
 
@@ -207,9 +207,9 @@ export async function computeMap({ globalOpts = {}, bus, stderr }) {
     const unreferencedIds = new Set()
     for (const finding of findings) {
       if (!UNREFERENCED_RULE_IDS.has(finding.ruleId)) continue
-      for (const id of finding.data?.tokens || []) unreferencedIds.add(id)
+      for (const id of finding.data.tokens) unreferencedIds.add(id)
     }
-    const total = audit.counts?.tokens ?? 0
+    const total = audit.counts.tokens
     const unreferenced = unreferencedIds.size
     const referenced = total - unreferenced
     tokens = { total, referenced, unreferenced }
@@ -219,7 +219,7 @@ export async function computeMap({ globalOpts = {}, bus, stderr }) {
     command: "map",
     components,
     tokens,
-    exempted: audit.counts?.exempted ?? 0,
+    exempted: audit.counts.exempted,
     ...(Object.keys(skipped).length > 0 ? { skipped } : {}),
   }
 

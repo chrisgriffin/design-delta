@@ -89,7 +89,7 @@ const runDesignComponentsSchema = ajv.compile(DESIGN_COMPONENTS_SCHEMA)
 export function validateDesignComponents(snapshot) {
   const valid = runDesignComponentsSchema(snapshot)
   if (valid) return { valid: true, errors: [] }
-  const errors = (runDesignComponentsSchema.errors || []).map(
+  const errors = runDesignComponentsSchema.errors.map(
     err => `${err.instancePath || "(root)"} ${err.message}`,
   )
   return { valid: false, errors }
@@ -122,7 +122,7 @@ const runDesignTokensSchema = ajv.compile(DESIGN_TOKENS_SCHEMA)
 export function validateDesignTokens(snapshot) {
   const valid = runDesignTokensSchema(snapshot)
   if (valid) return { valid: true, errors: [] }
-  const errors = (runDesignTokensSchema.errors || []).map(
+  const errors = runDesignTokensSchema.errors.map(
     err => `${err.instancePath || "(root)"} ${err.message}`,
   )
   return { valid: false, errors }
@@ -218,7 +218,7 @@ export function validateDesignOptions(options) {
   if (options === undefined) return { valid: true, errors: [] }
   const valid = runConfigSchema(options)
   if (valid) return { valid: true, errors: [] }
-  const errors = (runConfigSchema.errors || []).map(
+  const errors = runConfigSchema.errors.map(
     err => `${err.instancePath || "(root)"} ${err.message}`,
   )
   return { valid: false, errors }

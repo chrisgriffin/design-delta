@@ -64,9 +64,7 @@ const runAnswersSchema = ajv.compile(
 
 function schemaErrors(run, doc) {
   if (run(doc)) return []
-  return (run.errors || []).map(
-    err => `${err.instancePath || "(root)"} ${err.message}`,
-  )
+  return run.errors.map(err => `${err.instancePath || "(root)"} ${err.message}`)
 }
 
 /** @param {unknown} doc @returns {string[]} */
@@ -202,7 +200,9 @@ export function buildDecisions({
     (a, b) =>
       PILES.indexOf(a.pile) - PILES.indexOf(b.pile) ||
       SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] ||
-      (a.ruleId < b.ruleId ? -1 : a.ruleId > b.ruleId ? 1 : 0),
+      // Never equal: a decision is one rule in one pile, so two decisions
+      // that reach here (same pile) never share a rule id.
+      (a.ruleId < b.ruleId ? -1 : 1),
   )
 
   // An entry is done when its rule ran and no current finding of it names any
@@ -341,26 +341,6 @@ export function applyAnswers({
         entities: keys,
         to: "config",
       })
-    } else if (answer.answer === "remove-exemption") {
-      for (const item of items) {
-        const list = nextConfig.exemptions?.[item.exemptedFrom]
-        if (!Array.isArray(list)) continue
-        const subject = subjectKey(item.subject)
-        nextConfig.exemptions[item.exemptedFrom] = list.filter(
-          entry =>
-            exemptionEntity(entry) !== item.entity ||
-            exemptionSubject(entry) !== subject,
-        )
-        if (nextConfig.exemptions[item.exemptedFrom].length === 0)
-          delete nextConfig.exemptions[item.exemptedFrom]
-      }
-      written.push({
-        id: decision.id,
-        ruleId: decision.ruleId,
-        answer: answer.answer,
-        entities: keys,
-        to: "config",
-      })
     } else if (ACTION_ANSWERS.includes(answer.answer)) {
       // The new answer replaces the old one for its own entities only: an
       // earlier entry keeps every entity this answer does not name, and is
@@ -390,6 +370,28 @@ export function applyAnswers({
         answer: answer.answer,
         entities: keys,
         to: "decisions",
+      })
+    } else {
+      // `remove-exemption`, the one answer left: the answers schema admits
+      // no other.
+      for (const item of items) {
+        const list = nextConfig.exemptions?.[item.exemptedFrom]
+        if (!Array.isArray(list)) continue
+        const subject = subjectKey(item.subject)
+        nextConfig.exemptions[item.exemptedFrom] = list.filter(
+          entry =>
+            exemptionEntity(entry) !== item.entity ||
+            exemptionSubject(entry) !== subject,
+        )
+        if (nextConfig.exemptions[item.exemptedFrom].length === 0)
+          delete nextConfig.exemptions[item.exemptedFrom]
+      }
+      written.push({
+        id: decision.id,
+        ruleId: decision.ruleId,
+        answer: answer.answer,
+        entities: keys,
+        to: "config",
       })
     }
   }

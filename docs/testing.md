@@ -26,6 +26,12 @@ mirrors code says what the code says.
   this native-ESM source with no transform step, so run the script and never
   bare `jest`. CI runs it as the `test_22` job on Node 22, and again on Node
   24 and 26 on a push to `main`.
+- Coverage — every `npm test` collects it over all of `src/` and `scripts/`
+  and fails below 100% statements, branches, functions or lines
+  (`jest.config.mjs`). A module no test imports counts as 0%. Code no input
+  can reach is deleted, never hidden with an `istanbul ignore` or `c8 ignore`
+  comment. Per-file numbers land in the gitignored
+  `coverage/coverage-summary.json`.
 
 What each step of the chain checks:
 

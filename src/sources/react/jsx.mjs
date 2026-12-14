@@ -254,7 +254,6 @@ function isFunctionLike(ts, node) {
 // nested function/arrow (an event handler, a `.map` callback), which is a
 // different scope's returns, not this component's.
 function collectReturnStatements(ts, node, out) {
-  if (!node) return
   if (ts.isReturnStatement(node)) {
     out.push(node)
     return
@@ -323,7 +322,6 @@ function stripTypeWrappers(ts, node) {
 // The string literal an expression is, or undefined.
 function stringLiteralOf(ts, node) {
   const expr = stripTypeWrappers(ts, node)
-  if (!expr) return undefined
   if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr))
     return expr.text
   return undefined
@@ -335,9 +333,7 @@ function stringLiteralOf(ts, node) {
 // `props["as"]`). The caller decides what a prop holds, an element or a
 // component, so a tag holding one is unresolved whatever shape it is read in.
 function isPropValue(ts, node, scope) {
-  if (!scope) return false
   const expr = stripTypeWrappers(ts, node)
-  if (!expr) return false
   if (ts.isIdentifier(expr))
     return scope.props.has(expr.text) || scope.propObjects.has(expr.text)
   if (
@@ -390,7 +386,6 @@ function isComponentShaped(ts, expr) {
 function tagBindingOf(ts, initializer, scope) {
   if (!initializer) return undefined
   const expr = stripTypeWrappers(ts, initializer)
-  if (!expr) return undefined
   if (isPropValue(ts, expr, scope)) return null
   const literal = stringLiteralOf(ts, expr)
   if (literal !== undefined) return literal
@@ -415,10 +410,10 @@ function tagBindingOf(ts, initializer, scope) {
 }
 
 // Every name a binding name binds: `a`, or each name inside `{a, b: [c]}`.
+// A binding name is an identifier or a binding pattern, never anything else.
 function boundNames(ts, name, out = []) {
-  if (!name) return out
   if (ts.isIdentifier(name)) out.push(name.text)
-  else if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name))
+  else
     for (const element of name.elements)
       if (!ts.isOmittedExpression(element)) boundNames(ts, element.name, out)
   return out
@@ -599,7 +594,7 @@ function buildScope(ts, fn, sourceFile, candidate) {
     }
   }
 
-  const [propsParam, ...rest] = fn.parameters || []
+  const [propsParam, ...rest] = fn.parameters
   const propsName =
     propsParam && ts.isIdentifier(propsParam.name) ? propsParam.name.text : null
   if (propsParam && ts.isObjectBindingPattern(propsParam.name))
@@ -615,8 +610,7 @@ function buildScope(ts, fn, sourceFile, candidate) {
   collectVarNames(ts, fn.body, vars)
   shadow(scope, vars)
 
-  const path = candidate ? pathTo(ts, fn.body, candidate) : [fn.body]
-  for (const node of path) {
+  for (const node of pathTo(ts, fn.body, candidate)) {
     if (ts.isBlock(node) || ts.isCaseClause(node) || ts.isDefaultClause(node))
       addBlockDeclarations(ts, node.statements, scope)
     else if (ts.isCaseBlock(node))
@@ -745,16 +739,11 @@ function buildChildren(ts, children, declineRef) {
       return { nodes: out, variableCount }
     }
 
-    if (ts.isJsxExpression(child)) {
-      const node = classifyExpressionChild(ts, child, declineRef)
-      if (node === VARIABLE_COUNT) {
-        variableCount = true
-        continue
-      }
-      if (node) out.push(node)
-      continue
-    }
-    // Anything else (a stray comment token, etc.) carries nothing — skip.
+    // A JSX child is text, an element, a fragment or an expression: this is
+    // the last of the four.
+    const node = classifyExpressionChild(ts, child, declineRef)
+    if (node === VARIABLE_COUNT) variableCount = true
+    else if (node) out.push(node)
   }
   return { nodes: out, variableCount }
 }
@@ -799,7 +788,6 @@ function resolveTag(ts, tagNameNode, scope) {
 function rendersNothing(ts, candidate) {
   if (candidate === undefined) return true // a bare `return;`
   const expr = unwrapParens(ts, candidate)
-  if (!expr) return true
   return (
     expr.kind === ts.SyntaxKind.NullKeyword ||
     (ts.isIdentifier(expr) && expr.text === "undefined")
@@ -901,8 +889,9 @@ function intersectNodes(a, b) {
       node.attributesResolved = false
   }
 
-  const aChildren = a.children || []
-  const bChildren = b.children || []
+  // Every element or component node carries a children list.
+  const aChildren = a.children
+  const bChildren = b.children
   // `childrenResolved: false` must SURVIVE the fold across three or more
   // branches. Each call builds a fresh node, so without carrying the flag
   // forward a first fold could set it and a second could silently drop it —
@@ -944,9 +933,9 @@ function literalAttributeValue(ts, initializer) {
   return { unresolved: true }
 }
 
+// Never entered with a decline already set: the root walk starts clean and
+// `buildChildren` stops at the first decline before building another child.
 function buildNode(ts, node, declineRef) {
-  if (declineRef.reason) return null
-
   const isSelfClosing = ts.isJsxSelfClosingElement(node)
   const tagNameNode = isSelfClosing ? node.tagName : node.openingElement.tagName
   const resolved = resolveTag(ts, tagNameNode, declineRef.scope)
@@ -996,7 +985,7 @@ function buildNode(ts, node, declineRef) {
         attributesResolved = false
         continue
       }
-      if (!ts.isJsxAttribute(attr)) continue
+      // The only other attribute kind is a plain `JsxAttribute`.
       // Recorded by its DOM name (`htmlFor` -> `for`), the vocabulary
       // contracts and the census share (issue #132).
       const name = ts.isJsxNamespacedName?.(attr.name)
@@ -1033,7 +1022,6 @@ function buildNode(ts, node, declineRef) {
 // A withheld child list stops the descent: nothing below it is known, so
 // naming positions inside it would invent detail.
 function collectUnresolvedPaths(node, path = "root", out = []) {
-  if (!node) return out
   if (node.kind === "unresolved") {
     out.push(path)
     return out
