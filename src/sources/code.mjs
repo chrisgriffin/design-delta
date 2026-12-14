@@ -592,12 +592,11 @@ function transformToCss(token, tokensSet) {
 
 const UNREADABLE = Symbol("unreadable")
 
-// Terrazzo's dimension and duration transforms build
-// `${$value.value}${$value.unit}`, and every composite member that is one (a
-// border's width, a shadow's offsets, a transition's timing, a typography
-// size) goes through them. A value in the legacy string form (`"4px"`) has
-// neither field, so it comes back as "undefinedundefined" instead of throwing
-// (issue #53). An `undefined` in the CSS that the authored value never held is
+// Terrazzo's duration transform builds `${$value.value}${$value.unit}`, and
+// every composite member that is one (a transition's timing) goes through it.
+// A value in the legacy string form (`"150ms"`) has neither field, so it comes
+// back as "undefinedundefined" instead of throwing (issue #53). Its dimension
+// transform reads the string form as written since 2.11 (#145). An `undefined` in the CSS that the authored value never held is
 // that failure, whatever the type.
 function leaksUndefined(css, authored) {
   const leaks = value =>
@@ -618,7 +617,7 @@ const OBJECT_FORM = {
 
 // One diagnostic per token naming every value of it that could not be read as
 // CSS (issue #53): `labels` is "." for the default value and each mode's name.
-// ponytail: the legacy string is reported, not converted. Parse it into
+// ponytail: a legacy string duration is reported, not converted. Parse it into
 // `{value, unit}` before the transform if a real project needs those tokens
 // compared rather than reported.
 function unreadableValueDiagnostic(token, labels) {

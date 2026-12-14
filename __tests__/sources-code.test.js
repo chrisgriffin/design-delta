@@ -250,9 +250,11 @@ describe("sources/code — censusTokens flattens composite $values to cssValue (
 })
 
 describe("sources/code — censusTokens never censuses a value nobody wrote", () => {
-  // The legacy string form of a dimension/duration (`"4px"`). DTCG 2025.10
-  // writes it `{value, unit}`, and the CSS transform reads those two fields off
-  // whatever it is handed — a string has neither.
+  // The legacy string form of a duration (`"150ms"`). DTCG 2025.10 writes it
+  // `{value, unit}`, and Terrazzo's duration transform reads those two fields
+  // off whatever it is handed — a string has neither. Its dimension transform
+  // reads the string form as written since 2.11 (#145), so a string dimension,
+  // and a border whose width is one, now get a CSS value and are compared.
   const doc = {
     space: {
       $type: "dimension",
@@ -263,15 +265,36 @@ describe("sources/code — censusTokens never censuses a value nobody wrote", ()
         $extensions: { mode: { dense: "2px" } },
       },
       alias: { $value: "{space.sm}" },
+    },
+    motion: {
+      $type: "duration",
+      fast: { $value: "150ms" },
+      base: { $value: { value: 200, unit: "ms" } },
+      moded: {
+        $value: { value: 200, unit: "ms" },
+        $extensions: { mode: { reduced: "0ms" } },
+      },
+      alias: { $value: "{motion.fast}" },
       aliasModed: {
-        $value: "{space.md}",
-        $extensions: { mode: { dense: "2px" } },
+        $value: "{motion.base}",
+        $extensions: { mode: { reduced: "0ms" } },
       },
     },
-    motion: { $type: "duration", fast: { $value: "150ms" } },
     edge: {
       $type: "border",
       thin: { $value: { color: "#000000", width: "1px", style: "solid" } },
+    },
+    // A composite built on a string duration: unreadable, and with no object
+    // form of its own to point to.
+    fade: {
+      $type: "transition",
+      in: {
+        $value: {
+          duration: "150ms",
+          delay: { value: 0, unit: "ms" },
+          timingFunction: [0, 0, 1, 1],
+        },
+      },
     },
   }
   const fs = {
@@ -280,56 +303,74 @@ describe("sources/code — censusTokens never censuses a value nobody wrote", ()
     statSync: () => ({ isDirectory: () => false, isFile: () => true }),
   }
 
-  it("#53 a string dimension is reported once, by id, and carries no undefined", async () => {
+  it("#53 a string duration is reported once, by id, and carries no undefined", async () => {
     const result = await censusTokens({}, { fs })
     expect(result.ok).toBe(true)
     expect(JSON.stringify(result)).not.toContain("undefined")
 
     const byId = Object.fromEntries(result.tokens.map(t => [t.id, t]))
-    for (const id of ["space.sm", "space.alias", "motion.fast", "edge.thin"])
+    for (const id of ["motion.fast", "motion.alias", "fade.in"])
       expect(byId[id].cssValue).toBeUndefined()
     // The object form is untouched, and a mode that cannot be read loses only
     // that mode's CSS value.
-    expect(byId["space.md"].cssValue).toBe("8px")
-    expect(byId["space.moded"].cssValue).toBe("8px")
-    expect(byId["space.moded"].modeCssValues).toBeUndefined()
-    expect(byId["space.aliasModed"].cssValue).toBe("8px")
+    expect(byId["motion.base"].cssValue).toBe("200ms")
+    expect(byId["motion.moded"].cssValue).toBe("200ms")
+    expect(byId["motion.moded"].modeCssValues).toBeUndefined()
+    expect(byId["motion.aliasModed"].cssValue).toBe("200ms")
 
     const unreadable = result.diagnostics.filter(
       d => d.code === "token-value-unreadable",
     )
     expect(unreadable.map(d => d.tokenId)).toEqual([
-      "edge.thin",
+      "fade.in",
+      "motion.alias",
+      "motion.aliasModed",
       "motion.fast",
-      "space.alias",
-      "space.aliasModed",
-      "space.moded",
-      "space.sm",
+      "motion.moded",
     ])
-    const sm = unreadable.find(d => d.tokenId === "space.sm")
-    expect(sm.message).toContain('"4px"')
-    expect(sm.message).toContain('{"value": 4, "unit": "px"}')
-    expect(sm.file).toBe("tokens.json")
-    expect(sm.message).toMatch(/it has no CSS value and is not compared$/)
+    const fast = unreadable.find(d => d.tokenId === "motion.fast")
+    expect(fast.message).toContain('"150ms"')
+    expect(fast.message).toContain('{"value": 150, "unit": "ms"}')
+    expect(fast.file).toBe("tokens.json")
+    expect(fast.message).toMatch(/it has no CSS value and is not compared$/)
     // A mode-only failure says only that mode is lost; the default is still
     // compared.
-    const moded = unreadable.find(d => d.tokenId === "space.moded").message
-    expect(moded).toContain('"2px" (mode "dense")')
+    const moded = unreadable.find(d => d.tokenId === "motion.moded").message
+    expect(moded).toContain('"0ms" (mode "reduced")')
     expect(moded).toMatch(
       /; that mode has no CSS value; the default value is still compared$/,
     )
     expect(moded).not.toContain("it has no CSS value")
     // The alias note belongs to the value it describes: the default aliases
-    // space.md, the mode's literal aliases nothing.
+    // motion.base, the mode's literal aliases nothing.
     const aliasModed = unreadable.find(
-      d => d.tokenId === "space.aliasModed",
+      d => d.tokenId === "motion.aliasModed",
     ).message
-    expect(aliasModed).toContain('"2px" (mode "dense") could not')
+    expect(aliasModed).toContain('"0ms" (mode "reduced") could not')
     expect(aliasModed).not.toContain("an alias of")
-    expect(unreadable.find(d => d.tokenId === "space.alias").message).toContain(
-      '"4px" (an alias of "space.sm")',
-    )
+    expect(
+      unreadable.find(d => d.tokenId === "motion.alias").message,
+    ).toContain('"150ms" (an alias of "motion.fast")')
+    const fade = unreadable.find(d => d.tokenId === "fade.in").message
+    expect(fade).toMatch(/could not be read as CSS; it has no CSS value/)
+    expect(fade).not.toContain("DTCG writes")
     expect(result.tokens.some(t => "valueDiagnostic" in t)).toBe(false)
+  })
+
+  it("#145 a string dimension, and a border built on one, get a CSS value", async () => {
+    const result = await censusTokens({}, { fs })
+    const byId = Object.fromEntries(result.tokens.map(t => [t.id, t]))
+    expect(byId["space.sm"].cssValue).toBe("4px")
+    expect(byId["space.alias"].cssValue).toBe("4px")
+    expect(byId["space.md"].cssValue).toBe("8px")
+    expect(byId["space.moded"].modeCssValues).toEqual({ dense: "2px" })
+    expect(byId["edge.thin"].cssValue).toBe("1px solid #000")
+    const ids = result.diagnostics
+      .filter(d => d.code === "token-value-unreadable")
+      .map(d => d.tokenId)
+    expect(
+      ids.filter(id => id.startsWith("space.") || id.startsWith("edge.")),
+    ).toEqual([])
   })
 })
 
