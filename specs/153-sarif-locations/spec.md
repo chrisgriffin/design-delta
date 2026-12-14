@@ -15,10 +15,10 @@
 ## Functional requirements
 
 - FR-001: A component, anatomy or styles finding's uri is its contract's `sources.code.path`, or the contract file when it declares none; an `<id>.<element>` entity resolves to the longest matching contract id.
-- FR-002: A tokens finding's uri is the file its token is authored in (a `paths.tokensFile` directory), else the tokens file.
+- FR-002: A tokens finding's uri is the file its token is authored in (a `paths.tokensFile` directory, the token looked up by `data.token`, `data.tokens`, then `entity`), else the tokens file; a directory is never a uri.
 - FR-003: `data.file` with `data.line`, where a finding carries them, still win, the line as `region.startLine`; no line is invented.
 - FR-004: Each `tool.driver.rules` entry carries the rule's registry `description` as `fullDescription` and its first sentence as `shortDescription`.
-- FR-005: `report --format sarif` includes `lint`'s findings, run through the `lint` command itself; a run scoped away from tokens leaves them out.
+- FR-005: `report --format sarif` includes `lint`'s findings, run through the `lint` command itself; a scope flag keeps each lint finding only when it covers the surface that finding reads (token lint `--tokens`, contract lint `--components`, design-name lint by kind), and `--code-only` drops design-name lint.
 
 ## Success criteria
 

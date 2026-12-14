@@ -36,10 +36,11 @@ function finding(overrides) {
   }
 }
 
+// A `paths.tokensFile` directory: each token's file, and no `tokensFile`,
+// since a directory is never a uri.
 const LOCATIONS = {
   contracts: { badge: "ui/badge/badge.tsx", "nav/menu": "ui/nav/menu.tsx" },
   tokens: { "brand.color.fg": "tokens/brand.json" },
-  tokensFile: "tokens",
 }
 
 function uriOf(log, index = 0) {
@@ -88,6 +89,20 @@ describe("SARIF locations (#153)", () => {
     const log = render(
       [
         finding({
+          ruleId: "tokens/token-untracked",
+          surface: "tokens",
+          entity: "--brand-stray",
+        }),
+      ],
+      { locations: { ...LOCATIONS, tokens: {}, tokensFile: "tokens.json" } },
+    )
+    expect(uriOf(log).artifactLocation.uri).toBe("tokens.json")
+  })
+
+  it("a token finding in a tokens directory is never placed on the directory", () => {
+    const log = render(
+      [
+        finding({
           ruleId: "tokens/token-unreferenced",
           surface: "tokens",
           entity: "brand.color.fg",
@@ -108,8 +123,85 @@ describe("SARIF locations (#153)", () => {
     )
     expect(byRule).toEqual({
       "tokens/token-unreferenced": "tokens/brand.json",
-      "tokens/token-untracked": "tokens",
+      "tokens/token-untracked": "--brand-stray",
     })
+  })
+
+  it("a token finding whose entity is a var or design name resolves by data.token, then data.tokens", () => {
+    // Every shape a tokens-surface finding names its code token in: a CSS
+    // var name (`data.token` or `data.tokens`), a design variable name
+    // (`data.token`), the token itself (`entity`).
+    const tokens = {
+      "brand.color.fg": "tokens/brand.json",
+      "brand.color.bg": "tokens/base.json",
+    }
+    const shapes = [
+      [
+        { entity: "--brand-color-fg", data: { token: "brand.color.fg" } },
+        "tokens/brand.json",
+      ],
+      [
+        {
+          entity: "--brand-color",
+          data: { tokens: ["unknown.id", "brand.color.bg"] },
+        },
+        "tokens/base.json",
+      ],
+      [
+        {
+          entity: "color/fg/default",
+          side: "design",
+          data: { token: "brand.color.fg", tokens: ["brand.color.bg"] },
+        },
+        "tokens/brand.json",
+      ],
+      [{ entity: "brand.color.bg" }, "tokens/base.json"],
+      [{ entity: "color/fg/other", side: "design" }, "color/fg/other"],
+    ]
+    for (const [shape, uri] of shapes) {
+      const log = render(
+        [finding({ ruleId: "tokens/x", surface: "tokens", ...shape })],
+        { locations: { ...LOCATIONS, tokens } },
+      )
+      expect({ shape, uri: uriOf(log).artifactLocation.uri }).toEqual({
+        shape,
+        uri,
+      })
+    }
+  })
+
+  it("a finding that carries data.path is placed on that file, never on a contract it shares a prefix with", () => {
+    // `coverage/uncontracted-component`: the entity is the file, which no
+    // contract owns, though `badge/` starts with the contract id `badge`.
+    const log = render(
+      [
+        finding({
+          ruleId: "coverage/uncontracted-component",
+          surface: "coverage",
+          entity: "badge/badge-group.tsx",
+          data: { path: "badge/badge-group.tsx" },
+        }),
+      ],
+      { locations: { ...LOCATIONS, base: "packages/ds" } },
+    )
+    expect(uriOf(log)).toEqual({
+      artifactLocation: { uri: "packages/ds/badge/badge-group.tsx" },
+    })
+  })
+
+  it("a token lint finding's data.path is a token path, never a file", () => {
+    const log = render(
+      [
+        finding({
+          ruleId: "lint/unknown-dollar-field",
+          surface: "lint",
+          entity: "brand.color.fg.$typo",
+          data: { path: "brand.color.fg", key: "$typo" },
+        }),
+      ],
+      { locations: { ...LOCATIONS, tokens: {}, tokensFile: "tokens.json" } },
+    )
+    expect(uriOf(log).artifactLocation.uri).toBe("tokens.json")
   })
 
   it("data.file and data.line still win, with the line as the region", () => {
@@ -201,7 +293,7 @@ describe("SARIF locations (#153)", () => {
       r => r.locations[0].physicalLocation.artifactLocation.uri,
     )
     expect(uris.sort()).toEqual([
-      "packages/ds/tokens",
+      "--brand-stray",
       "packages/ds/tokens/brand.json",
       "packages/ds/ui/badge/badge.tsx",
       "unmapped",
@@ -369,6 +461,34 @@ describe("design-delta report --format sarif (#153)", () => {
     }
   })
 
+  it("puts lint on the tokens file however the config spells it", async () => {
+    // `lint` carries the tokens file as written: `./design/tokens.json`, or
+    // an absolute path, are the same project file as every other token
+    // result's.
+    for (const spell of [
+      file => `./${file}`,
+      (file, root) => join(root, file),
+    ]) {
+      const project = createSyntheticProject(LINTED)
+      try {
+        const { tokensFile } = project.config.paths
+        const config = JSON.parse(readFileSync(project.configPath, "utf8"))
+        config.paths.tokensFile = spell(tokensFile, project.root)
+        writeFileSync(project.configPath, JSON.stringify(config))
+        const log = await reportSarif(project)
+        const lint = log.runs[0].results.find(
+          r => r.ruleId === "lint/token-rule",
+        )
+        expect({
+          spelled: config.paths.tokensFile,
+          uri: lint.locations[0].physicalLocation.artifactLocation.uri,
+        }).toEqual({ spelled: config.paths.tokensFile, uri: tokensFile })
+      } finally {
+        project.cleanup()
+      }
+    }
+  })
+
   it("gives every rule descriptor its registry description", async () => {
     const project = createSyntheticProject(LINTED)
     try {
@@ -433,6 +553,13 @@ describe("design-delta report --format sarif — a project in a repository subfo
   it("makes every uri relative to the repository, a file in it", async () => {
     const project = inSubfolder(createSyntheticProject(LINTED))
     try {
+      // A component no contract references, whose path starts with the
+      // contract id `badge`: its finding names the file, not badge's.
+      const { componentsDir } = project.config.paths
+      writeFileSync(
+        join(project.root, componentsDir, "badge", "badge-group.tsx"),
+        "export function BadgeGroup() {\n  return <div />\n}\n",
+      )
       const log = await reportSarif(project)
       const { results } = log.runs[0]
       expect(results.length).toBeGreaterThan(0)
@@ -446,6 +573,61 @@ describe("design-delta report --format sarif — a project in a repository subfo
             existsSync(join(project.repo, uri)),
         }).toEqual({ ruleId: result.ruleId, uri, exists: true })
       }
+      expect(
+        results
+          .filter(r => r.ruleId === "coverage/uncontracted-component")
+          .map(r => r.locations[0].physicalLocation.artifactLocation.uri),
+      ).toEqual([`packages/ds/${componentsDir}/badge/badge-group.tsx`])
+    } finally {
+      project.cleanup()
+    }
+  })
+})
+
+describe("design-delta report --format sarif — lint under a scope flag (#153)", () => {
+  // `lint` runs three kinds of check: token lint (side `code`), contract lint
+  // (side `spec`) and design-name lint (side `design`). Each follows the
+  // surface it reads, as `audit`'s own scope flags do.
+  const SCOPED = {
+    ...LINTED,
+    design: { provider: "figma" },
+    lint: {
+      ...LINTED.lint,
+      contracts: {
+        enumVocabularies: [{ props: ["size"], values: ["xs"] }],
+      },
+      designNames: {
+        variablePattern: "^[a-z]+_[a-z]+$",
+        componentPattern: "^[a-z]",
+      },
+    },
+  }
+
+  function kinds(log) {
+    const lint = log.runs[0].results.filter(r => r.ruleId.startsWith("lint/"))
+    const names = new Set()
+    for (const r of lint) {
+      if (r.ruleId === "lint/token-rule") names.add("token")
+      if (r.ruleId === "lint/contract-enum-invalid") names.add("contract")
+      if (r.ruleId === "lint/design-name-invalid")
+        names.add(
+          /^design variable/.test(r.message.text) ? "variable" : "component",
+        )
+    }
+    return [...names].sort()
+  }
+
+  it.each([
+    [[], ["component", "contract", "token", "variable"]],
+    [["--code-only"], ["contract", "token"]],
+    [["--tokens"], ["token", "variable"]],
+    [["--components"], ["component", "contract"]],
+    [["--styles"], []],
+    [["--tokens", "--code-only"], ["token"]],
+  ])("report %j keeps the lint kinds %j", async (argv, expected) => {
+    const project = createSyntheticProject(SCOPED)
+    try {
+      expect(kinds(await reportSarif(project, argv))).toEqual(expected)
     } finally {
       project.cleanup()
     }
@@ -476,8 +658,8 @@ describe("design-delta report --format sarif — a tokens directory (#153)", () 
       )
       expect(tokenResults.length).toBeGreaterThan(0)
       for (const r of tokenResults)
-        expect(r.locations[0].physicalLocation.artifactLocation.uri).toMatch(
-          new RegExp(`^${dir}(/color\\.json)?$`),
+        expect(r.locations[0].physicalLocation.artifactLocation.uri).not.toBe(
+          dir,
         )
       expect(
         tokenResults.some(

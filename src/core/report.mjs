@@ -381,20 +381,43 @@ function contractOf(entity, contracts) {
 }
 
 /**
- * The file a finding is ABOUT, when it carries no `data.file`: the contract's
- * code path for a component-side finding, the token's file (else the tokens
- * file) for a token one. A `lint` finding on the code side is a token lint
- * (`lint/tier-alias-inverted`, `lint/vocabulary-invalid`, …) whose entity is
- * a token id, so it resolves as a token finding does; a contract- or
- * design-side lint finding resolves as a component one. `locations` is built
- * by the caller from the censuses (this layer reads no files); `undefined`
- * when none of it accounts for the finding.
+ * The file a token finding is about: the file its token is authored in,
+ * looked up by `data.token`, then each of `data.tokens`, then `entity` (a
+ * design-side or var-name finding names a design variable or a CSS var as its
+ * entity, and the code token, when it has one, in its data). Else the tokens
+ * file, which `locations` carries only when it is a single file: a directory
+ * is never a uri. `undefined` when neither accounts for it.
+ */
+function tokenFile(finding, tokens, tokensFile) {
+  const data = finding.data ?? {}
+  const ids = [
+    data.token,
+    ...(Array.isArray(data.tokens) ? data.tokens : []),
+    finding.entity,
+  ]
+  for (const id of ids)
+    if (typeof id === "string" && Object.hasOwn(tokens, id)) return tokens[id]
+  return tokensFile
+}
+
+/**
+ * The file a finding is ABOUT, when it carries no `data.file`. A token
+ * finding, or a `lint` finding on the code side (a token lint:
+ * `lint/tier-alias-inverted`, `lint/vocabulary-invalid`, …, whose entity is a
+ * token id), resolves through `tokenFile`. Any other finding that carries
+ * `data.path` names its file there (`coverage/uncontracted-component`'s
+ * entity is that file, which no contract owns); else its contract's code path,
+ * so a contract- or design-side lint finding resolves as a component one.
+ * `locations` is built by the caller from the censuses (this layer reads no
+ * files); `undefined` when none of it accounts for the finding.
  */
 function sarifFile(finding, locations) {
   const { contracts = {}, tokens = {}, tokensFile } = locations
   const { entity, surface, side } = finding
   if (surface === "tokens" || (surface === "lint" && side === "code"))
-    return tokens[entity] ?? tokensFile
+    return tokenFile(finding, tokens, tokensFile)
+  const path = finding.data?.path
+  if (typeof path === "string" && path !== "") return path
   return contractOf(entity, contracts)
 }
 
@@ -413,7 +436,9 @@ function withBase(base, file) {
  * Otherwise the uri is the file `sarifFile` resolves from `locations`, with
  * no region: the censuses record no line for a contract or a token, and a
  * line is never invented. Every file is prefixed with `locations.base`; a
- * finding no file accounts for keeps `entity` as its uri.
+ * finding no file accounts for keeps `entity` as its uri. Every file this
+ * reads is project-relative: the caller normalizes `data.file` and
+ * `data.path` the way it does `locations`.
  */
 function sarifPhysicalLocation(finding, locations = {}) {
   const { base = "" } = locations
@@ -448,8 +473,8 @@ function firstSentence(text) {
  * Render a findings list as a SARIF 2.1.0 log.
  *
  * Each result's uri is `data.file` with its `data.line` where the finding
- * carries them, else the file `options.locations` maps its entity to (the
- * contract's code path, the token's file), else `entity`. See
+ * carries them, else the file `options.locations` maps it to (the token's
+ * file, its `data.path`, its contract's code path), else `entity`. See
  * `docs/report-structure.md`.
  *
  * @param {object[]} findings
@@ -459,7 +484,8 @@ function firstSentence(text) {
  * @param {{contracts?: Record<string, string>, tokens?: Record<string, string>, tokensFile?: string, base?: string}} [options.locations]
  *   contract id → its code path (or its own file when it has none), token id
  *   → the file it is authored in, and the tokens file for any other token
- *   finding, all relative to the project root; `base` is the project root's
+ *   finding when it is a single file (never a directory), all relative to
+ *   the project root; `base` is the project root's
  *   path from the repository root, prefixed to every file uri
  * @returns {string} a JSON-stringified SARIF log
  */

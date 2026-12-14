@@ -288,8 +288,12 @@ section — each format's own natural reading order, not a shared one.
 the same findings, for GitHub code-scanning to ingest as inline PR annotations
 (`github/codeql-action/upload-sarif` — the workflow wiring is a separate,
 companion issue; this only emits the file). One `results[]` entry per finding,
-`lint`'s findings included: `report` runs the `lint` command for them, unless a
-scope flag narrows the run to surfaces other than tokens.
+`lint`'s findings included: `report` runs the `lint` command for them and
+keeps each one in the scope the run's flags narrow it to, by the surface it
+reads. A token lint (side `code`) needs `--tokens`, a contract lint (side
+`spec`) `--components`, and a design-name lint (side `design`) `--tokens` for
+a variable or `--components` for a component; with no scope flag every kind
+is kept. `--code-only` drops design-name lint, which reads the design side.
 
 | SARIF field                                          | Finding field                                                                   |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------- |
@@ -303,14 +307,23 @@ The uri, first match wins:
 
 1. `data.file`, when the finding carries one (today: `lint` findings, with the
    line the violation sits on in the tokens file).
-2. A `components`, `anatomy`, `styles` or `coverage` finding: its contract's
-   `sources.code.path`, or the contract file when it declares none. An
+2. A `tokens` finding, or a `lint` finding on the `code` side (a token lint
+   rule, whose entity is a token): when `paths.tokensFile` is a directory,
+   the file its token is authored in, the token looked up by `data.token`,
+   then each of `data.tokens`, then `entity` (a var-name or design-variable
+   finding names its code token in its data); with a single tokens file,
+   that file. A directory is never a uri: a token finding no file accounts
+   for falls to 4.
+3. Any other finding that carries `data.path` (`coverage/uncontracted-component`,
+   whose file no contract owns): that file. Otherwise its contract's
+   `sources.code.path`, or the contract file when it declares none; an
    `<id>.<element>` entity resolves to the longest contract id it starts with.
-3. A `tokens` finding, or a `lint` finding on the `code` side (a token lint
-   rule, whose entity is a token): the file its token is authored in, when
-   `paths.tokensFile` is a directory, else `paths.tokensFile`. A `lint`
-   finding on another side resolves as in 2.
+   A `lint` finding on another side than `code` resolves here.
 4. Otherwise `entity`, the same identifying string a report table renders.
+
+`data.file` and `data.path` are made project-relative first, as every other
+file is: `lint` carries the tokens file as the config spells it
+(`./tokens.json`, or an absolute path).
 
 Every file uri is relative to the repository the project sits in (the
 nearest folder at or above the project root holding `.git`), because code

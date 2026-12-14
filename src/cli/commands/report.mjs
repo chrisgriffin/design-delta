@@ -94,10 +94,10 @@ const FORMATS = {
   sarif: {
     file: "drift-report.sarif",
     // `ctx.sarif` is gathered only when this format is asked for (below):
-    // the lint findings, every rule's description, and the file each
-    // contract and token lives in.
-    render: (result, ctx) =>
-      renderFindingsSarif([...result.findings, ...ctx.sarif.lintFindings], {
+    // the audit's and lint's findings, every rule's description, and the
+    // file each contract and token lives in.
+    render: (_result, ctx) =>
+      renderFindingsSarif(ctx.sarif.findings, {
         ruleDescriptions: ctx.sarif.ruleDescriptions,
         locations: ctx.sarif.locations,
       }),
@@ -161,6 +161,40 @@ function repositoryRoot(root) {
   }
 }
 
+// A finding with its `data.file` and `data.path` made project-relative, as
+// every `locations` path is: `lint` carries the tokens file as the config
+// spells it (`./tokens.json`, or absolute), and the SARIF renderer prefixes
+// each with the repository base.
+function withRootRelativeFiles(finding, root) {
+  const { data } = finding
+  if (!data) return finding
+  const next = { ...data }
+  for (const key of ["file", "path"])
+    if (typeof data[key] === "string" && data[key] !== "")
+      next[key] = rootRelative(root, data[key])
+  return { ...finding, data: next }
+}
+
+// Whether a lint finding belongs to the scope the run was narrowed to, by the
+// surface its side reads, as `audit` narrows its own: a token lint (side
+// `code`) to `--tokens`, a contract lint (side `spec`) to `--components`, a
+// design-name lint (side `design`) to `--tokens` for a variable and
+// `--components` for a component, and never under `--code-only`, which
+// consults no design side.
+function lintInScope(finding, opts) {
+  const narrowed = ["components", "tokens", "styles", "anatomy"].some(
+    key => opts[key] === true,
+  )
+  const inScope = surface => !narrowed || opts[surface] === true
+  if (finding.side === "spec") return inScope("components")
+  if (finding.side === "design")
+    return (
+      opts.codeOnly !== true &&
+      inScope(finding.data?.kind === "variable" ? "tokens" : "components")
+    )
+  return inScope("tokens")
+}
+
 /**
  * Where each contract and token lives, for the SARIF renderer: a contract's
  * code path (its own file when it declares none), and, when `paths.tokensFile`
@@ -184,9 +218,10 @@ async function sarifLocations(config, root, bus) {
   const { tokensFile } = resolvePaths(config)
   const tokensAbs = resolve(root, tokensFile)
   const tokens = {}
-  if (existsSync(tokensAbs) && statSync(tokensAbs).isDirectory()) {
+  const isDirectory = existsSync(tokensAbs) && statSync(tokensAbs).isDirectory()
+  if (isDirectory) {
     // A directory the census cannot read has no `sources`; its findings
-    // fall back to the directory itself.
+    // fall back to their entity, since a directory is never a uri.
     const census = await censusTokens(config, { root, onProgress: bus })
     for (const [id, file] of Object.entries(census.sources ?? {}))
       tokens[id] = rootRelative(root, file)
@@ -198,7 +233,7 @@ async function sarifLocations(config, root, bus) {
   return {
     contracts,
     tokens,
-    tokensFile: rootRelative(root, tokensFile),
+    ...(isDirectory ? {} : { tokensFile: rootRelative(root, tokensFile) }),
     base,
   }
 }
@@ -299,14 +334,15 @@ export async function runReport(cmdArgv, ctx) {
   }
 
   if (requested.includes("sarif")) {
-    // Lint is the tokens surface's own checks, so a run scoped away from
-    // tokens leaves it out, as `audit` leaves out the tokens surface.
-    const lint =
-      narrowedScope && opts.tokens !== true
-        ? { findings: [] }
-        : await runLintForReport({ io, globalOpts, bus })
+    // `lint` runs token, contract and design-name checks in one command, so
+    // its findings are narrowed per finding (`lintInScope`), as `audit`
+    // narrows its surfaces.
+    const lint = await runLintForReport({ io, globalOpts, bus })
     renderCtx.sarif = {
-      lintFindings: lint.findings,
+      findings: [
+        ...result.findings,
+        ...lint.findings.filter(finding => lintInScope(finding, opts)),
+      ].map(finding => withRootRelativeFiles(finding, root)),
       ruleDescriptions: ruleDescriptions(),
       locations: await sarifLocations(config, root, bus),
     }
