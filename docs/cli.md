@@ -1486,6 +1486,10 @@ Point an agent's MCP config at the project root:
 }
 ```
 
+The server is described for the [MCP registry](https://registry.modelcontextprotocol.io)
+by the repo's `server.json`, which runs the published package the same way
+(`npx design-delta mcp`, over stdio).
+
 **Read-only by construction.** Eleven tools, none of which writes; the module
 imports nothing that can. Every call re-reads the project from disk, the
 config included, so there is no snapshot to go stale, an edited

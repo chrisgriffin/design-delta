@@ -49,6 +49,13 @@ through `release-pr.yml`. Merging it runs steps 4 and 5 above.
   `GITHUB_TOKEN` reason the fixed text gives above.
 - The package carries `src/`, `schema/`, `docs/` and `skills/`
   (`package.json`'s `files`), and exposes the single `design-delta` bin.
+- `server.json`, at the repo root, describes the `design-delta mcp` server
+  to the [MCP registry](https://registry.modelcontextprotocol.io), which
+  checks it against `package.json`'s `mcpName`. Its two versions, the
+  server's and its npm package's, are set from `package.json` by
+  `release-pr.yml` (`npm run release:sync-server-json`) and committed with
+  the release, so neither is bumped by hand. Submitting it to the registry is
+  not part of the release.
 - The tag is also what a consumer pins `action.yml`, this repo's composite
   GitHub Action, to — see [the GitHub Action reference](./github-action.md).
 
