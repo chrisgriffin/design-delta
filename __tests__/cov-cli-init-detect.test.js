@@ -100,4 +100,23 @@ describe("detectCssVarPrefix", () => {
     expect(detectCssVarPrefix(root, "ui", "tokens.json")).toBe("--other-")
     expect(detectCssVarPrefix(root, "ui", "tokens.json", fs)).toBe("--acme-")
   })
+
+  it("reads past a null or array group in the tokens file", () => {
+    write("css/tokens.css", ":root { --acme-a: 1; }\n")
+    write(
+      "tokens.json",
+      JSON.stringify({
+        gone: null,
+        list: [1],
+        a: { $type: "number", $value: 1 },
+      }),
+    )
+    expect(detectCssVarPrefix(root, null, "tokens.json")).toBe("--acme-")
+  })
+
+  it("breaks a tie between equal-length prefixes by name", () => {
+    write("css/tokens.css", ":root { --bbbb-a: 1; --aaaa-a: 1; }\n")
+    tokens(["a"])
+    expect(detectCssVarPrefix(root, null, "tokens.json")).toBe("--aaaa-")
+  })
 })
