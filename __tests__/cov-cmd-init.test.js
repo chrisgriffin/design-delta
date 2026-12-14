@@ -101,7 +101,13 @@ describe("init — interactive", () => {
       undefined,
     ])
     const c = capture()
-    const code = await runInit([], { globalOpts: {}, io: c.io, root, prompts })
+    const code = await runInit([], {
+      globalOpts: {},
+      io: c.io,
+      root,
+      prompts,
+      isTTY: true,
+    })
     expect(code).toBe(0)
     expect(readConfig().design).toEqual({ provider: PROVIDER })
   })
@@ -113,7 +119,13 @@ describe("init — interactive", () => {
   ])("cancelling at %s writes nothing and exits 1", async (_label, answers) => {
     const { prompts, cancels } = scriptedPrompts(answers)
     const c = capture()
-    const code = await runInit([], { globalOpts: {}, io: c.io, root, prompts })
+    const code = await runInit([], {
+      globalOpts: {},
+      io: c.io,
+      root,
+      prompts,
+      isTTY: true,
+    })
     expect(code).toBe(1)
     expect(cancels).toEqual(["Cancelled — nothing was written."])
     expect(existsSync(join(root, "design-delta.json"))).toBe(false)
