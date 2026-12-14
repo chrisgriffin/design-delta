@@ -1045,13 +1045,18 @@ export function findContractFiles(
 // census labels a file by its root-relative POSIX path, and a contract that
 // wrote `./ui/button.css` would otherwise match nothing and turn its own
 // check off without a word. A copy; the loaded document is not touched.
+// A written path that names the project root (`.`, `./`) stays `.`: the
+// empty path means "no code declared" to every module, and a broken contract
+// would pass with no finding (#172).
 function normalizeCodeSources(contract, root) {
   const code = contract?.sources?.code
   if (!isPlainObject(code)) return contract
   const normal = { ...code }
   for (const key of ["path", "styles"])
-    if (typeof code[key] === "string")
-      normal[key] = normalizeRelativePath(code[key], root)
+    if (typeof code[key] === "string") {
+      const value = normalizeRelativePath(code[key], root)
+      normal[key] = value === "" && code[key] !== "" ? "." : value
+    }
   return { ...contract, sources: { ...contract.sources, code: normal } }
 }
 
