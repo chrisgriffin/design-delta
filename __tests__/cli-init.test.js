@@ -60,9 +60,11 @@ function fakeIo() {
   }
 }
 
+// `isTTY: true` by default: the interactive cases stand in for a terminal,
+// which jest's own stdin is not (no terminal and no --yes exits 1, #147).
 function ctx(overrides = {}) {
   const { io } = fakeIo()
-  return { globalOpts: {}, io, root, ...overrides }
+  return { globalOpts: {}, io, root, isTTY: true, ...overrides }
 }
 
 // ---------------------------------------------------------------------------
@@ -84,7 +86,7 @@ describe("runInit --yes", () => {
     write("components/widget/widget.tsx", "export const Widget = () => null")
     write(
       "components/widget/widget.module.css",
-      ".a { --acme-color-bg: red; } .b { --acme-space-md: 4px; }",
+      ".a { --acme-color-fg: red; } .b { --acme-space-md: 4px; }",
     )
 
     const code = await runInit(["--yes"], ctx())
@@ -151,6 +153,7 @@ describe("runInit — the linked skill stub", () => {
       "components",
       "components",
       "--",
+      "",
       "none",
     ])
     const code = await runInit([], ctx({ prompts }))
@@ -290,11 +293,13 @@ describe("runInit --yes — update flow against an existing config", () => {
     expect(readConfig().$schema).toBe("./custom-schema.json")
   })
 
-  it("degrades to treating a malformed existing file as absent, never throws", async () => {
+  it("#147 refuses a malformed existing file and leaves it as it is", async () => {
     write("design-delta.json", "{ not valid json")
     const code = await runInit(["--yes"], ctx())
-    expect(code).toBe(0)
-    expect(() => readConfig()).not.toThrow()
+    expect(code).toBe(1)
+    expect(readFileSync(join(root, "design-delta.json"), "utf8")).toBe(
+      "{ not valid json",
+    )
   })
 })
 
@@ -329,6 +334,7 @@ describe("runInit — interactive", () => {
       "components",
       "components",
       "--acme-",
+      "",
       "figma",
     ])
     const code = await runInit([], ctx({ prompts }))
@@ -343,17 +349,19 @@ describe("runInit — interactive", () => {
     expect(config.design).toEqual({ provider: "figma" })
   })
 
-  it("passes current-or-detected as each prompt's defaultValue", async () => {
+  it("#147 prefills current-or-detected as each prompt's shown initialValue", async () => {
     write("tokens.json", JSON.stringify({ color: { $value: "#000" } }))
     const { prompts, calls } = scriptedPrompts([
       "tokens.json",
       "components",
       "components",
       "--",
+      "",
       "none",
     ])
     await runInit([], ctx({ prompts }))
-    expect(calls[0].defaultValue).toBe("tokens.json") // detected
+    expect(calls[0].initialValue).toBe("tokens.json") // detected
+    expect(calls[0].defaultValue).toBeUndefined() // never a hidden value
   })
 
   it("writes no design block when 'none' is picked", async () => {
@@ -362,6 +370,7 @@ describe("runInit — interactive", () => {
       "components",
       "components",
       "--",
+      "",
       "none",
     ])
     await runInit([], ctx({ prompts }))
@@ -378,6 +387,7 @@ describe("runInit — interactive", () => {
       "components",
       "components",
       "--",
+      "",
       "figma",
     ])
     await runInit([], ctx({ prompts }))
@@ -401,6 +411,7 @@ describe("runInit — interactive", () => {
       "components",
       "components",
       "--",
+      "",
       "none",
     ])
     await runInit([], ctx({ prompts }))
@@ -420,6 +431,7 @@ describe("runInit — interactive", () => {
       "components",
       "components",
       "--",
+      "",
       "CANCEL",
     ])
     const code = await runInit([], ctx({ prompts }))

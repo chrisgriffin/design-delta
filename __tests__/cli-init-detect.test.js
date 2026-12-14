@@ -166,121 +166,149 @@ describe("componentsDirHasContracts", () => {
 // ---------------------------------------------------------------------------
 
 describe("detectCssVarPrefix", () => {
-  it("suggests the shared prefix when every declaration agrees", () => {
+  // Five tokens, the evidence every case below checks a prefix against.
+  const tokens = () =>
     write(
-      "components/widget/widget.module.css",
-      "odd { --acme-color-bg: red; --acme-color-fg: blue; }",
+      "tokens.json",
+      JSON.stringify({
+        color: {
+          $type: "color",
+          bg: { $value: "#fff" },
+          fg: { $value: "#000" },
+        },
+        space: {
+          $type: "dimension",
+          sm: { $value: "4px" },
+          md: { $value: "8px" },
+        },
+        radius: { sm: { $value: "2px" } },
+      }),
     )
-    write("components/badge/badge.module.scss", ".x { --acme-space-md: 8px; }")
-    expect(detectCssVarPrefix(root, "components")).toBe("--acme-")
-  })
 
-  it("offers nothing when declarations are evenly split, no majority", () => {
+  it("suggests the prefix under which every token's path is declared", () => {
+    tokens()
     write(
-      "components/widget/widget.module.css",
-      "odd { --acme-color-bg: red; --other-space-md: 8px; }",
+      "tokens/css/tokens.css",
+      ":root { --acme-color-bg: #fff; --acme-color-fg: #000; --acme-space-sm: 4px; --acme-space-md: 8px; --acme-radius-sm: 2px; }",
     )
-    expect(detectCssVarPrefix(root, "components")).toBeNull()
+    expect(detectCssVarPrefix(root, null, "tokens.json")).toBe("--acme-")
   })
 
-  it("suggests the MAJORITY prefix, not a unanimous one — measured against a real design system", () => {
-    // A component tree legitimately mixes design-token vars with component-
-    // LOCAL computation vars in an unrelated namespace (a real project had
-    // hundreds of `--system-*` declarations alongside a handful of
-    // `--hero-icon-size`/`--marquee-gap`-style locals and an entire unrelated
-    // `--cg-*` grid-utility namespace) — requiring unanimous agreement missed
-    // an obvious, overwhelming dominant prefix on real code.
+  it("suggests a prefix declared for most tokens, not all", () => {
+    tokens()
     write(
-      "components/widget/widget.module.css",
-      [
-        ".a { --acme-color-bg: red; --acme-color-fg: blue; }",
-        ".b { --acme-space-md: 8px; --acme-radius-sm: 4px; }",
-        ".c { --hero-icon-size: 24px; --marquee-gap: 8px; }",
-      ].join("\n"),
+      "tokens/css/tokens.css",
+      ":root { --acme-color-bg: #fff; --acme-color-fg: #000; --acme-space-sm: 4px; }",
     )
-    expect(detectCssVarPrefix(root, "components")).toBe("--acme-")
+    expect(detectCssVarPrefix(root, null, "tokens.json")).toBe("--acme-")
   })
 
-  it("offers nothing when the top prefix is only a plurality, not a majority", () => {
+  it("#147 offers nothing when the prefix covers only half the tokens or fewer", () => {
+    tokens()
     write(
-      "components/widget/widget.module.css",
-      [
-        ".a { --acme-color-bg: red; --acme-color-fg: blue; }",
-        ".b { --other-space-md: 8px; }",
-        ".c { --third-radius-sm: 4px; }",
-      ].join("\n"),
+      "tokens/css/tokens.css",
+      ":root { --acme-color-bg: #fff; --acme-color-fg: #000; }",
     )
-    // 2 of 4 is the largest single group but not a majority (not > half).
-    expect(detectCssVarPrefix(root, "components")).toBeNull()
+    expect(detectCssVarPrefix(root, null, "tokens.json")).toBeNull()
   })
 
-  it("#57 offers nothing when the dominant first segment is a token category, not a namespace", () => {
-    // A project with no shared namespace: `color` is a 3-of-4 majority, but
-    // it is a token category, so suggesting `--color-` would misreport every
-    // other token on the first audit.
+  it("#147 never takes the most common namespace when it is not the tokens'", () => {
+    // Many utility vars and a component's locals outnumber the token vars;
+    // the old most-common-first-segment guess took `--util-`.
+    tokens()
     write(
-      "styles/tokens.css",
-      ":root { --color-bg: #fff; --color-fg: #000; --color-accent: red; --space-1: 4px; }",
+      "styles/utilities.css",
+      Array.from({ length: 30 }, (_, i) => `.u${i} { --util-x-${i}: 0; }`).join(
+        "\n",
+      ),
     )
-    expect(detectCssVarPrefix(root, null)).toBeNull()
+    write("components/card/card.module.css", ".c { --card-pad: 1px; }")
+    write(
+      "tokens/css/tokens.css",
+      ":root { --acme-color-bg: #fff; --acme-color-fg: #000; --acme-space-sm: 4px; --acme-space-md: 8px; }",
+    )
+    expect(detectCssVarPrefix(root, "components", "tokens.json")).toBe(
+      "--acme-",
+    )
   })
 
-  it.each([
-    [
-      "a plural category (`--colors-*`, `--radii-*`)",
-      ":root { --colors-a: #fff; --colors-b: #000; --colors-c: red; --radii-sm: 4px; }",
-    ],
-    [
-      "a `-ies` plural category (`--opacities-*`)",
-      ":root { --opacities-low: 0.2; --opacities-mid: 0.5; --opacities-high: 0.8; --space-1: 4px; }",
-    ],
-    [
-      "a common category word (`--text-*`)",
-      ":root { --text-sm: 12px; --text-md: 14px; --text-lg: 16px; --color-a: red; }",
-    ],
-    [
-      "a camelCase category (`--fontSize-*`)",
-      ":root { --fontSize-sm: 12px; --fontSize-md: 14px; --fontSize-lg: 16px; --space-1: 4px; }",
-    ],
-    [
-      "a camelCase single-letter category (`--zIndex-*`)",
-      ":root { --zIndex-modal: 10; --zIndex-toast: 20; --zIndex-menu: 5; --space-1: 4px; }",
-    ],
-  ])("#57 offers nothing when the dominant first segment is %s", (_, css) => {
-    write("styles/tokens.css", css)
-    expect(detectCssVarPrefix(root, null)).toBeNull()
-  })
-
-  it("#57 still suggests a real namespace, category words after it", () => {
+  it("#57 offers nothing when the vars carry no namespace (the engine default `--` applies)", () => {
+    tokens()
     write(
       "styles/tokens.css",
-      ":root { --acme-color-bg: #fff; --acme-space-1: 4px; }",
+      ":root { --color-bg: #fff; --color-fg: #000; --space-sm: 4px; --space-md: 8px; --radius-sm: 2px; }",
     )
-    expect(detectCssVarPrefix(root, null)).toBe("--acme-")
+    expect(detectCssVarPrefix(root, null, "tokens.json")).toBeNull()
   })
 
-  it("offers nothing when a declared var has no namespace segment at all", () => {
-    write("components/widget/widget.module.css", "odd { --gap: 8px; }")
-    expect(detectCssVarPrefix(root, "components")).toBeNull()
+  it("folds a token tree rooted at the prefix's own name, as the engine does", () => {
+    write(
+      "tokens.json",
+      JSON.stringify({
+        acme: { color: { bg: { $value: "#fff" }, fg: { $value: "#000" } } },
+        other: { $value: "1px" },
+      }),
+    )
+    write(
+      "styles/tokens.css",
+      ":root { --acme-color-bg: #fff; --acme-color-fg: #000; --acme-other: 1px; }",
+    )
+    expect(detectCssVarPrefix(root, null, "tokens.json")).toBe("--acme-")
+  })
+
+  it("counts a composite token declared only as its parts", () => {
+    write(
+      "tokens.json",
+      JSON.stringify({
+        type: {
+          body: {
+            $type: "typography",
+            $value: { fontSize: "14px", lineHeight: 1.5 },
+          },
+        },
+      }),
+    )
+    write(
+      "styles/tokens.css",
+      ":root { --acme-type-body-font-size: 14px; --acme-type-body-line-height: 1.5; }",
+    )
+    expect(detectCssVarPrefix(root, null, "tokens.json")).toBe("--acme-")
+  })
+
+  it("reads a directory of token files", () => {
+    write(
+      "tokens/json/color.json",
+      JSON.stringify({ color: { bg: { $value: "#fff" } } }),
+    )
+    write(
+      "tokens/json/space.json",
+      JSON.stringify({ space: { sm: { $value: "4px" } } }),
+    )
+    write(
+      "tokens/css/tokens.css",
+      ":root { --acme-color-bg: #fff; --acme-space-sm: 4px; }",
+    )
+    expect(detectCssVarPrefix(root, null, "tokens/json")).toBe("--acme-")
   })
 
   it("only samples DECLARATIONS, never usage-only var() references", () => {
-    // A component consuming a var it does not itself declare must not bias
-    // the sample toward that var's (unrelated) namespace.
+    tokens()
     write(
       "components/widget/widget.module.css",
-      "odd { --acme-color-bg: red; color: var(--foreign-lib-fg); }",
+      ".w { color: var(--acme-color-bg) var(--acme-color-fg) var(--acme-space-sm); }",
     )
-    expect(detectCssVarPrefix(root, "components")).toBe("--acme-")
+    expect(detectCssVarPrefix(root, "components", "tokens.json")).toBeNull()
   })
 
-  it("returns null when componentsDir is null (nothing to scan)", () => {
-    expect(detectCssVarPrefix(root, null)).toBeNull()
+  it("returns null when no tokens file was found", () => {
+    write("styles/tokens.css", ":root { --acme-color-bg: #fff; }")
+    expect(detectCssVarPrefix(root, null, null)).toBeNull()
   })
 
-  it("returns null when no CSS files exist under componentsDir", () => {
+  it("returns null when no stylesheet declares anything", () => {
+    tokens()
     write("components/widget/widget.tsx", "")
-    expect(detectCssVarPrefix(root, "components")).toBeNull()
+    expect(detectCssVarPrefix(root, "components", "tokens.json")).toBeNull()
   })
 })
 
