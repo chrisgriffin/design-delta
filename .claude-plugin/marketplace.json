@@ -1,0 +1,31 @@
+{
+  "name": "design-delta",
+  "owner": {
+    "name": "Chris Griffin"
+  },
+  "metadata": {
+    "description": "design-delta's packaged Claude Code skills, installable as a plugin straight from this repo."
+  },
+  "plugins": [
+    {
+      "name": "design-delta",
+      "source": "./",
+      "description": "Skills for design-delta, the engine that reports where a component's code and its design tool disagree with its contract: run and read an audit, adopt it in a project, write a contract, build a component from it in code or in the design tool, document it, change a design token, refresh the design snapshot, and work the findings down.",
+      "homepage": "https://github.com/chrisgriffin/design-delta",
+      "repository": "https://github.com/chrisgriffin/design-delta",
+      "license": "MIT",
+      "keywords": ["design-system", "design-tokens", "contracts", "drift"],
+      "skills": [
+        "./skills/design-delta",
+        "./skills/design-delta-adopt",
+        "./skills/design-delta-author",
+        "./skills/design-delta-build",
+        "./skills/design-delta-build-design",
+        "./skills/design-delta-docs",
+        "./skills/design-delta-refresh",
+        "./skills/design-delta-resolve",
+        "./skills/design-delta-token"
+      ]
+    }
+  ]
+}
