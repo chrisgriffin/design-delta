@@ -333,7 +333,7 @@ export { readDesignSnapshot } from "../design-snapshot.mjs"
 // property set on every selector in every censused file. The unit
 // `counts.styleDeclarations` reports (see the styles surface below).
 function countDeclarations(census) {
-  return (census?.files || []).reduce(
+  return census.files.reduce(
     (sum, file) =>
       sum +
       file.selectors.reduce(
@@ -798,7 +798,7 @@ export async function runAudit(cmdArgv, ctx) {
     // has to match it (issue #453). Keyed the way `runComponentsCheck` keys
     // it: by the contract's `sources.code.path`.
     const componentsByFile = new Map(
-      (census.components || []).map(component => [component.file, component]),
+      census.components.map(component => [component.file, component]),
     )
     const bindingEntries = []
     for (const { id, contract } of contractsResult.contracts) {

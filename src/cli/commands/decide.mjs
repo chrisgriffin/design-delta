@@ -156,10 +156,8 @@ function invalidContractsOf(config, root) {
  * then report nothing.
  */
 function evaluatedCheck(audit, lint) {
-  const rules = new Set([
-    ...(audit.evaluatedRules || []),
-    ...(lint.evaluatedRules || []),
-  ])
+  // Both `--json` payloads always carry `evaluatedRules`.
+  const rules = new Set([...audit.evaluatedRules, ...lint.evaluatedRules])
   const provenance = audit.provenance || {}
   const read = snapshot =>
     !provenance.unavailable &&
@@ -270,14 +268,12 @@ function pruneDone(io, state) {
   return null
 }
 
+// `saved.done` is always empty here: `pruneDone` has already removed and
+// reported every done entry before any answer is saved.
 function reportSaved(io, saved, state) {
   for (const entry of saved.written)
     io.stderr.write(
       `design-delta decide: ${entry.answer} ${entry.ruleId} (${entry.entities.length} entit${entry.entities.length === 1 ? "y" : "ies"}) → ${entry.to === "config" ? state.configLabel : state.decisionsLabel}\n`,
-    )
-  for (const entry of saved.done)
-    io.stderr.write(
-      `design-delta decide: done, removed from ${state.decisionsLabel}: ${entry.answer} ${entry.ruleId} (${entry.entities.join(", ")})\n`,
     )
 }
 
@@ -427,7 +423,7 @@ export async function runDecide(cmdArgv, ctx) {
 
   const configPath = resolve(configLabel)
   const { decisions, code, codeCount, done } = buildDecisions({
-    findings: [...(audit.findings || []), ...(lint.findings || [])],
+    findings: [...audit.findings, ...lint.findings],
     previous: read.file,
     invalidContracts: invalidContractsOf(config, root),
     wasEvaluated: evaluatedCheck(audit, lint),
