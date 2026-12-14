@@ -143,6 +143,44 @@ describe("#151 a re-run replaces only the section", () => {
   })
 })
 
+describe("#151 a marker counts only as a line of its own", () => {
+  const note = `Keep your notes above \`${AGENTS_MD_START}\`; never edit inside it.\n`
+
+  it("keeps prose that quotes the start marker above a section byte for byte", () => {
+    const old = `${AGENTS_MD_START}\nold\n${AGENTS_MD_END}\n`
+    writeFileSync(agentsMd(), `# Ours\n${note}\n${old}tail\n`)
+    expect(run([]).code).toBe(0)
+    expect(read()).toBe(`# Ours\n${note}\n${SECTION}tail\n`)
+  })
+
+  it("appends the section to a file that only quotes the start marker, then stays current", () => {
+    writeFileSync(agentsMd(), note)
+    const { code, out } = run(["--json"])
+    expect(code).toBe(0)
+    expect(JSON.parse(out).agentsMd.action).toBe("wrote")
+    expect(read()).toBe(`${note}\n${SECTION}`)
+    expect(JSON.parse(run(["--json"]).out).agentsMd.action).toBe("up-to-date")
+  })
+
+  it("does not end a section at an end marker quoted mid-line", () => {
+    const quoted = `${AGENTS_MD_START}\nsee \`${AGENTS_MD_END}\` below\n`
+    writeFileSync(agentsMd(), quoted)
+    const { code, out } = run(["--json"])
+    expect(code).toBe(1)
+    expect(JSON.parse(out).agentsMd.action).toBe("broken")
+    expect(read()).toBe(quoted)
+  })
+
+  it("reads markers on CRLF lines and with surrounding spaces", () => {
+    writeFileSync(
+      agentsMd(),
+      `top\r\n  ${AGENTS_MD_START} \r\nold\r\n${AGENTS_MD_END}  \r\nbottom\r\n`,
+    )
+    run([])
+    expect(read()).toBe(`top\r\n${SECTION.replace(/\n/g, "\r\n")}bottom\r\n`)
+  })
+})
+
 describe("#151 dock --check and the AGENTS.md section", () => {
   const check = () => {
     const { code, out } = run(["--check", "--json"])
@@ -204,6 +242,24 @@ describe("#151 dock --check and the AGENTS.md section", () => {
     expect(out).toContain("BROKE  AGENTS.md")
     expect(out).toContain("add the end marker")
     expect(read()).toBe(broken)
+  })
+
+  it("does not tell a broken-only check to re-run dock", () => {
+    run([])
+    writeFileSync(agentsMd(), `${AGENTS_MD_START}\nhalf a section\n`)
+    const { code, out } = run(["--check"])
+    expect(code).toBe(1)
+    expect(out).toContain("BROKE  AGENTS.md")
+    expect(out).not.toContain("STALE or MISS")
+    expect(out).not.toContain("npx design-delta dock")
+    expect(out.endsWith("and re-run.\n")).toBe(true)
+  })
+
+  it("still gives the re-run advice when another file drifts beside a broken section", () => {
+    writeFileSync(agentsMd(), `${AGENTS_MD_START}\nhalf a section\n`)
+    const { out } = run(["--check"])
+    expect(out).toContain("BROKE  AGENTS.md")
+    expect(out).toContain("STALE or MISS: run `npx design-delta dock`")
   })
 
   it("names AGENTS.md in the human output", () => {

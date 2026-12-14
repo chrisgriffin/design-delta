@@ -56,8 +56,9 @@
  * the verify skill gives, plus where the packaged skills live. That file is
  * the consumer's, so only the text between the markers is ever rewritten;
  * a file without them gets the section appended and one with a start marker
- * but no end is left untouched and reported `broken`. It always sits at the
- * project root, whatever `--dir` names.
+ * but no end is left untouched and reported `broken`. A marker counts only
+ * on a line of its own. It always sits at the project root, whatever `--dir`
+ * names.
  *
  * Two stream invariants (D8), matching every other subcommand: progress goes
  * to stderr (unused here — file writes are fast enough to need none), and
@@ -516,19 +517,28 @@ ${AGENTS_MD_END}
 }
 
 /**
- * Where the section sits in `text`: `{start, end}` with `end` past the end
- * marker and the one line ending after it, `{start, end: -1}` for a start
- * marker with no end after it, or `null` when there is no start marker.
+ * Where the section sits in `text`: `{start, end}` with `start` at the start
+ * marker's line and `end` past the end marker's line and its line ending,
+ * `{start, end: -1}` for a start marker with no end after it, or `null` when
+ * there is no start marker. A marker counts only as a line of its own
+ * (surrounding whitespace aside): prose that quotes one mid-line, as a note
+ * above the section might, is the consumer's text and never a boundary.
  */
 function agentsMdSpan(text) {
-  const start = text.indexOf(AGENTS_MD_START)
-  if (start === -1) return null
-  const endMarker = text.indexOf(AGENTS_MD_END, start)
-  if (endMarker === -1) return { start, end: -1 }
-  let end = endMarker + AGENTS_MD_END.length
-  if (text.startsWith("\r\n", end)) end += 2
-  else if (text[end] === "\n") end += 1
-  return { start, end }
+  let start = -1
+  let offset = 0
+  while (offset < text.length) {
+    const newline = text.indexOf("\n", offset)
+    const next = newline === -1 ? text.length : newline + 1
+    const line = text.slice(offset, next).trim()
+    if (start === -1) {
+      if (line === AGENTS_MD_START) start = offset
+    } else if (line === AGENTS_MD_END) {
+      return { start, end: next }
+    }
+    offset = next
+  }
+  return start === -1 ? null : { start, end: -1 }
 }
 
 /**
@@ -702,12 +712,24 @@ function renderCheckHuman(result) {
   }
   lines.push("")
   if (result.agentsMd.action === "broken") lines.push(BROKEN_NOTE, "")
-  lines.push(
-    result.ok
-      ? "Every generated file is current with the installed design-delta."
-      : `STALE or MISS: run \`${dockCommand(result.dir)}\` to bring the generated ` +
-          "files up to date with the installed design-delta, then commit them.",
+  // A broken section is the one drift `dock` cannot clear, so the re-run
+  // advice is given only when something it can clear is stale or missing;
+  // broken alone gets BROKEN_NOTE above and nothing that contradicts it.
+  const rewritable = [...result.files, result.agentsMd].some(
+    file => file.action === "stale" || file.action === "missing",
   )
+  if (result.ok) {
+    lines.push(
+      "Every generated file is current with the installed design-delta.",
+    )
+  } else if (rewritable) {
+    lines.push(
+      `STALE or MISS: run \`${dockCommand(result.dir)}\` to bring the generated ` +
+        "files up to date with the installed design-delta, then commit them.",
+    )
+  } else {
+    lines.pop()
+  }
   return lines.join("\n") + "\n"
 }
 

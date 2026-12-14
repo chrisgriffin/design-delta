@@ -881,9 +881,12 @@ between `<!-- design-delta:start -->` and `<!-- design-delta:end -->`;
 `dock` creates `AGENTS.md` when it is missing, appends the section to one
 that has none, and on a re-run replaces only what is between the markers,
 leaving the rest of the file byte-for-byte as it was. It is written at the
-project root whatever `--dir` names. A file with the start marker and no end
-marker after it is left untouched and reported `broken` (`BROKE` in the
-human output), exit `1`.
+project root whatever `--dir` names. A marker counts only on a line of its
+own, so prose that quotes one mid-line stays the project's text. A file with
+the start marker and no end marker after it is left untouched and reported
+`broken` (`BROKE` in the human output), exit `1`; `--check` then says to fix
+the markers, and tells you to re-run `dock` only when another file is stale
+or missing.
 
 Nothing in any template names a project, a path, or a convention outside
 what `design-delta verify`/`lint` themselves already read from the consumer's
