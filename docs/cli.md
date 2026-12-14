@@ -773,14 +773,17 @@ design-delta init [--yes]
 
 Writes `design-delta.json`. Detects real values from the filesystem
 (`paths.tokensFile`, `paths.componentsDir`, `paths.contractsDir`,
-`conventions.cssVarPrefix`) and presents each as a confirmable prompt default
-— never asserts a value unconfirmed. `paths.tokensFile` may be a single DTCG
+`conventions.cssVarPrefix`, `paths.styleRoots`) and prefills each in a prompt
+the user can edit; the file gets exactly what the prompts showed, and nothing
+they did not. `paths.tokensFile` may be a single DTCG
 file or a directory of them; detection proposes a directory only when no
-single-file candidate matches. `conventions.cssVarPrefix` is the first
-segment most declared custom properties share, and none is proposed when that
-segment is a token category in any common form (`--color-bg`, `--colors-a`,
-`--fontSize-sm`, `--text-lg`): such a project has no
-namespace, and the engine default `--` applies. Also prompts for `design.provider`,
+single-file candidate matches. `conventions.cssVarPrefix` is proposed only
+when the stylesheets declare prefix + token path (the name an audit looks
+for) for more than half of the tokens in that tokens file; with no tokens
+file, or no prefix that covers most tokens, none is proposed. A prefix with
+no namespace (`--color-bg`) is not proposed either: the engine default `--`
+applies. `paths.styleRoots` is the directories besides `componentsDir` the
+CSS-var census scans, comma-separated in its prompt. Also prompts for `design.provider`,
 offering every provider `src/providers/index.mjs` can resolve plus an
 explicit "None" choice; picking "None" writes no `design` block (and clears
 an existing `design.provider` if the config already had one). `design.options`
@@ -790,7 +793,10 @@ without asking (CI scaffolding, not a way to skip the decisions silently); an
 existing `design.provider` is kept as-is rather than being overwritten.
 Re-running against an existing config reads it first and merges in only the
 fields above — everything else a prior run or hand-edit added (e.g. `lint`,
-`rules`, `report`) survives untouched.
+`rules`, `report`) survives untouched. An existing config `init` cannot parse
+(a trailing comma, a comment) is never replaced: `init` names it, leaves it
+byte for byte, and exits 1. With no terminal (stdin or stdout not a TTY),
+`init` without `--yes` exits 1 having written nothing.
 
 Also writes `.claude/skills/design-delta/SKILL.md` — a generated stub that
 links to this package's canonical skill (`skills/design-delta/SKILL.md`,
@@ -809,7 +815,8 @@ has no generated stub from either command: it is the maintainer's procedure
 and takes a target project a generated file cannot know.
 
 Interactive — no `--json`. **Exit codes:** `0` on success, `1` on an error
-(e.g. an existing config that can't be read, or a write failure).
+(an existing config that can't be parsed, no terminal without `--yes`, or a
+write failure).
 
 ## `dock` — scaffold a Claude Code hook + skills (Phase 6)
 

@@ -60,9 +60,10 @@ npx design-delta init
 ```
 
 Use the package manager the project's lockfile says it uses, in its own
-install command. `init` is interactive. When the session cannot answer its
-prompts, run `npx design-delta init --yes`, which writes every value it
-detected without asking. Either way, before the first audit, put each value
+install command. `init` is interactive, and with no terminal it exits 1
+unless `--yes` is passed. When the session cannot answer its prompts, run
+`npx design-delta init --yes`, which writes every value it detected without
+asking. Either way, before the first audit, put each value
 in the written `design-delta.json` to the owner, with where it came from:
 
 - `paths.tokensFile`, `paths.componentsDir`, `paths.contractsDir` and
@@ -99,7 +100,8 @@ exists.
 owner, and carry on from step 3 with whatever they confirm. A config value
 they want changed is their edit, made before step 3. Then lay the stubs an
 older setup lacks with `npx design-delta init --yes`: `init` updates and
-never overwrites, so every value already in the config stays as it is and
+never overwrites (a config it cannot parse it refuses, exit 1, until the
+file is fixed), so every value already in the config stays as it is and
 each missing stub under `.claude/skills/` is written. A field the config
 did not have is filled from what `init` detected: put each one to the owner
 like the rest, and list it in the report.
