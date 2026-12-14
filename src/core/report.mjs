@@ -390,7 +390,7 @@ function contractOf(entity, contracts) {
  * by the caller from the censuses (this layer reads no files); `undefined`
  * when none of it accounts for the finding.
  */
-function sarifFile(finding, locations = {}) {
+function sarifFile(finding, locations) {
   const { contracts = {}, tokens = {}, tokensFile } = locations
   const { entity, surface, side } = finding
   if (surface === "tokens" || (surface === "lint" && side === "code"))
