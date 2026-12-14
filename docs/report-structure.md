@@ -287,25 +287,36 @@ section — each format's own natural reading order, not a shared one.
 `paths.reportDir`: a [SARIF 2.1.0](https://sarifweb.azurewebsites.net/) log of
 the same findings, for GitHub code-scanning to ingest as inline PR annotations
 (`github/codeql-action/upload-sarif` — the workflow wiring is a separate,
-companion issue; this only emits the file). One `results[]` entry per finding:
+companion issue; this only emits the file). One `results[]` entry per finding,
+`lint`'s findings included: `report` runs the `lint` command for them, unless a
+scope flag narrows the run to surfaces other than tokens.
 
-| SARIF field                                          | Finding field                                                                                                                          |
-| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `ruleId`                                             | `ruleId`                                                                                                                               |
-| `level`                                              | `severity`, mapped `error`→`error`, `warn`→`warning`, `review`→`note`                                                                  |
-| `message.text`                                       | `message`                                                                                                                              |
-| `locations[0].physicalLocation.artifactLocation.uri` | `data.file` when the finding carries one, else `entity` — the same identifying string a report table renders as the finding's location |
-| `locations[0].physicalLocation.region.startLine`     | `data.line`, **only** alongside `data.file` — omitted otherwise, never invented                                                        |
+| SARIF field                                          | Finding field                                                                   |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `ruleId`                                             | `ruleId`                                                                        |
+| `level`                                              | `severity`, mapped `error`→`error`, `warn`→`warning`, `review`→`note`           |
+| `message.text`                                       | `message`                                                                       |
+| `locations[0].physicalLocation.artifactLocation.uri` | the file the finding came from, resolved in the order below                     |
+| `locations[0].physicalLocation.region.startLine`     | `data.line`, **only** alongside `data.file` — omitted otherwise, never invented |
 
-`data.file`/`data.line` are the one real file position a finding carries, and
-they are emitted together or not at all: a line number under a uri that is not
-a file (a token path, a component id) is not a location a consumer can resolve.
-Today `lint` findings are the pair's only source — the tokens file being linted,
-with the line the violation sits on.
+The uri, first match wins:
 
-`tool.driver.rules` lists every `ruleId` present in the run once, sorted, so a
-consumer's rule reference (GitHub's own UI, or `docs/rules.md`) has an id to
-resolve against.
+1. `data.file`, when the finding carries one (today: `lint` findings, with the
+   line the violation sits on in the tokens file).
+2. A `components`, `anatomy`, `styles` or `coverage` finding: its contract's
+   `sources.code.path`, or the contract file when it declares none. An
+   `<id>.<element>` entity resolves to the longest contract id it starts with.
+3. A `tokens` finding: the file its token is authored in, when
+   `paths.tokensFile` is a directory, else `paths.tokensFile`.
+4. Otherwise `entity`, the same identifying string a report table renders.
+
+No census records a line for a contract or a token, so those results carry no
+region; a line number is never attached to a uri it was not read from.
+
+`tool.driver.rules` lists every `ruleId` present in the run once, sorted, each
+with the rule's description from the registry (the same text as
+[`docs/rules.md`](./rules.md)) as `fullDescription` and its first sentence as
+`shortDescription`.
 
 ## The `report` command's `pr-comment` artifact
 

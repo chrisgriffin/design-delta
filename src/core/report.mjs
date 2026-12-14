@@ -366,22 +366,48 @@ const SARIF_LEVEL_BY_SEVERITY = {
 }
 
 /**
+ * The contract a finding's `entity` belongs to: the entity itself, or the
+ * longest contract id it starts with followed by `.` or `/` (an anatomy or
+ * styles finding names `<id>.<element>`). `undefined` when none matches.
+ */
+function contractOf(entity, contracts) {
+  if (Object.hasOwn(contracts, entity)) return contracts[entity]
+  let best
+  for (const id of Object.keys(contracts)) {
+    if (!entity.startsWith(id) || !"./".includes(entity[id.length])) continue
+    if (best === undefined || id.length > best.length) best = id
+  }
+  return best === undefined ? undefined : contracts[best]
+}
+
+/**
+ * The file a finding is ABOUT, when it carries no `data.file`: the contract's
+ * code path for a component-side finding, the token's file for a token one.
+ * `locations` is built by the caller from the censuses (this layer reads no
+ * files); a finding none of it accounts for keeps `entity` as its uri.
+ */
+function sarifUri(finding, locations = {}) {
+  const { contracts = {}, tokens = {}, tokensFile } = locations
+  const { entity, surface } = finding
+  if (surface === "tokens") return tokens[entity] ?? tokensFile ?? entity
+  if (surface === "lint")
+    return tokens[entity] ?? contractOf(entity, contracts) ?? entity
+  return contractOf(entity, contracts) ?? entity
+}
+
+/**
  * The `physicalLocation` for one finding.
  *
- * `data.file` is the only field a finding carries that is guaranteed to be a
- * FILE (today: `lint` findings, which pair it with `data.line`). `entity` is
- * whatever identifies the finding on its surface — a token path, a component
- * id, sometimes a file path — so it is the uri fallback but never evidence
- * that a file exists at that uri.
- *
- * A `region` is therefore emitted ONLY alongside `data.file`: a line number
- * under a uri that is not a file is not a location a consumer can resolve,
- * and it reads as more precision than the finding has.
+ * `data.file` is the one field a finding carries that is a file POSITION
+ * (today: `lint` findings, which pair it with `data.line`), so it wins.
+ * Otherwise the uri is the file `sarifUri` resolves from `locations`, with no
+ * region: the censuses record no line for a contract or a token, and a line
+ * is never invented.
  */
-function sarifPhysicalLocation(finding) {
+function sarifPhysicalLocation(finding, locations) {
   const file = finding.data?.file
   if (typeof file !== "string" || file === "")
-    return { artifactLocation: { uri: finding.entity } }
+    return { artifactLocation: { uri: sarifUri(finding, locations) } }
 
   return {
     artifactLocation: { uri: file },
@@ -391,30 +417,55 @@ function sarifPhysicalLocation(finding) {
   }
 }
 
+// SARIF's `shortDescription` is one line in a viewer's rule list; the first
+// sentence of the rule's own description, never prose written here. A
+// sentence ends at `.`/`!`/`?` before a capital, a quote or the end, so an
+// inline `e.g.` or a dotted id does not cut it short.
+function firstSentence(text) {
+  const match = /^.*?[.!?](?=\s+[A-Z`"(]|\s*$)/s.exec(text)
+  return (match ? match[0] : text).replace(/\s+/g, " ").trim()
+}
+
 /**
  * Render a findings list as a SARIF 2.1.0 log.
  *
- * A finding carries no dedicated location fields (`core/findings.mjs`'s
- * `entity` is a token path, a component id, or a file path depending on
- * surface — see `docs/report-structure.md`). `data.file`/`data.line`, where a
- * surface carries them, are the one real file position available and become
- * `artifactLocation.uri` + `region.startLine`; otherwise the uri falls back to
- * `entity` with no region. No location field is invented that the finding does
- * not actually carry.
+ * Each result's uri is `data.file` with its `data.line` where the finding
+ * carries them, else the file `options.locations` maps its entity to (the
+ * contract's code path, the token's file), else `entity`. See
+ * `docs/report-structure.md`.
  *
  * @param {object[]} findings
+ * @param {object} [options]
+ * @param {Record<string, string>} [options.ruleDescriptions] rule id → the
+ *   rule's registry `description`, carried on its `tool.driver.rules` entry
+ * @param {{contracts?: Record<string, string>, tokens?: Record<string, string>, tokensFile?: string}} [options.locations]
+ *   contract id → its code path (or its own file when it has none), token id
+ *   → the file it is authored in, and the tokens file for any other token
+ *   finding
  * @returns {string} a JSON-stringified SARIF log
  */
-export function renderFindingsSarif(findings) {
-  const rules = [...new Set(findings.map(f => f.ruleId))]
-    .sort()
-    .map(ruleId => ({ id: ruleId }))
+export function renderFindingsSarif(
+  findings,
+  { ruleDescriptions = {}, locations } = {},
+) {
+  const rules = [...new Set(findings.map(f => f.ruleId))].sort().map(id => {
+    const description = ruleDescriptions[id]
+    return typeof description === "string" && description !== ""
+      ? {
+          id,
+          shortDescription: { text: firstSentence(description) },
+          fullDescription: { text: description },
+        }
+      : { id }
+  })
 
   const results = sortFindings(findings).map(finding => ({
     ruleId: finding.ruleId,
     level: SARIF_LEVEL_BY_SEVERITY[finding.severity] || "warning",
     message: { text: finding.message },
-    locations: [{ physicalLocation: sarifPhysicalLocation(finding) }],
+    locations: [
+      { physicalLocation: sarifPhysicalLocation(finding, locations) },
+    ],
   }))
 
   const sarif = {

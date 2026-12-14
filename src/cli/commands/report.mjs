@@ -25,8 +25,8 @@
  * removes for byte-comparison in CI.
  */
 
-import { mkdirSync, writeFileSync } from "node:fs"
-import { dirname, isAbsolute, join } from "node:path"
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs"
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 
 import {
   resolvePaths,
@@ -42,8 +42,12 @@ import {
   renderHealthScoreLine,
   renderSeveritySummary,
 } from "../../core/report.mjs"
+import { loadContracts } from "../../spec/contracts.mjs"
+import { censusTokens } from "../../sources/code.mjs"
 import { parseFlags } from "../flags.mjs"
+import { buildFullRuleRegistry } from "../rule-registry.mjs"
 import { runAudit } from "./audit.mjs"
+import { runLint } from "./lint.mjs"
 import { gatherHealthScore, sink } from "../gather-health-score.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
@@ -89,7 +93,14 @@ const FORMATS = {
   },
   sarif: {
     file: "drift-report.sarif",
-    render: result => renderFindingsSarif(result.findings),
+    // `ctx.sarif` is gathered only when this format is asked for (below):
+    // the lint findings, every rule's description, and the file each
+    // contract and token lives in.
+    render: (result, ctx) =>
+      renderFindingsSarif([...result.findings, ...ctx.sarif.lintFindings], {
+        ruleDescriptions: ctx.sarif.ruleDescriptions,
+        locations: ctx.sarif.locations,
+      }),
   },
   "pr-comment": {
     file: "drift-report-pr-comment.md",
@@ -108,6 +119,61 @@ function formatTimestamp(timeZone) {
     timeStyle: "short",
     hour12: false,
   }).format(new Date())
+}
+
+// `lint`'s findings, from the command itself, so `report` and `lint` cannot
+// disagree about what the lint surface found. `lint` fails only on what
+// `audit` has already refused above (an unreadable config, an unknown rule
+// id), so by here it always writes its JSON payload.
+async function runLintForReport({ io, globalOpts, bus }) {
+  const captured = sink()
+  await runLint(["--json"], {
+    io: { stdout: captured.stream, stderr: io.stderr },
+    globalOpts,
+    bus,
+  })
+  return JSON.parse(captured.writes.join(""))
+}
+
+function ruleDescriptions() {
+  const registry = buildFullRuleRegistry()
+  return Object.fromEntries(
+    registry.ids().map(id => [id, registry.get(id).description]),
+  )
+}
+
+// A path relative to the project root, in `/` form, which is what a SARIF
+// consumer resolves a uri against.
+function rootRelative(root, path) {
+  return relative(root, resolve(root, path)).split(sep).join("/")
+}
+
+/**
+ * Where each contract and token lives, for the SARIF renderer: a contract's
+ * code path (its own file when it declares none), and, when `paths.tokensFile`
+ * is a directory, the file each token is authored in. A single tokens file
+ * needs no census: every token lives in it.
+ */
+async function sarifLocations(config, root, bus) {
+  const contracts = {}
+  for (const entry of loadContracts(config, { root }).contracts)
+    contracts[entry.id] = rootRelative(
+      root,
+      entry.contract.sources?.code?.path ?? entry.file,
+    )
+
+  const { tokensFile } = resolvePaths(config)
+  const tokensAbs = resolve(root, tokensFile)
+  const tokens = {}
+  if (existsSync(tokensAbs) && statSync(tokensAbs).isDirectory()) {
+    // A directory the census cannot read has no `sources`; its findings
+    // fall back to the directory itself.
+    const census = await censusTokens(config, { root, onProgress: bus })
+    for (const [id, file] of Object.entries(census.sources ?? {}))
+      tokens[id] = rootRelative(root, file)
+  }
+
+  return { contracts, tokens, tokensFile: rootRelative(root, tokensFile) }
 }
 
 export async function runReport(cmdArgv, ctx) {
@@ -203,6 +269,20 @@ export async function runReport(cmdArgv, ctx) {
     ...(opts.noTimestamp
       ? {}
       : { generatedAt: formatTimestamp(reportConfig.timeZone || "UTC") }),
+  }
+
+  if (requested.includes("sarif")) {
+    // Lint is the tokens surface's own checks, so a run scoped away from
+    // tokens leaves it out, as `audit` leaves out the tokens surface.
+    const lint =
+      narrowedScope && opts.tokens !== true
+        ? { findings: [] }
+        : await runLintForReport({ io, globalOpts, bus })
+    renderCtx.sarif = {
+      lintFindings: lint.findings,
+      ruleDescriptions: ruleDescriptions(),
+      locations: await sarifLocations(config, root, bus),
+    }
   }
 
   const written = []
