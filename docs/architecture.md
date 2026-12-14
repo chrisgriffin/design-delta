@@ -94,7 +94,8 @@ The rest of the top level supports that core:
   records and `docs/spikes/` for the investigations behind them. Two files here
   are generated and never hand-edited: `docs/config-reference.md` and
   `docs/rules.md`.
-- `scripts/` — the two generators for those files, plus `scripts/ci/`, the
+- `scripts/` — the two generators for those files and `write-or-check.mjs`,
+  their shared write-or-`--check` tail, plus `scripts/ci/`, the
   guards CI runs over the published package, `action.yml` and the schemas, and
   `check-ruleset.mjs`, run by hand, which compares the required-check record
   against the live branch rulesets ([`docs/ci.md`](ci.md)).
