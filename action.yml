@@ -35,8 +35,9 @@ inputs:
   check-skills:
     description: >-
       When `"true"`, also runs `design-delta dock --check` before `verify`,
-      failing the run when a Claude Code skill stub `dock`/`init` generated
-      is missing or out of date with the installed design-delta. `verify`
+      failing the run when a Claude Code skill stub `dock`/`init` generated,
+      or the design-delta section `dock` writes into `AGENTS.md`, is missing
+      or out of date with the installed design-delta. `verify`
       still runs when it fails, so one run shows both verdicts.
     required: false
     default: "false"

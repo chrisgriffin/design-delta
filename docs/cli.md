@@ -873,6 +873,18 @@ comment documents the exact `PostToolUse` entry to add. `init` (above) writes
 every linked stub too, through these same templates and this writer; the
 hook and the verify skill are `dock`'s alone.
 
+It also writes a design-delta section into the project's root `AGENTS.md`,
+for agents that read that file rather than `.claude/`: the same `verify
+--json` guidance the verify skill gives, and the path of every skill this
+package ships under `node_modules/design-delta/skills/`. The section sits
+between `<!-- design-delta:start -->` and `<!-- design-delta:end -->`;
+`dock` creates `AGENTS.md` when it is missing, appends the section to one
+that has none, and on a re-run replaces only what is between the markers,
+leaving the rest of the file byte-for-byte as it was. It is written at the
+project root whatever `--dir` names. A file with the start marker and no end
+marker after it is left untouched and reported `broken` (`BROKE` in the
+human output), exit `1`.
+
 Nothing in any template names a project, a path, or a convention outside
 what `design-delta verify`/`lint` themselves already read from the consumer's
 own config — the artifacts are generic by construction, not by omission.
@@ -900,9 +912,9 @@ in the human output. To hand a generated stub back to your own maintenance,
 delete the marker line; to replace your own file with the generated stub,
 move yours aside and re-run.
 
-**Exit codes:** `0` unless a flag error or an unwritable `--dir` occurs
-(`1`). Under `--check`, also `1` when a generated file is `missing` or
-`stale` (below).
+**Exit codes:** `0` unless a flag error, an unwritable `--dir` or a
+`broken` `AGENTS.md` section occurs (`1`). Under `--check`, also `1` when a
+generated file or the `AGENTS.md` section is `missing` or `stale` (below).
 
 **`--check`** writes nothing. It compares each template with what is on disk
 and exits `1` when a linked stub is `missing`, or any generated file is
@@ -910,7 +922,9 @@ and exits `1` when a linked stub is `missing`, or any generated file is
 old description; line endings alone do not count, since a checkout may
 rewrite them). It exits `0` otherwise: a consumer-owned file is `skipped`,
 and a hook or verify skill that was never written (`init` writes neither) is
-`absent`, neither of them drift. Run it in CI, or set the GitHub
+`absent`, neither of them drift. The `AGENTS.md` section counts like a
+linked stub: `missing` when the file or the section is not there, `stale`
+when its text differs, `broken` when its end marker is gone, each exit `1`. Run it in CI, or set the GitHub
 Action's `check-skills` input, with `dock-dir` set to any `--dir` the
 project docked with ([`docs/github-action.md`](./github-action.md)),
 so the pull request that bumps `design-delta` fails until someone runs
@@ -924,13 +938,18 @@ so the pull request that bumps `design-delta` fails until someone runs
 {
   command: "dock",
   check?: true,              // --check only
-  ok?: boolean,              // --check only: false when any file is "missing" or "stale"
+  ok?: boolean,              // --check only: false when any file is "missing" or "stale", or agentsMd is "broken"
   dir: string,               // the --dir value (or default), as given
   files: [
     { path: string, action: "wrote" | "up-to-date" | "skipped" },
     // under --check: "up-to-date" | "stale" | "missing" | "skipped" | "absent"
     ...
   ],
+  agentsMd: {
+    path: "AGENTS.md",
+    action: "wrote" | "up-to-date" | "broken",
+    // under --check: "up-to-date" | "stale" | "missing" | "broken"
+  },
 }
 ```
 
