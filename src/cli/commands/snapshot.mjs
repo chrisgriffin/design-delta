@@ -70,7 +70,7 @@ export function buildEntityStates(contracts, { root, config, designHashFor }) {
     if (!result.ok) {
       skipped.push({
         id,
-        reason: result.diagnostics[0]?.message || "component could not be read",
+        reason: result.diagnostics[0].message,
       })
       continue
     }
@@ -127,8 +127,7 @@ export async function resolveDesignHashLookup(config, root) {
   )
   if (!snapshot) return { designHashFor: null, ...(reason ? { reason } : {}) }
   const byAddress = new Map()
-  for (const component of snapshot.components || []) {
-    if (typeof component?.treeHash !== "string") continue
+  for (const component of snapshot.components) {
     byAddress.set(provider.componentAddress(component), component.treeHash)
   }
   return {

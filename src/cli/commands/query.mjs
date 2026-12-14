@@ -67,11 +67,10 @@ const SUBJECTS = ["raw-values"]
  */
 function listRawValues(styleCensus, tokenValues) {
   const literals = []
-  for (const { file, selectors } of styleCensus?.files || []) {
+  for (const { file, selectors } of styleCensus.files) {
     for (const { selector, declarations } of selectors) {
       for (const decl of declarations) {
         if (decl.kind !== "literal") continue // var() reference — not a literal
-        if (typeof decl.value !== "string") continue
         literals.push({
           file,
           selector,
@@ -89,7 +88,7 @@ async function queryRawValues(config, root, bus) {
   const tokenCensus = await censusTokens(config, { root, onProgress: bus })
   if (!tokenCensus.ok) {
     return {
-      error: tokenCensus.diagnostics[0]?.message || "the tokens census failed",
+      error: tokenCensus.diagnostics[0].message,
     }
   }
 

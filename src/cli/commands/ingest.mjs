@@ -616,7 +616,7 @@ export async function runIngest(cmdArgv, ctx) {
     return 1
   }
 
-  const rawPaths = opts.positional || []
+  const rawPaths = opts.positional
   if (rawPaths.length === 0) {
     io.stderr.write("design-delta ingest: no raw file(s) given.\n")
     return 1
