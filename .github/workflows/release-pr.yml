@@ -3,6 +3,10 @@ name: Release PR
 # Thin trigger stub: the job body is the public chrisgriffin/workflows repo's
 # _reusable-release-pr.yml. On every push to develop it opens, or updates,
 # the rolling release/next PR into main.
+#
+# extra_build_command sets server.json's two versions (the MCP server's and
+# its npm package's) to the bumped package.json's, committed with the release
+# (#149). version_files cannot: it sets only a file's first "version".
 
 on:
   push:
@@ -20,5 +24,8 @@ jobs:
       pull-requests: write
       statuses: write
     uses: chrisgriffin/workflows/.github/workflows/_reusable-release-pr.yml@develop
+    with:
+      extra_build_command: npm run release:sync-server-json
+      extra_add_paths: server.json
     secrets:
       RELEASE_PR_TOKEN: ${{ secrets.RELEASE_PR_TOKEN }}
