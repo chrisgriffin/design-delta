@@ -192,7 +192,7 @@ function projectPathOptions(ts, root) {
       ts.sys,
       dirname(configPath),
     )
-    const { baseUrl, paths } = parsed.options || {}
+    const { baseUrl, paths } = parsed.options
     if (!paths && !baseUrl) return {}
     // `paths` entries are relative ("@/*" -> "./*"), and TypeScript resolves
     // them against `baseUrl` — falling back to the CURRENT WORKING DIRECTORY
@@ -300,7 +300,7 @@ function bodyBindingPattern(ts, fn, paramName) {
 // declares no exported component — a re-export barrel, a constants module —
 // confirms nothing, and adding it to the contract worklist would be inventing
 // work.
-function findComponentPropsParam(ts, sourceFile, { title } = {}) {
+function findComponentPropsParam(ts, sourceFile, { title }) {
   const found = findComponent(ts, sourceFile, {
     title,
     fileName: sourceFile.fileName,
@@ -342,8 +342,8 @@ function findComponentPropsParam(ts, sourceFile, { title } = {}) {
 //    defaults; `size = "md"` in the parameter's binding pattern does).
 // ---------------------------------------------------------------------------
 
+// `node` is a binding element's initializer, which the caller checks exists.
 function literalValue(ts, node) {
-  if (!node) return undefined
   if (node.kind === ts.SyntaxKind.StringLiteral) return node.text
   if (node.kind === ts.SyntaxKind.NumericLiteral) return Number(node.text)
   if (node.kind === ts.SyntaxKind.TrueKeyword) return true
@@ -433,8 +433,8 @@ function typeNameText(ts, typeName) {
 
 // The string keys a `K` type argument names (`"a" | "b"`), or null when they
 // are not all literal and so cannot be known.
+// `typeNode` is the second type argument, which the caller checks exists.
 function literalKeys(ts, checker, typeNode) {
-  if (!typeNode) return null
   const type = checker.getTypeFromTypeNode(typeNode)
   const members = type.isUnion() ? type.types : [type]
   if (!members.every(member => member.isStringLiteral())) return null
@@ -648,9 +648,9 @@ function collectPropsFromReference(
  * "walk intersection arms" behavior the spike decided on. `walk` carries the
  * visited set and `partial`, set whenever some arm could not be read.
  */
+// `typeNode` is always present: a parameter's or alias's type, a union or
+// intersection member, or a helper's first type argument its arity check kept.
 function collectPropsFromTypeNode(ts, checker, typeNode, propsMap, walk) {
-  if (!typeNode) return
-
   if (ts.isParenthesizedTypeNode(typeNode)) {
     collectPropsFromTypeNode(ts, checker, typeNode.type, propsMap, walk)
     return
@@ -742,7 +742,6 @@ function collectPropsFromUnion(ts, checker, unionNode, propsMap, walk) {
     if (memberWalk.partial) walk.partial = true
     memberMaps.push(map)
   }
-  if (memberMaps.length === 0) return
 
   const names = new Set(memberMaps.flatMap(map => [...map.keys()]))
   for (const name of names) {

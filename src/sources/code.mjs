@@ -604,7 +604,9 @@ function leaksUndefined(css, authored) {
     typeof value === "string"
       ? value.includes("undefined")
       : isPlainObject(value) && Object.values(value).some(leaks)
-  return leaks(css) && !JSON.stringify(authored ?? null).includes("undefined")
+  // Wrapped in an array so an absent value serializes as `null`, never as
+  // `undefined` (which `JSON.stringify` returns as no string at all).
+  return leaks(css) && !JSON.stringify([authored]).includes("undefined")
 }
 
 // What a DTCG 2025.10 value of each type looks like, for a type whose legacy
