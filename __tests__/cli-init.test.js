@@ -97,6 +97,27 @@ describe("runInit --yes", () => {
     expect(config.conventions.cssVarPrefix).toBe("--acme-")
   })
 
+  it("measures the prefix against an existing config's tokensFile", async () => {
+    write(
+      "design-delta.json",
+      JSON.stringify({ paths: { tokensFile: "design/tokens.json" } }),
+    )
+    write(
+      "design/tokens.json",
+      JSON.stringify({
+        color: { bg: { $value: "#fff" }, fg: { $value: "#000" } },
+      }),
+    )
+    write(
+      "tokens/css/tokens.css",
+      ":root { --acme-color-bg: #fff; --acme-color-fg: #000; }",
+    )
+    expect(await runInit(["--yes"], ctx())).toBe(0)
+    const config = readConfig()
+    expect(config.paths.tokensFile).toBe("design/tokens.json")
+    expect(config.conventions.cssVarPrefix).toBe("--acme-")
+  })
+
   it("prints the suggested npm scripts to stdout", async () => {
     const { io, out } = fakeIo()
     await runInit(["--yes"], { globalOpts: {}, io, root })
@@ -362,6 +383,32 @@ describe("runInit — interactive", () => {
     await runInit([], ctx({ prompts }))
     expect(calls[0].initialValue).toBe("tokens.json") // detected
     expect(calls[0].defaultValue).toBeUndefined() // never a hidden value
+  })
+
+  it("suggests the prefix from the tokens file the user typed, not the detected one", async () => {
+    // A detected tokens.json whose tokens no stylesheet declares, and the
+    // real one at a path detection does not look at.
+    write("tokens.json", JSON.stringify({ other: { $value: "1px" } }))
+    write(
+      "design/tokens.json",
+      JSON.stringify({
+        color: { bg: { $value: "#fff" }, fg: { $value: "#000" } },
+      }),
+    )
+    write(
+      "tokens/css/tokens.css",
+      ":root { --acme-color-bg: #fff; --acme-color-fg: #000; }",
+    )
+    const { prompts, calls } = scriptedPrompts([
+      "design/tokens.json",
+      "components",
+      "components",
+      "--acme-",
+      "",
+      "none",
+    ])
+    await runInit([], ctx({ prompts }))
+    expect(calls[3].initialValue).toBe("--acme-")
   })
 
   it("writes no design block when 'none' is picked", async () => {

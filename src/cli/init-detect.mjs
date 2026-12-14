@@ -28,7 +28,7 @@
  */
 
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
-import { isAbsolute, join } from "node:path"
+import { isAbsolute, join, resolve } from "node:path"
 
 import { collectFilesSorted } from "../core/paths.mjs"
 import { parseJson } from "../core/text.mjs"
@@ -247,7 +247,8 @@ const STYLE_ROOT_CANDIDATES = ["tokens/css", "styles", "src/styles", "css"]
 // nearest group that sets one, as DTCG does) and the raw `$value`. Unreadable
 // or non-JSON files contribute nothing.
 function collectTokens(root, tokensFileRel, fs) {
-  const abs = join(root, tokensFileRel)
+  // `resolve`, not `join`: a typed-in or configured path may be absolute.
+  const abs = resolve(root, tokensFileRel)
   // `detectTokensFile` proposes a `.json` file or a directory of them; the
   // name says which, so this needs no `statSync` (which an injected fs, like
   // `init`'s own, may not carry).
@@ -273,6 +274,21 @@ function collectTokens(root, tokensFileRel, fs) {
     }
   }
   return tokens.filter(token => token.id !== "")
+}
+
+// Every token id some token's value aliases (`{color.blue.500}`), anywhere in
+// the value — a composite's parts included.
+const ALIAS_RE = /\{([^{}]+)\}/g
+function aliasTargets(tokens) {
+  const targets = new Set()
+  const visit = value => {
+    if (typeof value === "string")
+      for (const m of value.matchAll(ALIAS_RE)) targets.add(m[1].trim())
+    else if (value !== null && typeof value === "object")
+      for (const part of Object.values(value)) visit(part)
+  }
+  for (const token of tokens) visit(token.value)
+  return targets
 }
 
 // The number of tokens with at least one of their var names declared under
@@ -348,7 +364,19 @@ export function detectCssVarPrefix(
     const count = tokensDeclaredUnder(prefix, tokens, declared)
     if (count > bestCount) [best, bestCount] = [prefix, count]
   }
-  if (best === null || bestCount <= tokens.length / 2) return null
+  if (best === null) return null
+  // The majority is of the tokens a build can be expected to emit. A token
+  // another token aliases and that is declared under no var is an alias
+  // target inlined at build (a primitive under its semantics), never a var of
+  // its own; counting it let the primitive-plus-semantic layout never reach
+  // more than half.
+  const targets = aliasTargets(tokens)
+  const emittable = tokens.filter(
+    token =>
+      !targets.has(token.id) ||
+      tokensDeclaredUnder(best, [token], declared) > 0,
+  ).length
+  if (bestCount <= emittable / 2) return null
   return best === "--" ? null : best
 }
 
@@ -386,8 +414,10 @@ export function detectStyleRoots(root, fs = defaultFs) {
 /**
  * @param {string} root project root (must be absolute — every detector below
  *   joins root-relative candidates against it)
- * @param {{contractSuffix?: string}} [conventions] only `contractSuffix` is
- *   read, defaulting to `.contract.json` (`core/config.mjs`'s own default) —
+ * @param {{contractSuffix?: string, tokensFile?: string, componentsDir?: string}} [options]
+ *   `tokensFile` and `componentsDir`, when given (an existing config's), are
+ *   what the prefix is measured against instead of the detected ones;
+ *   `contractSuffix` is read, defaulting to `.contract.json` (`core/config.mjs`'s own default) —
  *   not resolving the whole config here keeps this callable before a config
  *   exists at all, which is `init`'s first-run case by definition
  * @param {object} [fs] injectable fs, see individual detectors
@@ -395,7 +425,11 @@ export function detectStyleRoots(root, fs = defaultFs) {
  */
 export function detectProject(
   root,
-  { contractSuffix = ".contract.json" } = {},
+  {
+    contractSuffix = ".contract.json",
+    tokensFile: tokensFileIn,
+    componentsDir: componentsDirIn,
+  } = {},
   fs = defaultFs,
 ) {
   if (!isAbsolute(root))
@@ -408,7 +442,14 @@ export function detectProject(
     componentsDirHasContracts(root, componentsDir, contractSuffix, fs)
       ? componentsDir
       : null
-  const cssVarPrefix = detectCssVarPrefix(root, componentsDir, tokensFile, fs)
+  // The prefix is measured against the tokens and components the config will
+  // actually use: a configured path wins over a detected one.
+  const cssVarPrefix = detectCssVarPrefix(
+    root,
+    componentsDirIn ?? componentsDir,
+    tokensFileIn ?? tokensFile,
+    fs,
+  )
   const styleRoots = detectStyleRoots(root, fs)
 
   return { tokensFile, componentsDir, contractsDir, cssVarPrefix, styleRoots }

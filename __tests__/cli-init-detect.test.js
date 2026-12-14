@@ -300,6 +300,73 @@ describe("detectCssVarPrefix", () => {
     expect(detectCssVarPrefix(root, "components", "tokens.json")).toBeNull()
   })
 
+  // A primitive another token aliases and no stylesheet declares is inlined
+  // at build; it is not a token the prefix must cover.
+  const layered = () =>
+    write(
+      "tokens.json",
+      JSON.stringify({
+        primitive: {
+          $type: "color",
+          blue: {
+            100: { $value: "#eef" },
+            500: { $value: "#00f" },
+            900: { $value: "#003" },
+          },
+        },
+        color: {
+          $type: "color",
+          bg: { $value: "{primitive.blue.100}" },
+          fg: { $value: "{primitive.blue.900}" },
+        },
+      }),
+    )
+
+  it("leaves alias-only primitives out of the majority", () => {
+    layered()
+    write(
+      "tokens/css/tokens.css",
+      ":root { --acme-color-bg: #eef; --acme-color-fg: #003; }",
+    )
+    expect(detectCssVarPrefix(root, null, "tokens.json")).toBe("--acme-")
+  })
+
+  it("still counts an aliased token the stylesheet declares", () => {
+    layered()
+    write(
+      "tokens/css/tokens.css",
+      ":root { --acme-color-bg: #eef; --acme-color-fg: #003; --acme-primitive-blue-100: #eef; }",
+    )
+    expect(detectCssVarPrefix(root, null, "tokens.json")).toBe("--acme-")
+  })
+
+  it("counts alias targets inside a composite value", () => {
+    write(
+      "tokens.json",
+      JSON.stringify({
+        base: { size: { $value: "14px" }, lead: { $value: 1.5 } },
+        type: {
+          body: {
+            $type: "typography",
+            $value: { fontSize: "{base.size}", lineHeight: "{base.lead}" },
+          },
+        },
+      }),
+    )
+    write(
+      "styles/tokens.css",
+      ":root { --acme-type-body-font-size: 14px; --acme-type-body-line-height: 1.5; }",
+    )
+    expect(detectCssVarPrefix(root, null, "tokens.json")).toBe("--acme-")
+  })
+
+  it("does not exclude an unaliased token the stylesheet leaves out", () => {
+    layered()
+    write("tokens/css/tokens.css", ":root { --acme-color-bg: #eef; }")
+    // primitive.blue.500 is aliased by nothing, so it still counts: 1 of 3.
+    expect(detectCssVarPrefix(root, null, "tokens.json")).toBeNull()
+  })
+
   it("returns null when no tokens file was found", () => {
     write("styles/tokens.css", ":root { --acme-color-bg: #fff; }")
     expect(detectCssVarPrefix(root, null, null)).toBeNull()
@@ -386,6 +453,32 @@ describe("detectProject", () => {
     write("components/widget/widget.spec.json", "{}")
     const result = detectProject(root, { contractSuffix: ".spec.json" })
     expect(result.contractsDir).toBe("components")
+  })
+
+  it("measures the prefix against a given tokensFile, not the detected one", () => {
+    write(
+      "design/tokens.json",
+      JSON.stringify({
+        color: { bg: { $value: "#fff" }, fg: { $value: "#000" } },
+      }),
+    )
+    write(
+      "tokens/css/tokens.css",
+      ":root { --acme-color-bg: #fff; --acme-color-fg: #000; }",
+    )
+    expect(detectProject(root).cssVarPrefix).toBeNull()
+    const result = detectProject(root, { tokensFile: "design/tokens.json" })
+    expect(result.cssVarPrefix).toBe("--acme-")
+    expect(result.tokensFile).toBeNull()
+  })
+
+  it("measures the prefix against a given componentsDir, not the detected one", () => {
+    write("tokens.json", JSON.stringify({ color: { fg: { $value: "#000" } } }))
+    write("ui/widget/widget.module.css", ".a { --acme-color-fg: red; }")
+    expect(detectProject(root).cssVarPrefix).toBeNull()
+    expect(detectProject(root, { componentsDir: "ui" }).cssVarPrefix).toBe(
+      "--acme-",
+    )
   })
 
   it("throws on a relative root — every detector below assumes absolute", () => {

@@ -62,7 +62,7 @@ import {
   linkedStubTemplates,
   writeTemplateFile,
 } from "./dock.mjs"
-import { detectProject } from "../init-detect.mjs"
+import { detectCssVarPrefix, detectProject } from "../init-detect.mjs"
 import { parseFlags } from "../flags.mjs"
 import { parseJson } from "../../core/text.mjs"
 import { listProviders } from "../../providers/index.mjs"
@@ -246,7 +246,12 @@ function designProviderOptions() {
   ]
 }
 
-async function resolveInteractiveAnswers(prompts, existing, detected) {
+async function resolveInteractiveAnswers(
+  prompts,
+  existing,
+  detected,
+  { root, fs },
+) {
   prompts.intro("design-delta init")
 
   const tokensFile = await promptText(prompts, {
@@ -280,11 +285,20 @@ async function resolveInteractiveAnswers(prompts, existing, detected) {
   })
   if (contractsDir === CANCELLED) return CANCELLED
 
+  // The prefix suggestion is measured against the tokens file and components
+  // directory just answered — an empty answer leaves the engine default, so
+  // that is what it is measured on — never against what detection proposed
+  // before the user corrected it.
   const cssVarPrefix = await promptText(prompts, {
     message: "What prefix do your CSS custom properties use?",
     initialValue: currentOrDetected(
       existing.conventions?.cssVarPrefix,
-      detected.cssVarPrefix,
+      detectCssVarPrefix(
+        root,
+        componentsDir || DEFAULT_PATHS.componentsDir,
+        tokensFile || DEFAULT_PATHS.tokensFile,
+        fs,
+      ),
     ),
     placeholder: DEFAULT_CONVENTIONS.cssVarPrefix,
   })
@@ -418,7 +432,11 @@ export async function runInit(cmdArgv, ctx) {
   const existing = loaded.config
   const detected = detectProject(
     root,
-    { contractSuffix: existing.conventions?.contractSuffix },
+    {
+      contractSuffix: existing.conventions?.contractSuffix,
+      tokensFile: existing.paths?.tokensFile,
+      componentsDir: existing.paths?.componentsDir,
+    },
     fs,
   )
 
@@ -427,7 +445,10 @@ export async function runInit(cmdArgv, ctx) {
     answers = resolveYesAnswers(existing, detected)
   } else {
     const prompts = ctx.prompts || (await import("@clack/prompts"))
-    answers = await resolveInteractiveAnswers(prompts, existing, detected)
+    answers = await resolveInteractiveAnswers(prompts, existing, detected, {
+      root,
+      fs,
+    })
     if (answers === CANCELLED) {
       prompts.cancel("Cancelled — nothing was written.")
       return 1
