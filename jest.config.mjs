@@ -64,4 +64,18 @@ export function configFor(argv) {
   }
 }
 
-export default async () => configFor(await buildArgv())
+// The config for a command line (`process.argv` when none is given). Jest has
+// already validated its own arguments before it loads this file, so a parse that
+// throws means another tool is loading the config with its own flags: Knip's jest
+// plugin calls this default export under `knip --fix` or `--reporter compact`.
+// That caller gets the full-run config, coverage on, so the fallback never turns
+// the coverage gate off.
+export async function configForArgs(args) {
+  try {
+    return configFor(await buildArgv(args))
+  } catch {
+    return configFor({ _: [] })
+  }
+}
+
+export default () => configForArgs()

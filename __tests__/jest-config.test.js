@@ -8,7 +8,7 @@
  */
 import { describe, expect, test } from "@jest/globals"
 import { buildArgv } from "jest"
-import { configFor, isPartialRun } from "../jest.config.mjs"
+import { configFor, configForArgs, isPartialRun } from "../jest.config.mjs"
 
 const partial = async args => isPartialRun(await buildArgv(args))
 
@@ -44,5 +44,20 @@ describe("jest.config.mjs checks coverage only on the full run (#179)", () => {
   test("a partial run collects no coverage, so its exit code is its tests'", async () => {
     const argv = await buildArgv(["__tests__/sarif-locations.test.js"])
     expect(configFor(argv).collectCoverage).toBe(false)
+  })
+
+  test("another tool's flags load the full-run config instead of throwing", async () => {
+    // Knip's jest plugin loads this config inside `knip --fix`; Jest's parser
+    // rejects that flag, and the config must still load, coverage on.
+    for (const args of [
+      ["--fix"],
+      ["--reporter", "compact"],
+      ["--production"],
+    ]) {
+      const config = await configForArgs(args)
+      expect(config.collectCoverage).toBe(true)
+      expect(config.coverageThreshold.global.lines).toBe(100)
+    }
+    expect((await configForArgs(["sarif"])).collectCoverage).toBe(false)
   })
 })
