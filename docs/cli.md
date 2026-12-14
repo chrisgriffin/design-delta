@@ -454,12 +454,12 @@ and renders them as one or more artifacts instead of a single terminal report.
 flags (`--components`/`--tokens`/`--styles`/`--anatomy`/`--code-only`) pass
 straight through to the underlying `audit`.
 
-| Format       | Output                                                                                                                                                                            |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `terminal`   | writes to **stdout** — the same human-readable summary `audit` renders (severity → rule → entity, worst first)                                                                    |
-| `md`         | writes `drift-report.md` under `paths.reportDir` (or `--out`) — see [`docs/report-structure.md`](./report-structure.md) for its structure                                         |
-| `sarif`      | writes `drift-report.sarif` under `paths.reportDir` (or `--out`) — a SARIF 2.1.0 log for GitHub code-scanning ingestion, see [`docs/report-structure.md`](./report-structure.md)  |
-| `pr-comment` | writes `drift-report-pr-comment.md` under `paths.reportDir` (or `--out`) — a compact block sized for a single PR comment, see [`docs/report-structure.md`](./report-structure.md) |
+| Format       | Output                                                                                                                                                                                                       |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `terminal`   | writes to **stdout** — the same human-readable summary `audit` renders (severity → rule → entity, worst first)                                                                                               |
+| `md`         | writes `drift-report.md` under `paths.reportDir` (or `--out`) — see [`docs/report-structure.md`](./report-structure.md) for its structure                                                                    |
+| `sarif`      | writes `drift-report.sarif` under `paths.reportDir` (or `--out`) — a SARIF 2.1.0 log for GitHub code-scanning ingestion, `lint`'s findings included, see [`docs/report-structure.md`](./report-structure.md) |
+| `pr-comment` | writes `drift-report-pr-comment.md` under `paths.reportDir` (or `--out`) — a compact block sized for a single PR comment, see [`docs/report-structure.md`](./report-structure.md)                            |
 
 `terminal`, `md`, and `pr-comment` each render a `Health score: N/100 (…)`
 line ([health score](./report-structure.md#health-score)) — the same score

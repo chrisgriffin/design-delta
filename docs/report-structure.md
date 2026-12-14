@@ -287,25 +287,58 @@ section — each format's own natural reading order, not a shared one.
 `paths.reportDir`: a [SARIF 2.1.0](https://sarifweb.azurewebsites.net/) log of
 the same findings, for GitHub code-scanning to ingest as inline PR annotations
 (`github/codeql-action/upload-sarif` — the workflow wiring is a separate,
-companion issue; this only emits the file). One `results[]` entry per finding:
+companion issue; this only emits the file). One `results[]` entry per finding,
+`lint`'s findings included: `report` runs the `lint` command for them and
+keeps each one in the scope the run's flags narrow it to, by the surface it
+reads. A token lint (side `code`) needs `--tokens`, a contract lint (side
+`spec`) `--components`, and a design-name lint (side `design`) `--tokens` for
+a variable or `--components` for a component; with no scope flag every kind
+is kept. `--code-only` drops design-name lint, which reads the design side.
 
-| SARIF field                                          | Finding field                                                                                                                          |
-| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `ruleId`                                             | `ruleId`                                                                                                                               |
-| `level`                                              | `severity`, mapped `error`→`error`, `warn`→`warning`, `review`→`note`                                                                  |
-| `message.text`                                       | `message`                                                                                                                              |
-| `locations[0].physicalLocation.artifactLocation.uri` | `data.file` when the finding carries one, else `entity` — the same identifying string a report table renders as the finding's location |
-| `locations[0].physicalLocation.region.startLine`     | `data.line`, **only** alongside `data.file` — omitted otherwise, never invented                                                        |
+| SARIF field                                          | Finding field                                                                   |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `ruleId`                                             | `ruleId`                                                                        |
+| `level`                                              | `severity`, mapped `error`→`error`, `warn`→`warning`, `review`→`note`           |
+| `message.text`                                       | `message`                                                                       |
+| `locations[0].physicalLocation.artifactLocation.uri` | the file the finding came from, resolved in the order below                     |
+| `locations[0].physicalLocation.region.startLine`     | `data.line`, **only** alongside `data.file` — omitted otherwise, never invented |
 
-`data.file`/`data.line` are the one real file position a finding carries, and
-they are emitted together or not at all: a line number under a uri that is not
-a file (a token path, a component id) is not a location a consumer can resolve.
-Today `lint` findings are the pair's only source — the tokens file being linted,
-with the line the violation sits on.
+The uri, first match wins:
 
-`tool.driver.rules` lists every `ruleId` present in the run once, sorted, so a
-consumer's rule reference (GitHub's own UI, or `docs/rules.md`) has an id to
-resolve against.
+1. `data.file`, when the finding carries one (today: `lint` findings, with the
+   line the violation sits on in the tokens file).
+2. A `tokens` finding, or a `lint` finding on the `code` side (a token lint
+   rule, whose entity is a token): when `paths.tokensFile` is a directory,
+   the file its token is authored in, the token looked up by `data.token`,
+   then each of `data.tokens`, then `entity` (a var-name or design-variable
+   finding names its code token in its data); with a single tokens file,
+   that file. A directory is never a uri: a token finding no file accounts
+   for falls to 4.
+3. Any other finding that carries `data.path` (`coverage/uncontracted-component`,
+   whose file no contract owns): that file. Otherwise its contract's
+   `sources.code.path`, or the contract file when it declares none; an
+   `<id>.<element>` entity resolves to the longest contract id it starts with.
+   A `lint` finding on another side than `code` resolves here.
+4. Otherwise `entity`, the same identifying string a report table renders.
+
+`data.file` and `data.path` are made project-relative first, as every other
+file is: `lint` carries the tokens file as the config spells it
+(`./tokens.json`, or an absolute path).
+
+Every file uri is relative to the repository the project sits in (the
+nearest folder at or above the project root holding `.git`), because code
+scanning resolves a uri against the repository checkout: a project whose
+config is `packages/ds/design-delta.json` gets `packages/ds/src/badge.tsx`,
+not `src/badge.tsx`. Outside a repository, uris are relative to the project
+root. An `entity` fallback is never prefixed.
+
+No census records a line for a contract or a token, so those results carry no
+region; a line number is never attached to a uri it was not read from.
+
+`tool.driver.rules` lists every `ruleId` present in the run once, sorted, each
+with the rule's description from the registry (the same text as
+[`docs/rules.md`](./rules.md)) as `fullDescription` and its first sentence as
+`shortDescription`.
 
 ## The `report` command's `pr-comment` artifact
 
