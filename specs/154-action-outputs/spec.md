@@ -24,11 +24,11 @@
 
 ## Success criteria
 
-- [ ] `action.yml` takes a `working-directory` input that every step runs in.
-- [ ] The Action exposes the finding counts and the health score as outputs.
-- [ ] The Action writes a job summary.
-- [ ] Every third-party action `action.yml` uses is pinned to a full commit SHA.
-- [ ] **Runnable:** `NODE_OPTIONS=--experimental-vm-modules npx jest __tests__/action-outputs.test.js` passes (the work adds this file).
+- [x] `action.yml` takes a `working-directory` input that every step runs in.
+- [x] The Action exposes the finding counts and the health score as outputs.
+- [x] The Action writes a job summary.
+- [x] Every third-party action `action.yml` uses is pinned to a full commit SHA.
+- [x] **Runnable:** `NODE_OPTIONS=--experimental-vm-modules npx jest __tests__/action-outputs.test.js` passes (the work adds this file).
 
 ## Out of scope
 
