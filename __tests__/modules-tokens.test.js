@@ -1907,6 +1907,7 @@ describe("runTokensCheck — per-mode design values (#404)", () => {
       token: "acme.color.fg.default",
       mode: "Dark",
       expected: ["#eeeeee"],
+      subject: { mode: "dark", token: "acme.color.fg.default" },
     })
   })
 
@@ -1934,6 +1935,30 @@ describe("runTokensCheck — per-mode design values (#404)", () => {
         ),
       ).map(f => f.ruleId),
     ).toEqual(["tokens/design-token-mismatch"])
+  })
+
+  it("an exemption by mode survives the design file respelling that mode (#137)", () => {
+    const run = values =>
+      runTokensCheck(
+        themed,
+        varCensus([]),
+        config(),
+        designTokenCensus([variable(values)]),
+      ).filter(f => f.ruleId === "tokens/design-token-mismatch")
+    const [accepted] = run({ Light: "#111111", Dark: "#000000" })
+    const exemptions = {
+      "tokens/design-token-mismatch": [
+        { entity: accepted.entity, subject: accepted.data.subject },
+      ],
+    }
+    for (const spelling of ["dark", "DARK", "Dark"]) {
+      const result = applyExemptions(
+        run({ light: "#111111", [spelling]: "#000000" }),
+        exemptions,
+      )
+      expect(result.exempted).toBe(1)
+      expect(result.findings).toEqual([])
+    }
   })
 
   it("stays silent when every shared mode agrees", () => {
@@ -1980,6 +2005,7 @@ describe("runTokensCheck — per-mode design values (#404)", () => {
       token: "acme.color.fg.default",
       mode: "dark",
       missingOn: "design",
+      subject: { mode: "dark", token: "acme.color.fg.default" },
     })
   })
 
@@ -2000,6 +2026,7 @@ describe("runTokensCheck — per-mode design values (#404)", () => {
       token: "acme.color.fg.default",
       mode: "Contrast",
       missingOn: "code",
+      subject: { mode: "contrast", token: "acme.color.fg.default" },
     })
   })
 
@@ -2780,6 +2807,37 @@ describe("runTokensCheck — per-mode tokenMap entries", () => {
       ["tokens/design-token-mismatch", "sm", "acme.layout.gutter"],
     ])
     expect(report.tokenParity.codeOnly).toBe(0)
+  })
+
+  it("an exemption for one token's mismatch in a mode leaves another token's reported (#137)", () => {
+    const withBase = tokenCensus([
+      tokenWithCssValue("acme.layout.sm.gutter", "16px"),
+      tokenWithCssValue("acme.layout.gutter", "16px"),
+      tokenWithCssValue("acme.layout.lg.gutter", "32px"),
+    ])
+    const map = withMap({
+      sm: ["acme.layout.sm.gutter", "acme.layout.gutter"],
+      lg: "acme.layout.lg.gutter",
+    })
+    const mismatches = runTokensCheck(
+      withBase,
+      varCensus([]),
+      map,
+      designTokenCensus([gutter({ sm: "20", lg: "32" })]),
+    ).filter(f => f.ruleId === "tokens/design-token-mismatch")
+    expect(mismatches.map(f => f.data.subject)).toEqual([
+      { mode: "sm", token: "acme.layout.sm.gutter" },
+      { mode: "sm", token: "acme.layout.gutter" },
+    ])
+    const result = applyExemptions(mismatches, {
+      "tokens/design-token-mismatch": [
+        { entity: mismatches[0].entity, subject: mismatches[0].data.subject },
+      ],
+    })
+    expect(result.exempted).toBe(1)
+    expect(result.findings.map(f => f.data.token)).toEqual([
+      "acme.layout.gutter",
+    ])
   })
 
   it("candidateTokenIds returns every mode's token", () => {

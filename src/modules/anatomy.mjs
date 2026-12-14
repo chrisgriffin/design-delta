@@ -212,11 +212,16 @@ import {
   compareEntities,
   makeFinding,
   sortFindings,
+  withSubject,
 } from "../core/findings.mjs"
 import { isContentNode, isStructuralNode } from "../core/census.mjs"
 import { createRegistry, resolveRuleConfig } from "../core/rules.mjs"
 import { compareStrings } from "../core/text.mjs"
 import { resolveConfig } from "../core/config.mjs"
+
+// The `data` fields that name the part of a finding's entity it is about,
+// so an exemption can cover that part alone (issue #137).
+const SUBJECT_KEYS = ["element", "attribute"]
 
 // ---------------------------------------------------------------------------
 // The rule registry for this module.
@@ -744,7 +749,7 @@ function createEmitter(findings, rulesConfig, side) {
         side,
         entity,
         message,
-        ...(data ? { data } : {}),
+        ...(data ? { data: withSubject(data, SUBJECT_KEYS) } : {}),
       }),
     )
   }

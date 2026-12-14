@@ -107,7 +107,7 @@ describe("runAnatomyCheck — each rule firing", () => {
         side: "code",
         severity: "error",
         entity: "widget.label",
-        data: { element: "label" },
+        data: { element: "label", subject: { element: "label" } },
       }),
     )
   })
@@ -145,7 +145,12 @@ describe("runAnatomyCheck — each rule firing", () => {
       expect.objectContaining({
         ruleId: "anatomy/element-mismatch",
         entity: "widget.root",
-        data: { element: "root", expected: "button", found: "div" },
+        data: {
+          element: "root",
+          expected: "button",
+          found: "div",
+          subject: { element: "root" },
+        },
       }),
     )
   })
@@ -179,7 +184,11 @@ describe("runAnatomyCheck — each rule firing", () => {
       expect.objectContaining({
         ruleId: "anatomy/content-unbound",
         entity: "widget.root",
-        data: { element: "root", content: { $prop: "label" } },
+        data: {
+          element: "root",
+          content: { $prop: "label" },
+          subject: { element: "root" },
+        },
       }),
     )
   })
@@ -274,6 +283,7 @@ describe("runAnatomyCheck — DOM attributes (#364)", () => {
           attribute: "type",
           expected: "button",
           found: "submit",
+          subject: { element: "root", attribute: "type" },
         },
       }),
     )
@@ -368,6 +378,7 @@ describe("runAnatomyCheck — DOM attributes (#364)", () => {
       attribute: "type",
       expected: "button",
       found: "text",
+      subject: { element: "root", attribute: "type" },
     })
   })
 
@@ -878,7 +889,11 @@ describe("runAnatomyCheck — variant-keyed anatomy (#429)", () => {
     expect(findings[0]).toEqual(
       expect.objectContaining({
         entity: "widget.label",
-        data: { element: "label", variant: "asLink" },
+        data: {
+          element: "label",
+          variant: "asLink",
+          subject: { element: "label" },
+        },
       }),
     )
     expect(findings[0].message).toMatch(/variant "asLink"/)
@@ -1093,7 +1108,11 @@ describe("runDesignAnatomyCheck — each rule firing, side: design", () => {
         side: "design",
         surface: "anatomy",
         entity: "widget.label",
-        data: { element: "label", layer: "label" },
+        data: {
+          element: "label",
+          layer: "label",
+          subject: { element: "label" },
+        },
       }),
     )
   })
@@ -1136,7 +1155,12 @@ describe("runDesignAnatomyCheck — each rule firing, side: design", () => {
         ruleId: "anatomy/element-mismatch",
         side: "design",
         entity: "widget.label",
-        data: { element: "label", expected: "text", found: "container" },
+        data: {
+          element: "label",
+          expected: "text",
+          found: "container",
+          subject: { element: "label" },
+        },
       }),
     )
   })
@@ -1184,7 +1208,11 @@ describe("runDesignAnatomyCheck — locating a node's layer", () => {
       config(),
     )
     expect(missing[0].message).toContain('"Label Text"')
-    expect(missing[0].data).toEqual({ element: "label", layer: "Label Text" })
+    expect(missing[0].data).toEqual({
+      element: "label",
+      layer: "Label Text",
+      subject: { element: "label" },
+    })
   })
 
   it("case and separators are folded — `iconLeft` locates a layer named `Icon Left`", () => {
@@ -1417,7 +1445,12 @@ describe("runDesignAnatomyCheck — `root` is the census unit itself (#658)", ()
       expect.objectContaining({
         ruleId: "anatomy/element-mismatch",
         entity: "widget.path1",
-        data: { element: "path1", expected: "vector", found: "text" },
+        data: {
+          element: "path1",
+          expected: "vector",
+          found: "text",
+          subject: { element: "path1" },
+        },
       }),
     ])
   })
@@ -1477,7 +1510,11 @@ describe("runDesignAnatomyCheck — a variant set is compared through one varian
         ruleId: "anatomy/node-missing",
         side: "design",
         entity: "widget.label",
-        data: { element: "label", layer: "label" },
+        data: {
+          element: "label",
+          layer: "label",
+          subject: { element: "label" },
+        },
       }),
     ])
   })

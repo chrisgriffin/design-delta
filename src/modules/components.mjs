@@ -141,12 +141,17 @@ import {
   compareEntities,
   makeFinding,
   sortFindings,
+  withSubject,
 } from "../core/findings.mjs"
 import { createRegistry, resolveRuleConfig } from "../core/rules.mjs"
 import { resolveConfig } from "../core/config.mjs"
 import { DESIGN_MECHANISM_TYPES } from "../core/mechanisms.mjs"
 import { contractApiView } from "../spec/contracts.mjs"
 import { hashJson } from "../core/state.mjs"
+
+// The `data` fields that name the part of a finding's entity it is about,
+// so an exemption can cover that part alone (issue #137).
+const SUBJECT_KEYS = ["prop"]
 
 // ---------------------------------------------------------------------------
 // The rule registry for this module (ADR-001 D5's "one registry" — each
@@ -820,7 +825,7 @@ export function runComponentsCheck(
         side,
         entity,
         message,
-        ...(data ? { data } : {}),
+        ...(data ? { data: withSubject(data, SUBJECT_KEYS) } : {}),
       }),
     )
   }

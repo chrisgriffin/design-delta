@@ -129,11 +129,16 @@ import {
   compareEntities,
   makeFinding,
   sortFindings,
+  withSubject,
 } from "../core/findings.mjs"
 import { createRegistry, resolveRuleConfig } from "../core/rules.mjs"
 import { resolveConfig } from "../core/config.mjs"
 import { candidateVarName } from "./tokens.mjs"
 import { kebabCase } from "../core/text.mjs"
+
+// The `data` fields that name the part of a finding's entity it is about,
+// so an exemption can cover that part alone (issue #137).
+const SUBJECT_KEYS = ["element", "property"]
 
 // ---------------------------------------------------------------------------
 // The rule registry for this module.
@@ -1152,7 +1157,7 @@ export function runStylesCheck(contracts, styleCensus, config = {}) {
         side: "code",
         entity,
         message,
-        ...(data ? { data } : {}),
+        ...(data ? { data: withSubject(data, SUBJECT_KEYS) } : {}),
       }),
     )
   }
