@@ -31,8 +31,10 @@ export function normalizeRelativePath(value, root) {
     const rel = toPosixRelative(root, value)
     return rel === "" || rel.startsWith("../") || rel === ".." ? value : rel
   }
-  const normal = posix.normalize(value.replace(/\\/g, "/"))
-  return normal === "." ? "" : normal.replace(/\/+$/, "")
+  // Strip the trailing `/` before the `.` check: `./` normalizes to `./`, and
+  // must reach the same empty path `.` does (#172).
+  const normal = posix.normalize(value.replace(/\\/g, "/")).replace(/\/+$/, "")
+  return normal === "." ? "" : normal
 }
 
 // Never part of a project's own source: installed packages, and tool state

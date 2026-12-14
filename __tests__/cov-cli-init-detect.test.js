@@ -62,10 +62,23 @@ describe("detectComponentsDir", () => {
 })
 
 describe("detectCssVarPrefix", () => {
+  // The prefix is measured against the tokens file: one token per name the
+  // style files below declare.
+  const tokens = names =>
+    write(
+      "tokens.json",
+      JSON.stringify(
+        Object.fromEntries(
+          names.map(name => [name, { $type: "number", $value: 1 }]),
+        ),
+      ),
+    )
+
   it("skips a style-root candidate that exists as a file", () => {
     write("styles", "not a directory\n")
     write("css/tokens.css", ":root { --acme-a: 1; --acme-b: 2; }\n")
-    expect(detectCssVarPrefix(root, null)).toBe("--acme-")
+    tokens(["a", "b"])
+    expect(detectCssVarPrefix(root, null, "tokens.json")).toBe("--acme-")
   })
 
   it("skips a style file it cannot read, sampling the rest", () => {
@@ -74,6 +87,7 @@ describe("detectCssVarPrefix", () => {
       "ui/broken.css",
       ":root { --other-a: 1; --other-b: 2; --other-c: 3; }\n",
     )
+    tokens(["a", "b", "c"])
     const broken = join(root, "ui/broken.css")
     const fs = {
       ...realFs,
@@ -83,7 +97,26 @@ describe("detectCssVarPrefix", () => {
       },
     }
     // Read, the three `--other-` declarations would outvote `--acme-`.
-    expect(detectCssVarPrefix(root, "ui")).toBe("--other-")
-    expect(detectCssVarPrefix(root, "ui", fs)).toBe("--acme-")
+    expect(detectCssVarPrefix(root, "ui", "tokens.json")).toBe("--other-")
+    expect(detectCssVarPrefix(root, "ui", "tokens.json", fs)).toBe("--acme-")
+  })
+
+  it("reads past a null or array group in the tokens file", () => {
+    write("css/tokens.css", ":root { --acme-a: 1; }\n")
+    write(
+      "tokens.json",
+      JSON.stringify({
+        gone: null,
+        list: [1],
+        a: { $type: "number", $value: 1 },
+      }),
+    )
+    expect(detectCssVarPrefix(root, null, "tokens.json")).toBe("--acme-")
+  })
+
+  it("breaks a tie between equal-length prefixes by name", () => {
+    write("css/tokens.css", ":root { --bbbb-a: 1; --aaaa-a: 1; }\n")
+    tokens(["a"])
+    expect(detectCssVarPrefix(root, null, "tokens.json")).toBe("--aaaa-")
   })
 })

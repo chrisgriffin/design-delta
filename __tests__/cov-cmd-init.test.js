@@ -101,7 +101,13 @@ describe("init — interactive", () => {
       undefined,
     ])
     const c = capture()
-    const code = await runInit([], { globalOpts: {}, io: c.io, root, prompts })
+    const code = await runInit([], {
+      globalOpts: {},
+      io: c.io,
+      root,
+      prompts,
+      isTTY: true,
+    })
     expect(code).toBe(0)
     expect(readConfig().design).toEqual({ provider: PROVIDER })
   })
@@ -113,11 +119,120 @@ describe("init — interactive", () => {
   ])("cancelling at %s writes nothing and exits 1", async (_label, answers) => {
     const { prompts, cancels } = scriptedPrompts(answers)
     const c = capture()
-    const code = await runInit([], { globalOpts: {}, io: c.io, root, prompts })
+    const code = await runInit([], {
+      globalOpts: {},
+      io: c.io,
+      root,
+      prompts,
+      isTTY: true,
+    })
     expect(code).toBe(1)
     expect(cancels).toEqual(["Cancelled — nothing was written."])
     expect(existsSync(join(root, "design-delta.json"))).toBe(false)
     expect(c.out()).toBe("")
+  })
+})
+
+describe("init — interactive, #170's prefix and style-roots prompts", () => {
+  it("measures the prefix on the default paths when the path prompts are left empty", async () => {
+    const { prompts } = scriptedPrompts([
+      "",
+      "",
+      "contracts",
+      "--x-",
+      "",
+      "none",
+    ])
+    const c = capture()
+    const code = await runInit([], {
+      globalOpts: {},
+      io: c.io,
+      root,
+      prompts,
+      isTTY: true,
+    })
+    expect(code).toBe(0)
+    expect(readConfig().conventions.cssVarPrefix).toBe("--x-")
+  })
+
+  it("offers no style roots when the existing config's are null", async () => {
+    writeConfig({ paths: { styleRoots: null } })
+    const seen = []
+    const { prompts } = scriptedPrompts([
+      "tokens.json",
+      "components",
+      "contracts",
+      "--x-",
+      "",
+      "none",
+    ])
+    const text = prompts.text
+    prompts.text = async options => {
+      seen.push(options)
+      return text(options)
+    }
+    const code = await runInit([], {
+      globalOpts: {},
+      io: capture().io,
+      root,
+      prompts,
+      isTTY: true,
+    })
+    expect(code).toBe(0)
+    expect(seen[4].initialValue).toBeUndefined()
+  })
+
+  it("cancelling at the style-roots prompt writes nothing and exits 1", async () => {
+    const { prompts, cancels } = scriptedPrompts([
+      "tokens.json",
+      "components",
+      "contracts",
+      "--x-",
+      "CANCEL",
+    ])
+    const code = await runInit([], {
+      globalOpts: {},
+      io: capture().io,
+      root,
+      prompts,
+      isTTY: true,
+    })
+    expect(code).toBe(1)
+    expect(cancels).toEqual(["Cancelled — nothing was written."])
+    expect(existsSync(join(root, "design-delta.json"))).toBe(false)
+  })
+})
+
+describe("init — the terminal check with no isTTY in ctx", () => {
+  const saved = {}
+  beforeEach(() => {
+    saved.stdin = process.stdin.isTTY
+    saved.stdout = process.stdout.isTTY
+  })
+  afterEach(() => {
+    process.stdin.isTTY = saved.stdin
+    process.stdout.isTTY = saved.stdout
+  })
+
+  it.each([
+    ["stdin and stdout are terminals", true, true, 1, 0],
+    ["only stdin is a terminal", true, false, 0, 1],
+  ])("%s", async (_label, stdinTTY, stdoutTTY, cancelCount, refused) => {
+    process.stdin.isTTY = stdinTTY
+    process.stdout.isTTY = stdoutTTY
+    const { prompts, cancels } = scriptedPrompts(["CANCEL"])
+    const c = capture()
+    const code = await runInit([], {
+      globalOpts: {},
+      io: c.io,
+      root,
+      prompts,
+    })
+    // A terminal reaches the first prompt, which cancels; no terminal is
+    // refused before any prompt.
+    expect(cancels).toHaveLength(cancelCount)
+    expect(code).toBe(1)
+    expect(c.err().includes("no terminal")).toBe(Boolean(refused))
   })
 })
 
