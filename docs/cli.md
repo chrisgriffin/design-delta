@@ -835,12 +835,14 @@ one.
 Writes these generic templates under `--dir` (default `.claude`, resolved
 against the current working directory): a `hooks/design-delta-verify.mjs`
 PostToolUse hook that shells out to `design-delta verify --json` and turns
-drift new since its baseline into stderr feedback naming each finding's rule
-and entity + exit 2 (the first run records what already fails the gate in
-`.design-delta/hook-baseline.json`, machine-local, so add it to `.gitignore`;
-the baseline only shrinks as drift is fixed, and deleting it re-records; the
-hook also exits 2 when `verify` cannot run or writes no usable JSON, never
-passing silently), a
+drift new since its baseline into stderr feedback naming each finding's rule,
+entity and message + exit 2 (the first run records what already fails the gate
+in `.design-delta/hook-baseline.json`, machine-local, so add it to
+`.gitignore`; the baseline only shrinks as drift is fixed, never on a run that
+checked less (a contract newly invalid, a surface newly unchecked), and
+deleting it re-records; the hook also exits 2 when `verify` cannot run or
+writes no usable JSON, or the baseline is unreadable, never passing
+silently), a
 `skills/design-delta-verify/SKILL.md` skill telling an agent to run
 `verify`/`lint --json` and fix what they report before calling a change done,
 a `skills/design-delta/SKILL.md` stub that links to this

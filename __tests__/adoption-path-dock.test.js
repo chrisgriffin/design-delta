@@ -16,8 +16,10 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -141,5 +143,127 @@ describe("the dock hook, end to end (#148)", () => {
     const result = runHook()
     expect(result.status).toBe(2)
     expect(result.stderr).toMatch(/could not run/)
+  })
+})
+
+/** An `npx` that answers with whatever `report` the test last set. */
+let reportPath
+function setReport(report) {
+  writeFileSync(reportPath, JSON.stringify(report))
+}
+function finding(entity, message) {
+  return { ruleId: RULE, severity: "error", side: "design", entity, message }
+}
+function report({ gating = [], diagnostics = [], unchecked = [] } = {}) {
+  return {
+    ok: gating.length + diagnostics.length + unchecked.length === 0,
+    unchecked,
+    contracts: { ok: diagnostics.length === 0, diagnostics },
+    findings: { gating },
+  }
+}
+const SIZE = finding("components/badge", 'prop "size"\'s enum values disagree')
+const VARIANT = finding(
+  "components/badge",
+  'prop "variant"\'s enum values disagree',
+)
+
+describe("the dock hook's baseline (#148)", () => {
+  beforeEach(() => {
+    project = createSyntheticProject()
+    reportPath = join(bin, "report.json")
+    // PATH holds only the stub, so it prints the report through node.
+    stubNpx(
+      `exec "${process.execPath}" -e 'process.stdout.write(require("fs").readFileSync(process.argv[1]))' "${reportPath}"`,
+    )
+  })
+
+  it("blocks a new finding on an entity that already carries one under the same rule", () => {
+    setReport(report({ gating: [SIZE] }))
+    expect(runHook().status).toBe(0)
+
+    setReport(report({ gating: [SIZE, VARIANT] }))
+    const result = runHook()
+    expect(result.status).toBe(2)
+    expect(result.stderr).toContain('prop "variant"')
+    expect(result.stderr).not.toContain('prop "size"')
+  })
+
+  it("blocks a new diagnostic in a contract that was already invalid", () => {
+    const old = { file: "badge.contract.json", message: "missing name" }
+    setReport(report({ diagnostics: [old] }))
+    expect(runHook().status).toBe(0)
+
+    const added = { file: "badge.contract.json", message: "unknown prop type" }
+    setReport(report({ diagnostics: [old, added] }))
+    const result = runHook()
+    expect(result.status).toBe(2)
+    expect(result.stderr).toContain("unknown prop type")
+  })
+
+  it.each([
+    [
+      "a contract newly invalid",
+      { diagnostics: [{ file: "badge.contract.json", message: "bad json" }] },
+    ],
+    [
+      "a surface newly unchecked",
+      { unchecked: [{ surface: "design", reason: "no snapshot" }] },
+    ],
+  ])("keeps old drift in the baseline through a run with %s", (_, narrowed) => {
+    setReport(report({ gating: [SIZE] }))
+    expect(runHook().status).toBe(0)
+
+    // The run checks less, so the old finding is missing from it.
+    setReport(report(narrowed))
+    expect(runHook().status).toBe(2)
+
+    // Checked again, the old finding is still not new.
+    setReport(report({ gating: [SIZE] }))
+    expect(runHook().status).toBe(0)
+  })
+
+  it("still drops fixed drift from the baseline on a full run", () => {
+    setReport(report({ gating: [SIZE] }))
+    expect(runHook().status).toBe(0)
+    setReport(report())
+    expect(runHook().status).toBe(0)
+    setReport(report({ gating: [SIZE] }))
+    expect(runHook().status).toBe(2)
+  })
+
+  it.each([
+    ["truncated", '["a\\tb'],
+    ["not a list", '{"a": 1}'],
+    ["a list of non-strings", "[1, 2]"],
+  ])("fails loudly on a %s baseline, never re-recording it", (_, text) => {
+    setReport(report({ gating: [SIZE] }))
+    const path = join(project.root, BASELINE)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, text)
+
+    const result = runHook()
+    expect(result.status).toBe(2)
+    expect(result.stderr).toMatch(/could not run/)
+    expect(result.stderr).toContain(BASELINE)
+    expect(readFileSync(path, "utf8")).toBe(text)
+  })
+
+  it("leaves no temporary file beside the baseline", () => {
+    setReport(report({ gating: [SIZE] }))
+    expect(runHook().status).toBe(0)
+    const dir = dirname(join(project.root, BASELINE))
+    expect(readdirSync(dir).filter(name => name.endsWith(".tmp"))).toEqual([])
+  })
+
+  it("reads a verify report larger than the default 1 MB buffer", () => {
+    const many = Array.from({ length: 20000 }, (_, i) =>
+      finding(`components/c${i}`, "x".repeat(100)),
+    )
+    setReport(report({ gating: many }))
+    expect(statSync(reportPath).size).toBeGreaterThan(1024 * 1024)
+    const result = runHook()
+    expect(result.stderr).not.toMatch(/could not run/)
+    expect(result.status).toBe(0)
   })
 })

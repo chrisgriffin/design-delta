@@ -204,13 +204,13 @@ function yamlQuoted(value) {
  *
  * It blocks only on drift new against a baseline (#148): the first run
  * records what already fails the gate in `BASELINE_PATH`, later runs report
- * only what is not in it, each by rule and entity, and the baseline only
- * shrinks as drift is fixed. Gating on `report.ok` instead blocked every
+ * only what is not in it, each by rule, entity and message, and the baseline
+ * only shrinks as drift is fixed, never on a run that checked less. Gating on `report.ok` instead blocked every
  * edit in a project with any drift, including edits that changed nothing.
  *
- * It never passes silently: `npx` failing to start, output that is not
- * JSON, or a `verify` too old to list `findings.gating` each exit 2 saying
- * the edit was not checked.
+ * It never passes silently: `npx` failing to start, output too large or not
+ * JSON, a `verify` too old to list `findings.gating`, or an unreadable
+ * baseline each exit 2 saying the edit was not checked.
  *
  * Takes the dir the file is being written into, because the wiring comment
  * quotes the hook's own path: under `--dir agent-config` the settings snippet
@@ -242,7 +242,7 @@ export function renderHookTemplate(dir = DEFAULT_DIR) {
 // changes — this file is generated and safe to overwrite.
 
 import { spawnSync } from "node:child_process"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 
 // The drift this hook does not block on: what existed when it first ran.
@@ -256,9 +256,15 @@ function cannotRun(reason) {
   process.exit(2)
 }
 
+// verify --json lists every gating finding, so its output grows with the
+// project: the default 1 MB buffer would cut a large report off mid-JSON.
 const result = spawnSync("npx", ["design-delta", "verify", "--json"], {
   encoding: "utf8",
+  maxBuffer: 512 * 1024 * 1024,
 })
+if (result.error?.code === "ENOBUFS") {
+  cannotRun("its output was larger than this hook reads (512 MB).")
+}
 if (result.error) cannotRun("npx failed to start: " + result.error.message)
 
 let report
@@ -276,7 +282,9 @@ if (!Array.isArray(report?.findings?.gating)) {
   )
 }
 
-// Everything that fails the gate, each as a rule and the entity it is about.
+// Everything that fails the gate. One entity can carry several findings
+// under one rule (a component's enum mismatch on each of its props, a
+// contract's several diagnostics), so each is told apart by its message too.
 const items = [
   ...report.findings.gating.map(f => ({
     rule: f.ruleId,
@@ -288,33 +296,60 @@ const items = [
     rule: "contract-invalid",
     entity: d.file,
     message: d.message,
+    narrows: true,
   })),
   ...(report.unchecked || []).map(u => ({
     rule: "surface-unchecked",
     entity: u.surface,
     message: u.reason,
+    narrows: true,
   })),
 ]
 if (report.ok === false && items.length === 0) {
   cannotRun("it failed without naming a finding.")
 }
-const key = item => [item.rule, item.side || "", item.entity].join("\\t")
+const key = item =>
+  [item.rule, item.side || "", item.entity, item.message || ""].join("\\t")
 
+// Written whole to a temporary file and renamed over the baseline, so a
+// hook running alongside this one never reads half of it.
 function save(keys) {
+  const temporary = BASELINE + "." + process.pid + ".tmp"
   try {
     mkdirSync(dirname(BASELINE), { recursive: true })
-    writeFileSync(BASELINE, JSON.stringify([...new Set(keys)].sort(), null, 2) + "\\n")
+    writeFileSync(temporary, JSON.stringify([...new Set(keys)].sort(), null, 2) + "\\n")
+    renameSync(temporary, BASELINE)
   } catch (error) {
     console.error("design-delta: could not write " + BASELINE + ": " + error.message)
     process.exit(2)
   }
 }
 
+// No baseline yet: record today's drift as it, so only new drift blocks.
+// One that is there but unreadable is never re-recorded: that would take in
+// whatever drift this edit just added.
 let baseline = null
+let text = null
 try {
-  baseline = new Set(JSON.parse(readFileSync(BASELINE, "utf8")))
-} catch {
-  // No baseline yet: record today's drift as it, so only new drift blocks.
+  text = readFileSync(BASELINE, "utf8")
+} catch (error) {
+  if (error.code !== "ENOENT") {
+    cannotRun("could not read " + BASELINE + ": " + error.message)
+  }
+}
+if (text !== null) {
+  let keys
+  try {
+    keys = JSON.parse(text)
+  } catch {
+    keys = null
+  }
+  if (!Array.isArray(keys) || !keys.every(k => typeof k === "string")) {
+    cannotRun(
+      BASELINE + " is not a list of findings; delete it to record the current drift as the baseline.",
+    )
+  }
+  baseline = new Set(keys)
 }
 
 if (baseline === null) {
@@ -328,12 +363,16 @@ if (baseline === null) {
   process.exit(0)
 }
 
-// The baseline only shrinks: fixed drift leaves it, so drift that comes
-// back is new again, and new drift never joins it.
-const current = new Set(items.map(key))
-save([...baseline].filter(k => current.has(k)))
-
 const fresh = items.filter(item => !baseline.has(key(item)))
+
+// The baseline only shrinks: fixed drift leaves it, so drift that comes
+// back is new again, and new drift never joins it. A run that checked less
+// than the baseline did (a contract newly invalid, a surface newly
+// unchecked) leaves it as it is: what that run could not see is not fixed.
+if (!fresh.some(item => item.narrows)) {
+  const current = new Set(items.map(key))
+  save([...baseline].filter(k => current.has(k)))
+}
 if (fresh.length > 0) {
   console.error("design-delta verify found drift introduced since the last check:")
   for (const item of fresh) {
