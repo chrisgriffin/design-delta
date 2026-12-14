@@ -1,10 +1,14 @@
 // The 100% coverage bar (#167) lives in jest.config.mjs. These cases fail if
-// the bar is lowered, if `npm test` stops collecting coverage, if a module
+// the bar is lowered, if the full `npm test` stops collecting coverage, if a module
 // could escape the count by never being imported, or if an ignore comment
 // hides code from it.
 import { readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
-import config from "../jest.config.mjs"
+import { buildArgv } from "jest"
+import { configFor } from "../jest.config.mjs"
+
+// The full run: `npm test` with no path pattern or filter (#179).
+const config = configFor(await buildArgv([]))
 
 const ROOT = join(import.meta.dirname, "..")
 
@@ -16,7 +20,7 @@ function walk(dir) {
 }
 
 describe("coverage gate (#167)", () => {
-  test("every npm test run collects coverage", () => {
+  test("the full npm test run collects coverage", () => {
     expect(config.collectCoverage).toBe(true)
   })
 
