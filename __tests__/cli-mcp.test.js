@@ -142,7 +142,7 @@ describe("createMcpServer — protocol", () => {
 })
 
 describe("createMcpServer — the JSON-RPC envelope (issue #599)", () => {
-  it("a request with no string method fails with INVALID_PARAMS; the same as a notification gets nothing back", async () => {
+  it("a request with no string method is an invalid request (-32600), answered even with no id (issue #140)", async () => {
     await withSyntheticProject(async project => {
       const srv = server(project)
       for (const method of [undefined, 42]) {
@@ -150,12 +150,15 @@ describe("createMcpServer — the JSON-RPC envelope (issue #599)", () => {
         expect(response).toEqual({
           jsonrpc: "2.0",
           id: 7,
-          error: { code: -32602, message: "no method" },
+          error: { code: -32600, message: "no method" },
         })
       }
-      expect(await srv.handle({ jsonrpc: "2.0" })).toBeNull()
-      expect(await srv.handle({ jsonrpc: "2.0", id: null })).toBeNull()
-      expect(await srv.handle(null)).toBeNull()
+      for (const message of [{ jsonrpc: "2.0" }, { jsonrpc: "2.0", id: null }])
+        expect(await srv.handle(message)).toEqual({
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32600, message: "no method" },
+        })
     })
   })
 
