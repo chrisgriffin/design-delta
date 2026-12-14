@@ -346,6 +346,30 @@ describe("issue #135: contract paths are normalized at load, and a declared styl
     }
   })
 
+  it.each([".", "./", ".//"])(
+    "a root-equivalent sources.code path %j is still declared, and reported (#172)",
+    async written => {
+      const project = createSyntheticProject()
+      try {
+        editJson(join(project.root, "specs/field.spec.json"), contract => {
+          contract.sources.code.path = written
+          contract.sources.code.styles = written
+        })
+        const loaded = loadContracts(loadConfig(project.configPath), {
+          root: project.root,
+        })
+        const field = loaded.contracts.find(c => c.id === "field")
+        expect(field.contract.sources.code.path).toBe(".")
+        expect(field.contract.sources.code.styles).toBe(".")
+        const { result } = await audit(project)
+        expect(ruleIds(result)).toContain("coverage/contract-only field")
+        expect(codes(result)).toContain("style-file-uncensused")
+      } finally {
+        project.cleanup()
+      }
+    },
+  )
+
   it("a declared style file the census has no entry for, and no diagnostic for, is style-file-uncensused", () => {
     const contracts = [
       {

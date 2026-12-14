@@ -51,6 +51,7 @@ function capture() {
 }
 
 it("asks through the package's own prompts and writes the answers", async () => {
+  // The style-roots prompt answered empty: no other directories.
   answers.push("design/tokens.json", "src/ui", "specs", "--acme-", "", "none")
   const c = capture()
   const code = await runInit([], {
