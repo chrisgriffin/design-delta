@@ -102,6 +102,9 @@ The rest of the top level supports that core:
 - `skills/` — the tool's own Claude Code instructions, versioned with the engine
   and shipped in the package so a consuming agent reads the behaviour the
   installed version actually has.
+- `.claude-plugin/marketplace.json` — makes the repo its own Claude Code plugin
+  marketplace, so the consumer-facing skills install as a plugin without npm;
+  `__tests__/plugin-marketplace.test.js` fails when a skill is left off it.
 - `__tests__/` — the Jest suite, with its fixtures and helpers. It carries the
   layering test that fails the build when a module imports across a boundary it
   shouldn't, which keeps the layers above a fact rather than a habit.

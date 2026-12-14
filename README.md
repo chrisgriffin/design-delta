@@ -115,6 +115,13 @@ The package ships skills for Claude Code. `init` and `dock` link them into your 
 | [`design-delta-resolve`](./skills/design-delta-resolve/SKILL.md)           | Fixes what code can fix, and hands you the rest through `decide`     |
 | [`design-delta-doctor`](./skills/design-delta-doctor/SKILL.md)             | Tests the engine against a real project. For maintainers, not linked |
 
+To use the skills without linking them into a project, install them as a Claude Code plugin from this repo's marketplace file, [`.claude-plugin/marketplace.json`](./.claude-plugin/marketplace.json). The plugin carries every skill above except `design-delta-doctor`. The skills drive the `design-delta` CLI, so the project still needs the package. The plugin follows this repo's default branch, which can be ahead of the version a project installed; the stubs `init` and `dock` write always match the installed version.
+
+```
+/plugin marketplace add chrisgriffin/design-delta
+/plugin install design-delta@design-delta
+```
+
 ## Layout
 
 ```
