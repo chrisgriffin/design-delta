@@ -301,6 +301,21 @@ function normalizeVariantProperties(properties) {
   return Object.keys(out).length > 0 ? out : undefined
 }
 
+// A VARIANT property whose option list is not a list (issue #138): spreading
+// one threw and aborted the whole ingest, and a string spread into its
+// characters. The entry is skipped with this reason instead.
+function malformedVariantProperty(properties) {
+  if (properties === null || typeof properties !== "object") return null
+  for (const prop of Object.values(properties)) {
+    if (prop?.type !== "VARIANT") continue
+    const options = prop.variantOptions
+    // null and undefined both read as no options, as the normalizer does.
+    if (options != null && !Array.isArray(options))
+      return `VARIANT property "${prop.name}" has an option list that is not a list`
+  }
+  return null
+}
+
 function normalizePropertyDefinitions(properties) {
   const out = {}
   for (const prop of Object.values(properties || {})) {
@@ -374,6 +389,9 @@ function normalizeComponent(raw, fileKey) {
   if (!CENSUS_UNIT_TYPES.has(raw?.type)) return null
   if (typeof raw?.nodeId !== "string" || typeof raw?.name !== "string")
     return null
+  const malformed = malformedVariantProperty(raw.properties)
+  if (malformed)
+    return { malformed: `${raw.name} (${raw.nodeId}): ${malformed}` }
 
   const variantProperties = normalizeVariantProperties(raw.properties)
   const propertyDefinitions = normalizePropertyDefinitions(raw.properties)
@@ -418,9 +436,13 @@ function normalizeComponent(raw, fileKey) {
  * able to tell that apart from "couldn't check this file at all" rather
  * than silently reporting a false 0.
  *
+ * An entry that IS a census unit but is malformed (issue #138) is skipped
+ * too, and named in `malformed` with its reason rather than folded into the
+ * count.
+ *
  * @param {string} fileKey
  * @param {unknown} payload the raw envelope's `payload` field
- * @returns {{components: object[], skipped: number, payloadValid: boolean}}
+ * @returns {{components: object[], skipped: number, malformed?: Array<{entry: string, reason: string}>, payloadValid: boolean}}
  */
 export function censusComponentsFromRaw(fileKey, payload) {
   if (!Array.isArray(payload)) {
@@ -428,15 +450,23 @@ export function censusComponentsFromRaw(fileKey, payload) {
   }
 
   const components = []
+  const malformed = []
   let skipped = 0
 
-  for (const raw of payload) {
+  payload.forEach((raw, i) => {
     const normalized = normalizeComponent(raw, fileKey)
-    if (normalized) components.push(normalized)
+    if (normalized?.malformed)
+      malformed.push({ entry: `[${i}]`, reason: normalized.malformed })
+    else if (normalized) components.push(normalized)
     else skipped++
-  }
+  })
 
-  return { components, skipped, payloadValid: true }
+  return {
+    components,
+    skipped,
+    ...(malformed.length > 0 ? { malformed } : {}),
+    payloadValid: true,
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -451,6 +481,23 @@ function round4(value) {
   return Math.round(Number(value) * 1e4) / 1e4
 }
 
+// A non-finite number has no JSON spelling: `JSON.stringify` writes `null`,
+// which the snapshot schema then refuses at `audit` (issue #138). Every
+// numeric field goes through this, and an absent answer is omitted.
+function finite4(value) {
+  return typeof value === "number" && Number.isFinite(value)
+    ? round4(value)
+    : undefined
+}
+
+const isRecord = value =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+
+// The plain objects in a list the tool returned, each a record. A `null` or
+// non-object entry (issue #138) threw at the first property read and aborted
+// the whole ingest; here it is left out and named by the caller.
+const recordsOf = list => (Array.isArray(list) ? list.filter(isRecord) : [])
+
 function hexByte(channel) {
   return Math.round(Math.max(0, Math.min(1, channel)) * 255)
     .toString(16)
@@ -460,6 +507,8 @@ function hexByte(channel) {
 // Figma's `{r, g, b, a}` (0–1 floats) → `#rrggbb`, or `#rrggbbaa` when the
 // alpha is not 1 — the same spelling `resolvedValuesByMode` reports.
 function rgbaToHex({ r, g, b, a = 1 }) {
+  if (![r, g, b, a].every(c => typeof c === "number" && Number.isFinite(c)))
+    return undefined
   const hex = `#${hexByte(r)}${hexByte(g)}${hexByte(b)}`
   return a >= 1 ? hex.toUpperCase() : `${hex}${hexByte(a)}`.toUpperCase()
 }
@@ -509,7 +558,7 @@ function resolveColorOpacityPair(pair, lookup) {
   if (alpha === null) return null
   if (color === null || typeof color !== "object" || !("r" in color))
     return null
-  return rgbaToHex({ ...color, a: (color.a ?? 1) * alpha })
+  return rgbaToHex({ ...color, a: (color.a ?? 1) * alpha }) ?? null
 }
 
 // A raw per-mode value → the JSON-stable typed form the snapshot carries.
@@ -522,9 +571,10 @@ function typedVariableValue(raw, resolvedType) {
   // here, where the vendor's type vocabulary lives, so the engine reads a
   // plain `<n>s` duration and never learns the word TIMING.
   if (resolvedType === "TIMING" && typeof raw === "number")
-    return `${round4(raw)}s`
-  if (typeof raw === "number") return round4(raw)
-  return raw
+    return finite4(raw) === undefined ? undefined : `${finite4(raw)}s`
+  if (typeof raw === "number") return finite4(raw)
+  // `null` is no value: the schema's mode map has no spelling for it.
+  return raw === null ? undefined : raw
 }
 
 // The one string every reader can still compare (`value` is required and a
@@ -580,17 +630,19 @@ export function indexTokens(payloads) {
     const payload = entry?.payload ?? entry
     const data =
       payload?.data && typeof payload.data === "object" ? payload.data : payload
-    const variables = Array.isArray(data?.variables) ? data.variables : []
+    const variables = recordsOf(data?.variables)
     const collections = new Map(
-      (Array.isArray(data?.variableCollections)
-        ? data.variableCollections
-        : []
-      ).map(collection => [collection.id, collection]),
+      recordsOf(data?.variableCollections).map(collection => [
+        collection.id,
+        collection,
+      ]),
     )
     for (const variable of variables) {
-      if (typeof variable?.id !== "string") continue
+      if (typeof variable.id !== "string") continue
       const collection = collections.get(variable.variableCollectionId)
-      const byMode = variable.valuesByMode || {}
+      const byMode = isRecord(variable.valuesByMode)
+        ? variable.valuesByMode
+        : {}
       const defaultValue =
         byMode[collection?.defaultModeId] ?? Object.values(byMode)[0]
       // An alias resolves one more hop through the index itself at read time
@@ -627,13 +679,20 @@ export function indexTokens(payloads) {
 function censusVariables(payload, index) {
   const data =
     payload?.data && typeof payload.data === "object" ? payload.data : payload
-  const variables = Array.isArray(data?.variables) ? data.variables : null
-  if (!variables) return null
+  if (!Array.isArray(data?.variables)) return null
+  // A malformed entry (issue #138) is named with its reason and skipped; the
+  // rest of the file still ingests.
+  const malformed = []
+  data.variables.forEach((variable, i) => {
+    if (!isRecord(variable))
+      malformed.push({ entry: `variables[${i}]`, reason: "not an object" })
+  })
+  const variables = recordsOf(data.variables)
   const collections = new Map(
-    (Array.isArray(data.variableCollections)
-      ? data.variableCollections
-      : []
-    ).map(collection => [collection.id, collection]),
+    recordsOf(data.variableCollections).map(collection => [
+      collection.id,
+      collection,
+    ]),
   )
   const nameById = new Map(
     variables.map(variable => [variable.id, variable.name]),
@@ -642,9 +701,11 @@ function censusVariables(payload, index) {
   // the file it was gathered from — then the cross-file index, which only
   // answers the `<key>/…` form a subscribed library variable's alias carries.
   const valueById = new Map()
+  const valuesByModeOf = variable =>
+    isRecord(variable.valuesByMode) ? variable.valuesByMode : {}
   for (const variable of variables) {
     const collection = collections.get(variable.variableCollectionId)
-    const byMode = variable.valuesByMode || {}
+    const byMode = valuesByModeOf(variable)
     const value = byMode[collection?.defaultModeId] ?? Object.values(byMode)[0]
     if (value !== undefined) valueById.set(variable.id, value)
   }
@@ -655,17 +716,17 @@ function censusVariables(payload, index) {
   const unresolvedPairs = new Set()
   let skipped = 0
   for (const variable of variables) {
-    if (typeof variable?.name !== "string" || variable.name === "") {
+    if (typeof variable.name !== "string" || variable.name === "") {
       skipped++
       continue
     }
     const collection = collections.get(variable.variableCollectionId)
     const modeNames = new Map(
-      (collection?.modes || []).map(mode => [mode.modeId, mode.name]),
+      recordsOf(collection?.modes).map(mode => [mode.modeId, mode.name]),
     )
     const values = {}
     let aliasOf
-    for (const [modeId, raw] of Object.entries(variable.valuesByMode || {})) {
+    for (const [modeId, raw] of Object.entries(valuesByModeOf(variable))) {
       const modeName = modeNames.get(modeId) || modeId
       // A color-plus-opacity pair (issue #517) is resolved here, through the
       // cross-file index, before the ordinary typed path — its own
@@ -699,9 +760,11 @@ function censusVariables(payload, index) {
             : resolved
         values[modeName] =
           viaIndex !== null && viaIndex !== undefined
-            ? typedVariableValue(viaIndex, variable.resolvedType)
+            ? (typedVariableValue(viaIndex, variable.resolvedType) ?? typed)
             : typed
-      } else {
+      } else if (typed !== undefined) {
+        // A mode with no value of its own is omitted (issue #138), never
+        // written as the `null` the snapshot schema refuses.
         values[modeName] = typed
       }
     }
@@ -727,6 +790,7 @@ function censusVariables(payload, index) {
     tokens,
     skipped,
     payloadValid: true,
+    ...(malformed.length > 0 ? { malformed } : {}),
     ...(unresolvedPairs.size > 0
       ? {
           unresolved: [...unresolvedPairs].sort(compareStrings).map(name => ({
@@ -739,12 +803,122 @@ function censusVariables(payload, index) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Variable pages (issue #138). `figma_get_variables` answers in pages once it
+// is asked for one (`page`, `pageSize`), with `pagination: {currentPage,
+// totalPages, hasNextPage, ...}` beside `data`. Before this, page 1 of 5 was
+// censused as the whole file and the other pages' variables were silently
+// absent. Now each file's pages are joined into one payload before the census,
+// and a page that was never gathered is a stated skip.
+// ---------------------------------------------------------------------------
+
+/**
+ * Which page of how many this variables payload is, or `null` when it carries
+ * no pagination (the whole file, as before).
+ *
+ * @param {unknown} payload
+ * @returns {{page: number, total: number}|null}
+ */
+export function variablePageOf(payload) {
+  const pagination = isRecord(payload) ? payload.pagination : undefined
+  if (!isRecord(pagination)) return null
+  const { currentPage: page, totalPages: total } = pagination
+  if (!Number.isInteger(page) || page < 1 || !Number.isInteger(total))
+    return null
+  return { page, total: Math.max(total, page) }
+}
+
+// One file's pages, in page order, → one payload holding every variable on
+// them and every collection once.
+function joinVariablePages(payloads) {
+  const dataOf = payload => (isRecord(payload?.data) ? payload.data : payload)
+  const variables = payloads.flatMap(payload =>
+    Array.isArray(dataOf(payload)?.variables) ? dataOf(payload).variables : [],
+  )
+  const collections = new Map()
+  for (const payload of payloads)
+    for (const collection of recordsOf(dataOf(payload)?.variableCollections))
+      if (!collections.has(collection.id))
+        collections.set(collection.id, collection)
+  // The joined payload is no longer one page.
+  const first = { ...payloads[0] }
+  delete first.pagination
+  return {
+    ...first,
+    data: {
+      ...dataOf(first),
+      variables,
+      variableCollections: [...collections.values()],
+    },
+  }
+}
+
+/**
+ * Join every paged variables envelope of one file into one (issue #138).
+ * `list` is `[{rawPath, envelope}]` in the order `ingest` censuses them; an
+ * envelope that is not a variables page passes through unchanged and in
+ * place. A joined entry carries `sources`, every envelope it was built from,
+ * so provenance still counts each raw file. A page short of the file's
+ * `totalPages` is a stated skip naming the missing pages; the pages that were
+ * gathered still ingest.
+ *
+ * @param {Array<{rawPath: string, envelope: object}>} list
+ * @returns {{list: Array<{rawPath: string, envelope: object, sources?: object[]}>, skipped: Array<{file: string, reason: string}>}}
+ */
+export function combineVariablePages(list) {
+  const groups = new Map()
+  const out = []
+  for (const item of list) {
+    const page =
+      item.envelope?.tool === "figma_get_text_styles"
+        ? null
+        : variablePageOf(item.envelope?.payload)
+    if (!page) {
+      out.push(item)
+      continue
+    }
+    const key = item.envelope.fileKey
+    if (!groups.has(key)) {
+      groups.set(key, [])
+      out.push({ group: key })
+    }
+    groups.get(key).push({ ...item, page })
+  }
+
+  const skipped = []
+  const joined = out.map(item => {
+    if (!("group" in item)) return item
+    const byPage = new Map()
+    for (const entry of groups.get(item.group))
+      if (!byPage.has(entry.page.page)) byPage.set(entry.page.page, entry)
+    const pages = [...byPage.values()].sort((a, b) => a.page.page - b.page.page)
+    const total = Math.max(...pages.map(entry => entry.page.total))
+    const file = pages.map(entry => entry.rawPath).join(", ")
+    const missing = []
+    for (let n = 1; n <= total; n++) if (!byPage.has(n)) missing.push(n)
+    if (missing.length > 0)
+      skipped.push({
+        file,
+        reason: `variables page(s) ${missing.join(", ")} of ${total} for ${item.group} were not gathered, so the variables on them are absent from this snapshot — save page 1, run \`design-delta gather --tokens\` again for one target per page, and ingest every page`,
+      })
+    return {
+      rawPath: file,
+      envelope: {
+        ...pages[0].envelope,
+        payload: joinVariablePages(pages.map(entry => entry.envelope.payload)),
+      },
+      sources: pages.map(entry => entry.envelope),
+    }
+  })
+  return { list: joined, skipped }
+}
+
 // Render a text style the way `get_variable_defs` used to, so `value` stays
 // a comparable string; the structure rides alongside in `style`.
 function renderTextStyle(style) {
   const unit = measure =>
     measure && typeof measure === "object"
-      ? `${round4(measure.value)}${measure.unit === "PERCENT" ? "%" : measure.unit === "PIXELS" ? "px" : ""}`
+      ? `${measure.value}${measure.unit === "PERCENT" ? "%" : measure.unit === "PIXELS" ? "px" : ""}`
       : String(measure ?? "auto")
   return `Font(family: "${style.fontFamily}", style: ${style.fontStyle}, size: ${round4(style.fontSize)}, lineHeight: ${unit(style.lineHeight)}, letterSpacing: ${unit(style.letterSpacing)})`
 }
@@ -753,27 +927,35 @@ function renderTextStyle(style) {
 function censusTextStyles(payload) {
   const data =
     payload?.data && typeof payload.data === "object" ? payload.data : payload
-  const styles = Array.isArray(data?.styles) ? data.styles : null
-  if (!styles) return null
+  if (!Array.isArray(data?.styles)) return null
+  const malformed = []
+  data.styles.forEach((style, i) => {
+    if (!isRecord(style))
+      malformed.push({ entry: `styles[${i}]`, reason: "not an object" })
+  })
   const tokens = []
   let skipped = 0
-  for (const style of styles) {
+  for (const style of recordsOf(data.styles)) {
     if (
-      typeof style?.name !== "string" ||
+      typeof style.name !== "string" ||
       style.name === "" ||
-      typeof style.fontSize !== "number"
+      finite4(style.fontSize) === undefined
     ) {
       skipped++
       continue
     }
+    // A measure with no finite value — `lineHeight: {unit: "AUTO"}` is the
+    // tool's own spelling of auto — is omitted (issue #138): `round4` of a
+    // missing value is `NaN`, which serialized as `null` and failed the
+    // snapshot's own schema at `audit`. Omitted renders as `auto`.
     const measure = raw =>
-      raw && typeof raw === "object"
-        ? { value: round4(raw.value), unit: String(raw.unit) }
+      isRecord(raw) && finite4(raw.value) !== undefined
+        ? { value: finite4(raw.value), unit: String(raw.unit) }
         : undefined
     const structured = {
       fontFamily: style.fontFamily,
       fontStyle: style.fontStyle,
-      fontSize: round4(style.fontSize),
+      fontSize: finite4(style.fontSize),
       ...(measure(style.lineHeight)
         ? { lineHeight: measure(style.lineHeight) }
         : {}),
@@ -790,7 +972,12 @@ function censusTextStyles(payload) {
       style: structured,
     })
   }
-  return { tokens, skipped, payloadValid: true }
+  return {
+    tokens,
+    skipped,
+    payloadValid: true,
+    ...(malformed.length > 0 ? { malformed } : {}),
+  }
 }
 
 /**
@@ -1007,10 +1194,24 @@ export function censusBindingsFromRaw(payload) {
  * never a name to census. A node the script could not find carries `error`
  * instead — reported by the caller, never merged as an empty answer.
  *
- * @param {unknown} payload the raw envelope's `payload` field
- * @returns {{entries: Array<{nodeId: string, usedVars?: string[], variantCombinations?: object[], error?: string}>, payloadValid: boolean}}
+ * @param {unknown} raw the raw envelope's `payload` field: the result
+ *   document, or the tool's `{success, result, ...}` answer carrying it
+ * @returns {{entries: Array<{nodeId: string, usedVars?: string[], unresolved?: string[], variantCombinations?: object[], error?: string}>, payloadValid: boolean, error?: string}}
  */
-export function censusBindingsFromExecuteResult(payload) {
+export function censusBindingsFromExecuteResult(raw) {
+  // `figma_execute` answers `{success, result, ...}` (issue #138): the
+  // script's return value is `result`. A failed run answers
+  // `{success: false, error}` with no `result` key at all, so the unwrap keys
+  // on the boolean `success` alone. A bare result document (the shape before)
+  // still reads: its keys are node ids, never `success`.
+  const wrapped = isRecord(raw) && typeof raw.success === "boolean"
+  if (wrapped && raw.success !== true)
+    return {
+      entries: [],
+      payloadValid: false,
+      error: `the script failed${typeof raw.error === "string" ? `: ${raw.error}` : ""}`,
+    }
+  const payload = wrapped ? raw.result : raw
   if (payload === null || typeof payload !== "object" || Array.isArray(payload))
     return { entries: [], payloadValid: false }
 
@@ -1050,9 +1251,22 @@ export function censusBindingsFromExecuteResult(payload) {
     // about layers rather than saying "no layers" — the absent-means-not-
     // gathered convention `modules/anatomy.mjs` reads.
     const layers = normalizeLayer(result.layers)
+    // The ids the script could not resolve to a variable (issue #138). They
+    // were dropped, and the binding then read as missing from the design;
+    // they ride along so `ingest` reports them.
+    const unresolved = Array.isArray(result.unresolved)
+      ? [
+          ...new Set(
+            result.unresolved.filter(
+              id => typeof id === "string" && id.length > 0,
+            ),
+          ),
+        ].sort(compareStrings)
+      : []
     entries.push({
       nodeId,
       usedVars: [...names].sort(compareStrings),
+      ...(unresolved.length > 0 ? { unresolved } : {}),
       variantCombinations: variantCombinationsFromNames(
         Array.isArray(result.variantChildren) ? result.variantChildren : [],
       ),

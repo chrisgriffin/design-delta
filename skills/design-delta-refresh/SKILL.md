@@ -160,7 +160,8 @@ is how the next person dates it, so never leave them out. `tool` is how
 relevant, not a summary, not reformatted, nothing computed from it. If the
 response is too large to pass through you intact, or the tool truncated or
 paginated it, it must still reach the file complete: use whatever the tool
-offers to write or page its full result. If it cannot be saved whole, do not
+offers to write or page its full result. A target that names a `page` is one
+page, saved as its own file at its own `outputPath`. If it cannot be saved whole, do not
 save part of it. Skip that target and report it. A partial payload ingests
 without complaint and reads as components that were deleted.
 
@@ -192,6 +193,11 @@ payload:
     the plan gives, or call the tool again and save its response whole. Never
     edit the payload. Then run that pass's `ingest` again with all of its
     files, as below.
+  - **Pages not gathered.** A tokens pass names `variables page(s) … of …
+for <fileKey>`: that file's variables come in pages, and only the ones
+    given went in. Run `npx design-delta gather --tokens` again: with page 1
+    saved, its plan names one target per page. Run the new targets, then
+    re-run the tokens `ingest` with every page.
   - **Entries left out of a file that went in.** The reason counts raw
     entries skipped, or names one token or one node (`<fileKey>:<nodeId>`)
     and why it could not be read or matched. The rest of that file is in the

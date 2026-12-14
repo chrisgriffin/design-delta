@@ -260,6 +260,14 @@ function carryForwardBindings(root, config, provider, components) {
   }
 }
 
+// A malformed raw entry the provider skipped and named (issue #138) — one
+// stated skip each, so the rest of the file still ingests and the entry that
+// did not is never folded into a bare count.
+function pushMalformed(skipped, rawPath, malformed) {
+  for (const { entry, reason } of malformed || [])
+    skipped.push({ file: rawPath, reason: `${entry}: ${reason} — skipped` })
+}
+
 // Component path (ADR-003 Phase 5.1) — one raw file per addressed FILE KEY,
 // every entry kept (no dedup: two different nodes are two different
 // components, even when a raw file is malformed the same way twice).
@@ -300,6 +308,7 @@ function ingestComponents(cwd, root, rawPaths, provider, config) {
         reason: `${result.skipped} raw entr(y/ies) skipped — not a census-unit type (COMPONENT_SET/COMPONENT), or missing a required field (nodeId/name)`,
       })
     }
+    pushMalformed(skipped, rawPath, result.malformed)
   }
 
   components.sort(compareComponents)
@@ -346,16 +355,23 @@ function ingestTokens(root, rawPaths, provider) {
     }
     envelopes.push({ rawPath, envelope })
   }
+  // A tool that pages its answer (issue #138): the provider joins each file's
+  // pages into one envelope first, and names any page never gathered, so
+  // page 1 of 5 is never censused as the whole file.
+  const combined = provider.combineTokenPages
+    ? provider.combineTokenPages(envelopes)
+    : { list: envelopes, skipped: [] }
+  skipped.push(...combined.skipped)
   const index = provider.indexTokens
     ? provider.indexTokens(
-        envelopes.map(({ envelope }) => ({
+        combined.list.map(({ envelope }) => ({
           payload: envelope.payload,
           tool: envelope.tool,
         })),
       )
     : undefined
 
-  for (const { rawPath, envelope } of envelopes) {
+  for (const { rawPath, envelope, sources } of combined.list) {
     const result = provider.censusTokens({
       payload: envelope.payload,
       tool: envelope.tool,
@@ -369,8 +385,9 @@ function ingestTokens(root, rawPaths, provider) {
       })
       continue
     }
-    filesIngested++
-    ingested.push(envelope)
+    const files = sources ?? [envelope]
+    filesIngested += files.length
+    ingested.push(...files)
     for (const token of result.tokens) {
       if (!byName.has(token.name)) byName.set(token.name, token)
     }
@@ -380,6 +397,7 @@ function ingestTokens(root, rawPaths, provider) {
         reason: `${result.skipped} raw entr(y/ies) skipped — no name, no resolvable value, or not this tool's documented shape`,
       })
     }
+    pushMalformed(skipped, rawPath, result.malformed)
     // An entry the provider could name a reason for is reported with that
     // reason, rather than folded into the count above (issue #517).
     for (const unresolved of result.unresolved || []) {
@@ -497,6 +515,7 @@ function ingestBindings(cwd, root, rawPaths, provider, config) {
         skipped.push({
           file: rawPath,
           reason:
+            batch?.error ??
             "does not match either raw BINDINGS envelope shape ({provider, fileKey, payload: {<nodeId>: {...}}, ...} or the per-node {..., nodeId, payload})",
         })
         continue
@@ -521,6 +540,14 @@ function ingestBindings(cwd, root, rawPaths, provider, config) {
             : mergeRecord(envelope.fileKey, record, null)
         if (reason) skipped.push({ file: rawPath, reason })
         else mergedHere++
+        // Ids the gather could not resolve to a variable (issue #138): what
+        // they bind is not in `usedVars`, so a binding the design has would
+        // otherwise read as missing from it. Reported, never guessed at.
+        if (!reason && record.unresolved?.length > 0)
+          skipped.push({
+            file: rawPath,
+            reason: `${envelope.fileKey}:${record.nodeId}: ${record.unresolved.length} bound variable id(s) could not be resolved to a variable (${record.unresolved.join(", ")}), so usedVars leaves them out — gather the library files these variables come from`,
+          })
       }
       if (mergedHere > 0) filesIngested++
       continue
@@ -553,6 +580,22 @@ function ingestBindings(cwd, root, rawPaths, provider, config) {
     skipped,
     validate: s => provider.validateDesignComponents(s),
   }
+}
+
+/**
+ * The text `ingest` writes, and its validation (issue #138). The schema is run
+ * on that TEXT read back, not on the object it came from: `JSON.stringify`
+ * writes a non-finite number as `null`, so an object that validates can still
+ * write a file that does not, and `audit` then dropped every check it feeds.
+ *
+ * @public read by __tests__/ingest-real-shapes.test.js
+ * @param {object} snapshot
+ * @param {(snapshot: unknown) => {valid: boolean, errors: string[]}} validate
+ * @returns {{text: string, valid: boolean, errors: string[]}}
+ */
+export function serializeSnapshot(snapshot, validate) {
+  const text = `${JSON.stringify(snapshot, null, 2)}\n`
+  return { text, ...validate(JSON.parse(text)) }
 }
 
 /**
@@ -620,7 +663,11 @@ export async function runIngest(cmdArgv, ctx) {
     validate,
   } = ingested
 
-  const { valid, errors: schemaErrors } = validate(snapshot)
+  const {
+    text,
+    valid,
+    errors: schemaErrors,
+  } = serializeSnapshot(snapshot, validate)
   if (!valid) {
     io.stderr.write(
       `design-delta ingest: assembled an invalid ${snapshotFile}:\n${schemaErrors.map(e => `  - ${e}`).join("\n")}\n`,
@@ -631,7 +678,7 @@ export async function runIngest(cmdArgv, ctx) {
   const { paths } = resolveConfig(config)
   const snapshotPath = join(root, paths.snapshotDir, snapshotFile)
   mkdirSync(dirname(snapshotPath), { recursive: true })
-  writeFileSync(snapshotPath, `${JSON.stringify(snapshot, null, 2)}\n`)
+  writeFileSync(snapshotPath, text)
 
   const result = {
     command: "ingest",
