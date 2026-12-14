@@ -274,15 +274,11 @@ description: Check for design-token and component drift with design-delta and fi
 
 # design-delta verify
 
-This project uses \`design-delta\` to keep component code and
-its design contracts in sync. Before treating a change to a component or its
-tokens as complete, run:
+This project uses \`design-delta\` to keep component code and its design contracts in sync. Before treating a change to a component or its tokens as complete, run:
 
     npx design-delta verify --json
 
-If the result has \`"ok": false\`, read the \`findings\` it reports — or run
-\`npx design-delta lint --json\` for static token-convention issues — fix the
-drift, and re-run \`verify\` until it reports \`"ok": true\`.
+If the result has \`"ok": false\`, read the \`findings\` it reports — or run \`npx design-delta lint --json\` for static token-convention issues — fix the drift, and re-run \`verify\` until it reports \`"ok": true\`.
 `
 }
 
@@ -309,18 +305,13 @@ description: ${packagedDescription(SKILL_STUB_RELATIVE_PATH, packageRoot)}
 
 # design-delta
 
-This is a stub — the real instructions live in the installed package and
-version with it, so read them first:
+This is a stub — the real instructions live in the installed package and version with it, so read them first:
 
     node_modules/design-delta/skills/design-delta/SKILL.md
 
-Then read this project's own \`design-delta.json\`, especially its
-\`_\`-prefixed keys (\`_knownFindings\`, \`_doc\`, …), for the local decisions
-the canonical file above can't know.
+Then read this project's own \`design-delta.json\`, especially its \`_\`-prefixed keys (\`_knownFindings\`, \`_doc\`, …), for the local decisions the canonical file above can't know.
 
-${GENERATED_MARKER} — safe to overwrite, and refreshed by re-running either
-after an engine upgrade. Delete that line to claim this file as your own:
-\`init\`/\`dock\` skip a file here that does not carry it.
+${GENERATED_MARKER} — safe to overwrite, and refreshed by re-running either after an engine upgrade. Delete that line to claim this file as your own: \`init\`/\`dock\` skip a file here that does not carry it.
 `
 }
 
@@ -346,14 +337,11 @@ description: ${packagedDescription(relative, packageRoot)}
 
 # ${name.replace(/^design-delta-/, "design-delta ")}
 
-This is a stub — the real procedure lives in the installed package and
-versions with it, so read it first and follow it:
+This is a stub — the real procedure lives in the installed package and versions with it, so read it first and follow it:
 
     node_modules/design-delta/${relative}
 
-${GENERATED_MARKER} — safe to overwrite, and refreshed by re-running either
-after an engine upgrade. Delete that line to claim this file as your own:
-\`init\`/\`dock\` skip a file here that does not carry it.
+${GENERATED_MARKER} — safe to overwrite, and refreshed by re-running either after an engine upgrade. Delete that line to claim this file as your own: \`init\`/\`dock\` skip a file here that does not carry it.
 `
 }
 
