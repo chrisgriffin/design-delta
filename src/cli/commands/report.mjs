@@ -142,10 +142,23 @@ function ruleDescriptions() {
   )
 }
 
-// A path relative to the project root, in `/` form, which is what a SARIF
-// consumer resolves a uri against.
+// A path relative to the project root, in `/` form. The SARIF renderer
+// prefixes it with `base` (below) to make it repository-relative.
 function rootRelative(root, path) {
   return relative(root, resolve(root, path)).split(sep).join("/")
+}
+
+// The repository a project root sits in: the nearest directory at or above
+// it holding `.git` (a directory, or a worktree's file). `undefined` outside
+// one.
+function repositoryRoot(root) {
+  let dir = resolve(root)
+  for (;;) {
+    if (existsSync(join(dir, ".git"))) return dir
+    const parent = dirname(dir)
+    if (parent === dir) return undefined
+    dir = parent
+  }
 }
 
 /**
@@ -153,6 +166,12 @@ function rootRelative(root, path) {
  * code path (its own file when it declares none), and, when `paths.tokensFile`
  * is a directory, the file each token is authored in. A single tokens file
  * needs no census: every token lives in it.
+ *
+ * Each path is relative to the project root, and `base` is that root's path
+ * from the repository root: code scanning resolves a uri against the
+ * repository checkout, so a project in a subfolder (`config-path:
+ * packages/ds/design-delta.json`) needs its folder in front of every uri.
+ * Outside a repository the project root is the only base there is.
  */
 async function sarifLocations(config, root, bus) {
   const contracts = {}
@@ -173,7 +192,15 @@ async function sarifLocations(config, root, bus) {
       tokens[id] = rootRelative(root, file)
   }
 
-  return { contracts, tokens, tokensFile: rootRelative(root, tokensFile) }
+  const repo = repositoryRoot(root)
+  const base = repo === undefined ? "" : rootRelative(repo, root)
+
+  return {
+    contracts,
+    tokens,
+    tokensFile: rootRelative(root, tokensFile),
+    base,
+  }
 }
 
 export async function runReport(cmdArgv, ctx) {

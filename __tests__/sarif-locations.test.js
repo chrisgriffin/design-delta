@@ -10,11 +10,14 @@
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs"
-import { join } from "node:path"
+import { tmpdir } from "node:os"
+import { join, relative } from "node:path"
 
 import { renderFindingsSarif } from "../src/core/report.mjs"
 import { runReport } from "../src/cli/commands/report.mjs"
@@ -125,6 +128,84 @@ describe("SARIF locations (#153)", () => {
       artifactLocation: { uri: "tokens/brand.json" },
       region: { startLine: 7 },
     })
+  })
+
+  it("a token lint finding with no data.file resolves as a token finding, never to a contract", () => {
+    // Every token-side lint rule: side `code`, entity a token id (or a path).
+    const TOKEN_LINT = [
+      "lint/tier-alias-inverted",
+      "lint/tier-alias-missing",
+      "lint/unknown-dollar-field",
+      "lint/vocabulary-invalid",
+      "lint/ramp-not-monotonic",
+    ]
+    const single = { ...LOCATIONS, tokens: {}, tokensFile: "tokens.json" }
+    for (const ruleId of TOKEN_LINT) {
+      const log = render(
+        [
+          // `badge.bg` also starts with the contract id `badge`.
+          finding({ ruleId, surface: "lint", entity: "badge.bg" }),
+          finding({ ruleId, surface: "lint", entity: "color.bg" }),
+        ],
+        { locations: single },
+      )
+      for (const r of log.runs[0].results)
+        expect({
+          ruleId,
+          uri: r.locations[0].physicalLocation.artifactLocation.uri,
+        }).toEqual({ ruleId, uri: "tokens.json" })
+
+      const directory = render(
+        [finding({ ruleId, surface: "lint", entity: "brand.color.fg" })],
+        { locations: LOCATIONS },
+      )
+      expect(uriOf(directory).artifactLocation.uri).toBe("tokens/brand.json")
+    }
+  })
+
+  it("a contract-side lint finding resolves to its contract", () => {
+    const log = render(
+      [
+        finding({
+          ruleId: "lint/contract-name-case",
+          surface: "lint",
+          side: "spec",
+          entity: "badge",
+        }),
+      ],
+      { locations: LOCATIONS },
+    )
+    expect(uriOf(log).artifactLocation.uri).toBe("ui/badge/badge.tsx")
+  })
+
+  it("prefixes every file uri with the project's base, never an entity fallback", () => {
+    const log = render(
+      [
+        finding(),
+        finding({
+          ruleId: "tokens/token-untracked",
+          surface: "tokens",
+          entity: "--brand-stray",
+        }),
+        finding({
+          ruleId: "lint/token-rule",
+          surface: "lint",
+          entity: "brand.color.fg",
+          data: { file: "tokens/brand.json", line: 7 },
+        }),
+        finding({ entity: "unmapped" }),
+      ],
+      { locations: { ...LOCATIONS, base: "packages/ds" } },
+    )
+    const uris = log.runs[0].results.map(
+      r => r.locations[0].physicalLocation.artifactLocation.uri,
+    )
+    expect(uris.sort()).toEqual([
+      "packages/ds/tokens",
+      "packages/ds/tokens/brand.json",
+      "packages/ds/ui/badge/badge.tsx",
+      "unmapped",
+    ])
   })
 
   it("never adds a region the finding does not carry", () => {
@@ -324,6 +405,47 @@ describe("design-delta report --format sarif (#153)", () => {
         expect(r.locations[0].physicalLocation.artifactLocation.uri).toBe(
           `${contractsDir}/ghost${suffix}`,
         )
+    } finally {
+      project.cleanup()
+    }
+  })
+})
+
+describe("design-delta report --format sarif — a project in a repository subfolder (#153)", () => {
+  // The Action's `config-path: packages/ds/design-delta.json`: the project
+  // root is a folder of the repository, and code scanning resolves every uri
+  // against the repository checkout.
+  function inSubfolder(project) {
+    const repo = mkdtempSync(join(tmpdir(), "design-delta-repo-"))
+    mkdirSync(join(repo, ".git"))
+    mkdirSync(join(repo, "packages"))
+    const root = join(repo, "packages", "ds")
+    renameSync(project.root, root)
+    return {
+      ...project,
+      repo,
+      root,
+      configPath: join(root, relative(project.root, project.configPath)),
+      cleanup: () => rmSync(repo, { recursive: true, force: true }),
+    }
+  }
+
+  it("makes every uri relative to the repository, a file in it", async () => {
+    const project = inSubfolder(createSyntheticProject(LINTED))
+    try {
+      const log = await reportSarif(project)
+      const { results } = log.runs[0]
+      expect(results.length).toBeGreaterThan(0)
+      for (const result of results) {
+        const { uri } = result.locations[0].physicalLocation.artifactLocation
+        expect({
+          ruleId: result.ruleId,
+          uri,
+          exists:
+            uri.startsWith("packages/ds/") &&
+            existsSync(join(project.repo, uri)),
+        }).toEqual({ ruleId: result.ruleId, uri, exists: true })
+      }
     } finally {
       project.cleanup()
     }

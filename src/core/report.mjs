@@ -382,17 +382,27 @@ function contractOf(entity, contracts) {
 
 /**
  * The file a finding is ABOUT, when it carries no `data.file`: the contract's
- * code path for a component-side finding, the token's file for a token one.
- * `locations` is built by the caller from the censuses (this layer reads no
- * files); a finding none of it accounts for keeps `entity` as its uri.
+ * code path for a component-side finding, the token's file (else the tokens
+ * file) for a token one. A `lint` finding on the code side is a token lint
+ * (`lint/tier-alias-inverted`, `lint/vocabulary-invalid`, …) whose entity is
+ * a token id, so it resolves as a token finding does; a contract- or
+ * design-side lint finding resolves as a component one. `locations` is built
+ * by the caller from the censuses (this layer reads no files); `undefined`
+ * when none of it accounts for the finding.
  */
-function sarifUri(finding, locations = {}) {
+function sarifFile(finding, locations = {}) {
   const { contracts = {}, tokens = {}, tokensFile } = locations
-  const { entity, surface } = finding
-  if (surface === "tokens") return tokens[entity] ?? tokensFile ?? entity
-  if (surface === "lint")
-    return tokens[entity] ?? contractOf(entity, contracts) ?? entity
-  return contractOf(entity, contracts) ?? entity
+  const { entity, surface, side } = finding
+  if (surface === "tokens" || (surface === "lint" && side === "code"))
+    return tokens[entity] ?? tokensFile
+  return contractOf(entity, contracts)
+}
+
+// A project-relative file as a repository-relative uri: `base` is the path
+// from the repository root to the project root ("" when they are the same),
+// since a code-scanning consumer resolves a uri against the repository.
+function withBase(base, file) {
+  return base ? `${base}/${file}` : file
 }
 
 /**
@@ -400,17 +410,25 @@ function sarifUri(finding, locations = {}) {
  *
  * `data.file` is the one field a finding carries that is a file POSITION
  * (today: `lint` findings, which pair it with `data.line`), so it wins.
- * Otherwise the uri is the file `sarifUri` resolves from `locations`, with no
- * region: the censuses record no line for a contract or a token, and a line
- * is never invented.
+ * Otherwise the uri is the file `sarifFile` resolves from `locations`, with
+ * no region: the censuses record no line for a contract or a token, and a
+ * line is never invented. Every file is prefixed with `locations.base`; a
+ * finding no file accounts for keeps `entity` as its uri.
  */
-function sarifPhysicalLocation(finding, locations) {
+function sarifPhysicalLocation(finding, locations = {}) {
+  const { base = "" } = locations
   const file = finding.data?.file
-  if (typeof file !== "string" || file === "")
-    return { artifactLocation: { uri: sarifUri(finding, locations) } }
+  if (typeof file !== "string" || file === "") {
+    const resolved = sarifFile(finding, locations)
+    return {
+      artifactLocation: {
+        uri: resolved === undefined ? finding.entity : withBase(base, resolved),
+      },
+    }
+  }
 
   return {
-    artifactLocation: { uri: file },
+    artifactLocation: { uri: withBase(base, file) },
     ...(Number.isInteger(finding.data?.line)
       ? { region: { startLine: finding.data.line } }
       : {}),
@@ -438,10 +456,11 @@ function firstSentence(text) {
  * @param {object} [options]
  * @param {Record<string, string>} [options.ruleDescriptions] rule id → the
  *   rule's registry `description`, carried on its `tool.driver.rules` entry
- * @param {{contracts?: Record<string, string>, tokens?: Record<string, string>, tokensFile?: string}} [options.locations]
+ * @param {{contracts?: Record<string, string>, tokens?: Record<string, string>, tokensFile?: string, base?: string}} [options.locations]
  *   contract id → its code path (or its own file when it has none), token id
  *   → the file it is authored in, and the tokens file for any other token
- *   finding
+ *   finding, all relative to the project root; `base` is the project root's
+ *   path from the repository root, prefixed to every file uri
  * @returns {string} a JSON-stringified SARIF log
  */
 export function renderFindingsSarif(

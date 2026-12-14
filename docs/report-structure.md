@@ -306,9 +306,18 @@ The uri, first match wins:
 2. A `components`, `anatomy`, `styles` or `coverage` finding: its contract's
    `sources.code.path`, or the contract file when it declares none. An
    `<id>.<element>` entity resolves to the longest contract id it starts with.
-3. A `tokens` finding: the file its token is authored in, when
-   `paths.tokensFile` is a directory, else `paths.tokensFile`.
+3. A `tokens` finding, or a `lint` finding on the `code` side (a token lint
+   rule, whose entity is a token): the file its token is authored in, when
+   `paths.tokensFile` is a directory, else `paths.tokensFile`. A `lint`
+   finding on another side resolves as in 2.
 4. Otherwise `entity`, the same identifying string a report table renders.
+
+Every file uri is relative to the repository the project sits in (the
+nearest folder at or above the project root holding `.git`), because code
+scanning resolves a uri against the repository checkout: a project whose
+config is `packages/ds/design-delta.json` gets `packages/ds/src/badge.tsx`,
+not `src/badge.tsx`. Outside a repository, uris are relative to the project
+root. An `entity` fallback is never prefixed.
 
 No census records a line for a contract or a token, so those results carry no
 region; a line number is never attached to a uri it was not read from.
