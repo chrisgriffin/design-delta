@@ -257,7 +257,21 @@ export async function runVerify(cmdArgv, ctx) {
             checked: (contracts.contracts || []).length,
             diagnostics: contracts.diagnostics,
           },
-          findings: { counts, total: findings.length },
+          // `gating` names what failed the run, so a caller such as the
+          // `dock` hook can tell one finding from another (#148).
+          findings: {
+            counts,
+            total: findings.length,
+            gating: gatingFindings.map(
+              ({ ruleId, severity, side, entity, message }) => ({
+                ruleId,
+                severity,
+                side,
+                entity,
+                message,
+              }),
+            ),
+          },
           healthScore,
           healthScorePillars,
           // Reported, never gating — see the module docblock.
