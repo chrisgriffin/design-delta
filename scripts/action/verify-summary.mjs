@@ -33,26 +33,48 @@ export const OUTPUTS = [
 // The gating findings the summary lists before it says how many it left out.
 const LISTED = 50
 
-/** The verify payload in `text`, or null when it is not one. */
+/**
+ * The verify payload in `text`, or null when it is not one. The action runs
+ * the consumer's installed design-delta, which may predate a field this
+ * script reads (`findings.gating`, #148; `unchecked`, #130), so every list it
+ * reads defaults to empty and every count or score it reads to absent: the
+ * gate stays verify's own status, never this script's TypeError.
+ */
 export function readResult(text) {
+  let result
   try {
-    const result = JSON.parse(text)
-    return result?.findings?.counts ? result : null
+    result = JSON.parse(text)
   } catch {
     return null
   }
+  const findings = result?.findings
+  if (!findings?.counts || typeof findings.counts !== "object") return null
+  const list = value => (Array.isArray(value) ? value : [])
+  return {
+    ...result,
+    unchecked: list(result.unchecked),
+    contracts: {
+      ...result.contracts,
+      diagnostics: list(result.contracts?.diagnostics),
+    },
+    findings: { ...findings, gating: list(findings.gating) },
+    healthScore: result.healthScore ?? null,
+  }
 }
 
-/** Each output's value; an absent health score is empty, never 0. */
+// A count or a total as an output: absent (an older payload) is empty.
+const shown = value => value ?? ""
+
+/** Each output's value; an absent count or health score is empty, never 0. */
 export function outputsFor(result) {
   const { counts, total } = result.findings
   return {
-    "error-count": counts.error,
-    "warn-count": counts.warn,
-    "review-count": counts.review,
-    "exempted-count": counts.exempted,
-    "finding-count": total,
-    "health-score": result.healthScore ?? "",
+    "error-count": shown(counts.error),
+    "warn-count": shown(counts.warn),
+    "review-count": shown(counts.review),
+    "exempted-count": shown(counts.exempted),
+    "finding-count": shown(total),
+    "health-score": shown(result.healthScore),
   }
 }
 
@@ -64,12 +86,13 @@ export function summaryFor(result, status) {
   const { counts, gating } = result.findings
   const score =
     result.healthScore === null ? "none" : `${result.healthScore}/100`
+  const cell = value => (value === undefined || value === null ? "-" : value)
   const lines = [
     `### design-delta verify: ${status === 0 ? "passed" : "failed"}`,
     "",
     "| Errors | Warnings | Review | Exempted | Health score |",
     "| --- | --- | --- | --- | --- |",
-    `| ${counts.error} | ${counts.warn} | ${counts.review} | ${counts.exempted} | ${score} |`,
+    `| ${cell(counts.error)} | ${cell(counts.warn)} | ${cell(counts.review)} | ${cell(counts.exempted)} | ${score} |`,
   ]
   const section = (title, items) => {
     if (items.length === 0) return

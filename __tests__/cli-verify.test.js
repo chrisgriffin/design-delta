@@ -84,6 +84,31 @@ describe("design-delta verify", () => {
     expect(parsed.findings.counts.error).toBeGreaterThan(0)
   })
 
+  // #154: the action's `exempted-count` output reads `counts.exempted`, so
+  // verify carries the audit's own count, which a severity count cannot see.
+  it("--json counts exempted findings, and 0 when none are", async () => {
+    project = createSyntheticProject()
+    const before = JSON.parse((await verifyIn(project, ["--json"])).stdout)
+    expect(before.findings.counts.exempted).toBe(0)
+    const [{ ruleId, entity }] = before.findings.gating
+    project.cleanup()
+
+    project = createSyntheticProject({ exemptions: { [ruleId]: [entity] } })
+    const after = JSON.parse((await verifyIn(project, ["--json"])).stdout)
+    expect(after.findings.counts.exempted).toBeGreaterThan(0)
+    expect(
+      after.findings.gating.some(
+        f => f.ruleId === ruleId && f.entity === entity,
+      ),
+    ).toBe(false)
+    expect(Object.keys(after.findings.counts).sort()).toEqual([
+      "error",
+      "exempted",
+      "review",
+      "warn",
+    ])
+  })
+
   it("rejects an unknown flag rather than running", async () => {
     project = createSyntheticProject()
     const { code, stderr } = await verifyIn(project, ["--nope"])

@@ -134,7 +134,16 @@ if GITHUB_OUTPUT=outputs GITHUB_STEP_SUMMARY=summary node "$SUMMARY_SCRIPT" veri
   echo "::error::verify-summary.mjs exited 0 on a failed verify" >&2
   exit 1
 fi
-if ! grep -qx 'error-count=0' outputs || ! grep -q '^health-score=' outputs ||
+# Every output, from the tarball's real payload: a key verify --json does not
+# emit would otherwise reach $GITHUB_OUTPUT as `undefined` (#154).
+for output in error-count=0 warn-count=0 review-count=0 exempted-count=0 finding-count=0; do
+  if ! grep -qx "$output" outputs; then
+    echo "::error::verify-summary.mjs did not write \`$output\` from verify's payload" >&2
+    cat outputs summary >&2
+    exit 1
+  fi
+done
+if ! grep -q '^health-score=' outputs || grep -q 'undefined' outputs summary ||
   ! grep -q 'design-delta verify: failed' summary; then
   echo "::error::verify-summary.mjs wrote no outputs or summary from verify's payload" >&2
   cat outputs summary >&2

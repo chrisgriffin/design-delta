@@ -282,9 +282,63 @@ describe("verify-summary main (#154)", () => {
     expect(main({ argv: [f.result, ""], env: f.env, log: () => {} })).toBe(1)
   })
 
+  // The action runs the consumer's installed design-delta, which may predate
+  // `findings.gating` (#148), `unchecked` (#130) or `counts.exempted` (#154):
+  // the step keeps verify's own status and writes no `undefined`.
+  test.each([
+    ["no gating", p => delete p.findings.gating],
+    ["no unchecked", p => delete p.unchecked],
+    ["no contracts", p => delete p.contracts],
+    ["no contract diagnostics", p => delete p.contracts.diagnostics],
+    ["no health score", p => delete p.healthScore],
+    ["no exempted count", p => delete p.findings.counts.exempted],
+    [
+      "none of them",
+      p => {
+        delete p.findings.gating
+        delete p.unchecked
+        delete p.contracts
+        delete p.healthScore
+        delete p.findings.counts.exempted
+      },
+    ],
+  ])("an older payload with %s keeps verify's status", (_, strip) => {
+    for (const status of [0, 1]) {
+      const f = files()
+      const older = payload({ ok: status === 0 })
+      strip(older)
+      writeFileSync(f.result, JSON.stringify(older))
+      expect(
+        main({ argv: [f.result, String(status)], env: f.env, log: () => {} }),
+      ).toBe(status)
+      const outputs = readFileSync(f.output, "utf8")
+      expect(outputs).not.toContain("undefined")
+      for (const name of OUTPUTS)
+        expect(outputs).toMatch(new RegExp(`^${name}=`, "m"))
+      const summary = readFileSync(f.summary, "utf8")
+      expect(summary).not.toContain("undefined")
+      expect(summary).toContain(
+        `design-delta verify: ${status === 0 ? "passed" : "failed"}`,
+      )
+    }
+  })
+
+  test("an absent exempted count is an empty output and a dash in the summary", () => {
+    const f = files()
+    const older = payload()
+    delete older.findings.counts.exempted
+    writeFileSync(f.result, JSON.stringify(older))
+    main({ argv: [f.result, "1"], env: f.env, log: () => {} })
+    expect(readFileSync(f.output, "utf8")).toContain("exempted-count=\n")
+    expect(readFileSync(f.summary, "utf8")).toContain(
+      "| 2 | 1 | 4 | - | 82/100 |",
+    )
+  })
+
   test("readResult refuses anything but a verify payload", () => {
     expect(readResult("[]")).toBeNull()
     expect(readResult('{"ok":true}')).toBeNull()
+    expect(readResult('{"findings":{"counts":7}}')).toBeNull()
     expect(readResult(JSON.stringify(payload()))).toMatchObject({ ok: false })
   })
 })
