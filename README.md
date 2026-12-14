@@ -67,7 +67,7 @@ Some findings aren't a code fix. Maybe the contract is wrong, or the difference 
 # Set up
 design-delta init         # write design-delta.json
 design-delta scaffold     # draft a contract from a component's props
-design-delta dock         # add a Claude Code hook and skills
+design-delta dock         # add a Claude Code hook and skills, and an AGENTS.md section
 
 # Check
 design-delta contracts    # validate every contract
@@ -100,7 +100,7 @@ To add one, see the [provider contract](./docs/provider-contract.md). React is t
 
 ## Agent skills
 
-The package ships skills for Claude Code. `init` and `dock` link them into your project, so upgrading the package updates the ones already linked. A skill added in a new release is linked only once you run `dock` again. `design-delta dock --check` fails when a link is missing or out of date.
+The package ships skills for Claude Code. `init` and `dock` link them into your project, so upgrading the package updates the ones already linked. A skill added in a new release is linked only once you run `dock` again. `design-delta dock --check` fails when a link is missing or out of date. Agents other than Claude Code read `AGENTS.md`, so `dock` also writes a design-delta section into yours, between two markers it alone rewrites.
 
 | Skill                                                                      | What it does                                                         |
 | -------------------------------------------------------------------------- | -------------------------------------------------------------------- |
