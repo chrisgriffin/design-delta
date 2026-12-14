@@ -62,10 +62,26 @@ describe("detectComponentsDir", () => {
 })
 
 describe("detectCssVarPrefix", () => {
+  // The prefix is measured on token paths (#147), so each case needs tokens
+  // whose paths the declared names end on.
+  const writeTokens = () =>
+    write(
+      "tokens.json",
+      JSON.stringify({
+        a: { $value: "1" },
+        b: { $value: "2" },
+        c: { $value: "3" },
+        // Not token groups: walked past, never read as tokens.
+        list: ["x"],
+        none: null,
+      }),
+    )
+
   it("skips a style-root candidate that exists as a file", () => {
     write("styles", "not a directory\n")
     write("css/tokens.css", ":root { --acme-a: 1; --acme-b: 2; }\n")
-    expect(detectCssVarPrefix(root, null)).toBe("--acme-")
+    writeTokens()
+    expect(detectCssVarPrefix(root, null, "tokens.json")).toBe("--acme-")
   })
 
   it("skips a style file it cannot read, sampling the rest", () => {
@@ -74,6 +90,7 @@ describe("detectCssVarPrefix", () => {
       "ui/broken.css",
       ":root { --other-a: 1; --other-b: 2; --other-c: 3; }\n",
     )
+    writeTokens()
     const broken = join(root, "ui/broken.css")
     const fs = {
       ...realFs,
@@ -83,7 +100,16 @@ describe("detectCssVarPrefix", () => {
       },
     }
     // Read, the three `--other-` declarations would outvote `--acme-`.
-    expect(detectCssVarPrefix(root, "ui")).toBe("--other-")
-    expect(detectCssVarPrefix(root, "ui", fs)).toBe("--acme-")
+    expect(detectCssVarPrefix(root, "ui", "tokens.json")).toBe("--other-")
+    expect(detectCssVarPrefix(root, "ui", "tokens.json", fs)).toBe("--acme-")
+  })
+
+  it("breaks a tie between equal-length prefixes by name", () => {
+    writeTokens()
+    write(
+      "ui/a.css",
+      ":root { --beta-a: 1; --beta-b: 2; --acme-a: 1; --acme-b: 2; }\n",
+    )
+    expect(detectCssVarPrefix(root, "ui", "tokens.json")).toBe("--acme-")
   })
 })

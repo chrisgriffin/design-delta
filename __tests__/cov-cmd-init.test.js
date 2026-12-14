@@ -61,9 +61,14 @@ function readConfig(relPath = "design-delta.json") {
 function scriptedPrompts(answers) {
   let i = 0
   const cancels = []
-  const next = async () => answers[i++]
+  const asked = []
+  const next = async opts => {
+    asked.push(opts)
+    return answers[i++]
+  }
   return {
     cancels,
+    asked,
     prompts: {
       intro: () => {},
       outro: () => {},
@@ -98,10 +103,17 @@ describe("init — interactive", () => {
       "components",
       "contracts",
       "--x-",
+      "",
       undefined,
     ])
     const c = capture()
-    const code = await runInit([], { globalOpts: {}, io: c.io, root, prompts })
+    const code = await runInit([], {
+      globalOpts: {},
+      io: c.io,
+      root,
+      prompts,
+      isTTY: true,
+    })
     expect(code).toBe(0)
     expect(readConfig().design).toEqual({ provider: PROVIDER })
   })
@@ -110,14 +122,106 @@ describe("init — interactive", () => {
     ["the tokens prompt", ["CANCEL"]],
     ["the contracts prompt", ["tokens.json", "components", "CANCEL"]],
     ["the prefix prompt", ["tokens.json", "components", "contracts", "CANCEL"]],
+    [
+      "the style roots prompt",
+      ["tokens.json", "components", "contracts", "--x-", "CANCEL"],
+    ],
   ])("cancelling at %s writes nothing and exits 1", async (_label, answers) => {
     const { prompts, cancels } = scriptedPrompts(answers)
     const c = capture()
-    const code = await runInit([], { globalOpts: {}, io: c.io, root, prompts })
+    const code = await runInit([], {
+      globalOpts: {},
+      io: c.io,
+      root,
+      prompts,
+      isTTY: true,
+    })
     expect(code).toBe(1)
     expect(cancels).toEqual(["Cancelled — nothing was written."])
     expect(existsSync(join(root, "design-delta.json"))).toBe(false)
     expect(c.out()).toBe("")
+  })
+
+  it("measures the prefix on the default paths when the tokens and components answers are empty", async () => {
+    writeFileSync(
+      join(root, "tokens.json"),
+      JSON.stringify({ a: { $value: "1" }, b: { $value: "2" } }),
+    )
+    mkdirSync(join(root, "components"), { recursive: true })
+    writeFileSync(
+      join(root, "components", "a.css"),
+      ":root { --acme-a: 1; --acme-b: 2; }\n",
+    )
+    const { prompts, asked } = scriptedPrompts([
+      "",
+      "",
+      "contracts",
+      "--acme-",
+      "",
+      "none",
+    ])
+    const c = capture()
+    const code = await runInit([], {
+      globalOpts: {},
+      io: c.io,
+      root,
+      prompts,
+      isTTY: true,
+    })
+    expect(code).toBe(0)
+    expect(asked[3].initialValue).toBe("--acme-")
+  })
+
+  it("offers no style roots for an existing null, and an empty answer leaves it as it was", async () => {
+    writeConfig({ paths: { styleRoots: null } })
+    const { prompts, asked } = scriptedPrompts([
+      "tokens.json",
+      "components",
+      "contracts",
+      "--x-",
+      undefined,
+      "none",
+    ])
+    const c = capture()
+    const code = await runInit([], {
+      globalOpts: {},
+      io: c.io,
+      root,
+      prompts,
+      isTTY: true,
+    })
+    expect(code).toBe(0)
+    expect(asked[4].initialValue).toBeUndefined()
+    expect(readConfig().paths.styleRoots).toBeNull()
+  })
+})
+
+describe("init — no terminal", () => {
+  it("refuses when stdin is a terminal but stdout is not", async () => {
+    const stdin = Object.getOwnPropertyDescriptor(process.stdin, "isTTY")
+    const stdout = Object.getOwnPropertyDescriptor(process.stdout, "isTTY")
+    Object.defineProperty(process.stdin, "isTTY", {
+      value: true,
+      configurable: true,
+    })
+    Object.defineProperty(process.stdout, "isTTY", {
+      value: false,
+      configurable: true,
+    })
+    try {
+      const c = capture()
+      const code = await runInit([], { globalOpts: {}, io: c.io, root })
+      expect(code).toBe(1)
+      expect(c.err()).toContain("no terminal to prompt on")
+      expect(existsSync(join(root, "design-delta.json"))).toBe(false)
+    } finally {
+      for (const [stream, desc] of [
+        [process.stdin, stdin],
+        [process.stdout, stdout],
+      ])
+        if (desc) Object.defineProperty(stream, "isTTY", desc)
+        else delete stream.isTTY
+    }
   })
 })
 

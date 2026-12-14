@@ -51,9 +51,14 @@ function capture() {
 }
 
 it("asks through the package's own prompts and writes the answers", async () => {
-  answers.push("design/tokens.json", "src/ui", "specs", "--acme-", "none")
+  answers.push("design/tokens.json", "src/ui", "specs", "--acme-", "", "none")
   const c = capture()
-  const code = await runInit([], { globalOpts: {}, io: c.io, root })
+  const code = await runInit([], {
+    globalOpts: {},
+    io: c.io,
+    root,
+    isTTY: true,
+  })
   expect(code).toBe(0)
   const config = JSON.parse(
     readFileSync(join(root, "design-delta.json"), "utf8"),
@@ -72,7 +77,12 @@ it("asks through the package's own prompts and writes the answers", async () => 
 it("cancels through the package's own prompts and writes nothing", async () => {
   answers.push("CANCEL")
   const c = capture()
-  const code = await runInit([], { globalOpts: {}, io: c.io, root })
+  const code = await runInit([], {
+    globalOpts: {},
+    io: c.io,
+    root,
+    isTTY: true,
+  })
   expect(code).toBe(1)
   expect(cancels).toEqual(["Cancelled — nothing was written."])
   expect(c.out()).toBe("")
