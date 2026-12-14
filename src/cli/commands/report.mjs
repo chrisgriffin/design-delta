@@ -166,13 +166,12 @@ function repositoryRoot(root) {
 // spells it (`./tokens.json`, or absolute), and the SARIF renderer prefixes
 // each with the repository base.
 function withRootRelativeFiles(finding, root) {
-  const { data } = finding
-  if (!data) return finding
-  const next = { ...data }
+  // Spread, never read through: a finding may carry no `data` at all.
+  const data = { ...finding.data }
   for (const key of ["file", "path"])
     if (typeof data[key] === "string" && data[key] !== "")
-      next[key] = rootRelative(root, data[key])
-  return { ...finding, data: next }
+      data[key] = rootRelative(root, data[key])
+  return { ...finding, data }
 }
 
 // Whether a lint finding belongs to the scope the run was narrowed to, by the
