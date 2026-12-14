@@ -18,4 +18,13 @@ export default {
     "/\\.claude/",
     "/\\.operator/",
   ],
+  // Every module counts, imported by a test or not: a file no test loads reads
+  // as 0%, not as absent. The run fails below 100% on any metric (#167); code
+  // no test can reach is deleted, never ignored with an istanbul/c8 comment.
+  collectCoverage: true,
+  coverageReporters: ["text-summary", "json-summary"],
+  collectCoverageFrom: ["src/**/*.mjs", "scripts/**/*.mjs"],
+  coverageThreshold: {
+    global: { statements: 100, branches: 100, functions: 100, lines: 100 },
+  },
 }

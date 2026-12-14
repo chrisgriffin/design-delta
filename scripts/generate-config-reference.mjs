@@ -24,40 +24,48 @@
  *   node scripts/generate-config-reference.mjs --check    # exits 1 if the committed file is stale
  */
 
-import { readFileSync, writeFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { isMain } from "../src/cli/flags.mjs"
 import { listProviders, loadProvider } from "../src/providers/index.mjs"
+import { writeOrCheck } from "./write-or-check.mjs"
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
 const SCHEMA_PATH = join(REPO_ROOT, "schema", "config.schema.json")
 const OUT_PATH = join(REPO_ROOT, "docs", "config-reference.md")
 
-const schema = JSON.parse(readFileSync(SCHEMA_PATH, "utf8"))
-
 // `design.options` is opaque to `schema/config.schema.json`: each provider
 // validates it against its own `configSchema` (ADR-003 Amendment 3), so its
 // keys would never reach this doc from the schema walk alone (issue #488).
 // They are rendered from that provider schema instead, one table per
-// provider, in `listProviders()` order.
-const providerOptions = []
-for (const key of listProviders()) {
-  const loaded = await loadProvider({ design: { provider: key } })
-  const properties = loaded.ok
-    ? loaded.provider.configSchema?.properties
-    : undefined
-  if (properties) providerOptions.push([key, properties])
+// provider, in `listProviders()` order. A provider that does not load, or
+// declares no `configSchema.properties`, gets no table.
+export async function loadProviderOptions(
+  keys = listProviders(),
+  load = loadProvider,
+) {
+  const providerOptions = []
+  for (const key of keys) {
+    const loaded = await load({ design: { provider: key } })
+    const properties = loaded.ok
+      ? loaded.provider.configSchema?.properties
+      : undefined
+    if (properties) providerOptions.push([key, properties])
+  }
+  return providerOptions
 }
 
 // ---------------------------------------------------------------------------
 // $ref resolution — only ever `#/$defs/<name>`, which is the only ref shape
 // this schema uses (confirmed by reading it: no external refs, no $recursiveRef).
+// `defs` is the schema's `$defs`, threaded through every renderer below.
 // ---------------------------------------------------------------------------
 
-function resolveRef(ref) {
+function resolveRef(ref, defs) {
   const name = ref.replace("#/$defs/", "")
-  const def = schema.$defs?.[name]
+  const def = defs?.[name]
   if (!def) throw new Error(`unresolved $ref: ${ref}`)
   return def
 }
@@ -67,9 +75,9 @@ function resolveRef(ref) {
 // do this deliberately, to override the shared def's generic description
 // with a field-specific one), merge the resolved shape under the local
 // description.
-function resolve(node) {
+function resolve(node, defs) {
   if (node.$ref) {
-    const resolved = resolveRef(node.$ref)
+    const resolved = resolveRef(node.$ref, defs)
     return node.description
       ? { ...resolved, description: node.description }
       : resolved
@@ -88,13 +96,13 @@ function escapeCell(text) {
   return String(text).replace(/\|/g, "\\|").replace(/\n/g, " ")
 }
 
-function typeLabel(node) {
+function typeLabel(node, defs) {
   if (node.enum)
     return `enum: ${node.enum.map(v => `\`${JSON.stringify(v)}\``).join(", ")}`
   if (node.oneOf) return "one of several shapes — see description"
   if (node.type === "array") {
-    const items = node.items ? resolve(node.items) : null
-    return items ? `array of ${typeLabel(items)}` : "array"
+    const items = node.items ? resolve(node.items, defs) : null
+    return items ? `array of ${typeLabel(items, defs)}` : "array"
   }
   if (node.type === "object") return "object"
   return node.type || "any"
@@ -111,14 +119,14 @@ function renderDefault(node) {
 // signature via a table cell's `<br>` line breaks (GFM supports these inside
 // a cell; a literal newline does not), not a nested table — a table cannot
 // nest another table inside one of its own cells.
-function entryShapeSignature(node) {
+function entryShapeSignature(node, defs) {
   if (node.type !== "array") return ""
-  const items = node.items ? resolve(node.items) : null
+  const items = node.items ? resolve(node.items, defs) : null
   if (!items || items.type !== "object" || !items.properties) return ""
   const fields = Object.entries(items.properties).map(([name, raw]) => {
-    const field = resolve(raw)
+    const field = resolve(raw, defs)
     const required = items.required?.includes(name) ? "" : "?"
-    return `${name}${required}: ${typeLabel(field)}`
+    return `${name}${required}: ${typeLabel(field, defs)}`
   })
   // Defensive escaping even though no current field's typeLabel produces a
   // `|` here (only an enum does, and no `vocabularies`-shaped entry in this
@@ -129,11 +137,11 @@ function entryShapeSignature(node) {
 
 // One row per sub-property of an object node, as a markdown table — the
 // common case every top-level block in this schema follows.
-function renderPropertyTable(properties) {
+function renderPropertyTable(properties, defs) {
   const rows = Object.entries(properties).map(([name, raw]) => {
-    const node = resolve(raw)
+    const node = resolve(raw, defs)
     const description = escapeCell(node.description || "")
-    return `| \`${name}\` | ${escapeCell(typeLabel(node))} | ${description}${renderDefault(node)}${entryShapeSignature(node)} |`
+    return `| \`${name}\` | ${escapeCell(typeLabel(node, defs))} | ${description}${renderDefault(node)}${entryShapeSignature(node, defs)} |`
   })
   return [
     "| Field | Type | Description |",
@@ -142,21 +150,26 @@ function renderPropertyTable(properties) {
   ].join("\n")
 }
 
-function renderTopLevelSection(name, raw) {
-  const node = resolve(raw)
+function renderTopLevelSection(name, raw, defs) {
+  const node = resolve(raw, defs)
   const lines = [`## \`${name}\``, ""]
   if (node.description) lines.push(node.description, "")
-  lines.push(`**Type:** ${typeLabel(node)}${renderDefault(node)}`, "")
+  lines.push(`**Type:** ${typeLabel(node, defs)}${renderDefault(node)}`, "")
 
   if (node.type === "object" && node.properties) {
-    lines.push(renderPropertyTable(node.properties), "")
+    lines.push(renderPropertyTable(node.properties, defs), "")
   } else if (node.type === "array" && node.items) {
-    const items = resolve(node.items)
+    const items = resolve(node.items, defs)
     if (items.type === "object" && items.properties) {
-      lines.push("Each entry:", "", renderPropertyTable(items.properties), "")
+      lines.push(
+        "Each entry:",
+        "",
+        renderPropertyTable(items.properties, defs),
+        "",
+      )
     }
   } else if (node.additionalProperties && node.additionalProperties.$ref) {
-    const entryShape = resolve(node.additionalProperties)
+    const entryShape = resolve(node.additionalProperties, defs)
     if (entryShape.description)
       lines.push(`Each value: ${entryShape.description}`, "")
   }
@@ -164,7 +177,9 @@ function renderTopLevelSection(name, raw) {
   return lines.join("\n")
 }
 
-function render() {
+/** Renders `schema` (and each provider's `design.options` table) to markdown. */
+export function renderConfigReference(schema, providerOptions) {
+  const defs = schema.$defs
   const lines = [
     "# Config reference",
     "",
@@ -184,13 +199,13 @@ function render() {
   ]
 
   for (const [name, raw] of Object.entries(schema.properties)) {
-    lines.push(renderTopLevelSection(name, raw), "")
+    lines.push(renderTopLevelSection(name, raw, defs), "")
     if (name !== "design") continue
     for (const [key, properties] of providerOptions) {
       lines.push(
         `### \`design.options\` — provider \`${key}\``,
         "",
-        renderPropertyTable(properties),
+        renderPropertyTable(properties, defs),
         "",
       )
     }
@@ -204,26 +219,16 @@ function render() {
   )
 }
 
-const rendered = render()
-
-if (process.argv.includes("--check")) {
-  const committed = (() => {
-    try {
-      return readFileSync(OUT_PATH, "utf8")
-    } catch {
-      return null
-    }
-  })()
-  if (committed !== rendered) {
-    console.error(
-      `FAIL  docs/config-reference.md is stale relative to schema/config.schema.json.\n` +
-        `      Run: node scripts/generate-config-reference.mjs`,
-    )
-    process.exit(1)
-  }
-  console.log("OK    docs/config-reference.md is current")
-  process.exit(0)
+if (isMain(import.meta.url)) {
+  const schema = JSON.parse(readFileSync(SCHEMA_PATH, "utf8"))
+  process.exitCode = writeOrCheck(
+    process.argv,
+    renderConfigReference(schema, await loadProviderOptions()),
+    {
+      outPath: OUT_PATH,
+      doc: "docs/config-reference.md",
+      source: "schema/config.schema.json",
+      script: "scripts/generate-config-reference.mjs",
+    },
+  )
 }
-
-writeFileSync(OUT_PATH, rendered)
-console.log(`Wrote ${OUT_PATH}`)

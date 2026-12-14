@@ -36,10 +36,10 @@
  *   node scripts/generate-rules-reference.mjs --check    # exits 1 if the committed file is stale
  */
 
-import { readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { isMain } from "../src/cli/flags.mjs"
 import {
   SEVERITIES,
   SEVERITY_DESCRIPTIONS,
@@ -52,14 +52,14 @@ import {
   LINT_RULES,
   exemptionsRules,
 } from "../src/index.mjs"
+import { writeOrCheck } from "./write-or-check.mjs"
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
 const OUT_PATH = join(REPO_ROOT, "docs", "rules.md")
 
-// Not exported: this file writes a doc and calls `process.exit` at import
-// time, so nothing may import it. `rules-reference.test.js` rebuilds the same
-// list from `src/index.mjs` by SHAPE — every exported array of rule
-// descriptors — which also catches a registry this script forgot to list.
+// `rules-reference.test.js` rebuilds the same list from `src/index.mjs` by
+// SHAPE — every exported array of rule descriptors — never from this list,
+// which also catches a registry this script forgot to list.
 const ALL_RULES = [
   ...componentsRules,
   ...tokensRules,
@@ -82,8 +82,8 @@ function escapeCell(text) {
 
 const compareId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
-function rulesFor(surface) {
-  return ALL_RULES.filter(rule => rule.surface === surface).sort(compareId)
+function rulesFor(rules, surface) {
+  return rules.filter(rule => rule.surface === surface).sort(compareId)
 }
 
 function renderRuleTable(rules) {
@@ -108,8 +108,8 @@ function renderSeverityTable() {
   ].join("\n")
 }
 
-function renderSurfaceSection(surface) {
-  const rules = rulesFor(surface)
+function renderSurfaceSection(allRules, surface) {
+  const rules = rulesFor(allRules, surface)
   return [
     `### \`${surface}\``,
     "",
@@ -120,11 +120,14 @@ function renderSurfaceSection(surface) {
   ].join("\n")
 }
 
-function render() {
+/** Renders `rules` (every registered rule, by default) to markdown. */
+export function renderRulesReference(rules = ALL_RULES) {
   // A surface with no registered rule renders nothing at all rather than an
   // empty table — same convention `groupFindingsBySurface` uses for a surface
   // with no findings.
-  const surfaces = SURFACES.filter(surface => rulesFor(surface).length > 0)
+  const surfaces = SURFACES.filter(
+    surface => rulesFor(rules, surface).length > 0,
+  )
 
   const lines = [
     "# Rule reference",
@@ -134,7 +137,7 @@ function render() {
       "`node scripts/generate-rules-reference.mjs` (checked in CI via the same " +
       "script's `--check` flag).",
     "",
-    `Every finding this engine emits carries the id of the rule that raised it. There are ${ALL_RULES.length} rules across ${surfaces.length} surfaces.`,
+    `Every finding this engine emits carries the id of the rule that raised it. There are ${rules.length} rules across ${surfaces.length} surfaces.`,
     "",
     'A rule\'s severity is a default, not a verdict: `rules["<id>"]` in the project\'s config overrides it, and `"off"` disables the rule outright. Per-entity waivers go in `exemptions` — see the [config reference](./config-reference.md).',
     "",
@@ -146,7 +149,7 @@ function render() {
     "",
     ...surfaces.map(surface => `- [\`${surface}\`](#${surface})`),
     "",
-    ...surfaces.map(renderSurfaceSection),
+    ...surfaces.map(surface => renderSurfaceSection(rules, surface)),
   ]
 
   return (
@@ -157,26 +160,11 @@ function render() {
   )
 }
 
-const rendered = render()
-
-if (process.argv.includes("--check")) {
-  const committed = (() => {
-    try {
-      return readFileSync(OUT_PATH, "utf8")
-    } catch {
-      return null
-    }
-  })()
-  if (committed !== rendered) {
-    console.error(
-      `FAIL  docs/rules.md is stale relative to the rule registries.\n` +
-        `      Run: node scripts/generate-rules-reference.mjs`,
-    )
-    process.exit(1)
-  }
-  console.log("OK    docs/rules.md is current")
-  process.exit(0)
+if (isMain(import.meta.url)) {
+  process.exitCode = writeOrCheck(process.argv, renderRulesReference(), {
+    outPath: OUT_PATH,
+    doc: "docs/rules.md",
+    source: "the rule registries",
+    script: "scripts/generate-rules-reference.mjs",
+  })
 }
-
-writeFileSync(OUT_PATH, rendered)
-console.log(`Wrote ${OUT_PATH}`)
