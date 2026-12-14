@@ -35,6 +35,11 @@ describe("normalizeRelativePath — inputs it passes through", () => {
   it("reads `.` as the empty path", () => {
     expect(normalizeRelativePath(".")).toBe("")
   })
+
+  it("reads `./` as the same empty path as `.` (#172)", () => {
+    expect(normalizeRelativePath("./")).toBe("")
+    expect(normalizeRelativePath("./")).toBe(normalizeRelativePath("."))
+  })
 })
 
 describe("collectFilesSorted — edge cases", () => {
