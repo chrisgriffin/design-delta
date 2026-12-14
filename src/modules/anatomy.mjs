@@ -682,7 +682,7 @@ function shapeContext(ctx, shape) {
   return {
     id: ctx.id,
     emit(ruleId, finding) {
-      const data = { ...(finding.data || {}) }
+      const data = { ...finding.data }
       if (shape.name !== null) data.variant = shape.name
       ctx.emit(ruleId, {
         ...finding,
@@ -749,7 +749,7 @@ function createEmitter(findings, rulesConfig, side) {
         side,
         entity,
         message,
-        ...(data ? { data: withSubject(data, SUBJECT_KEYS) } : {}),
+        data: withSubject(data, SUBJECT_KEYS),
       }),
     )
   }
@@ -893,8 +893,9 @@ function locateLayer(siblings, wanted, claimed) {
 }
 
 function compareDesignNode(anatomy, elementName, layerNode, ctx) {
+  // Always a declared node: the caller checks `root`, and every child is
+  // looked up (and skipped when absent) before it is recursed into.
   const declNode = anatomy[elementName]
-  if (!declNode) return // a child name with no matching anatomy entry — malformed contract, stay defensive
 
   // The design side's answer to the code side's `element` check: `type` is
   // the one field both a contract node and a normalized layer carry, and it

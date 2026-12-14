@@ -297,7 +297,7 @@ function buildExampleFromDirective(directive) {
   }
 }
 
-function buildExample(codegen, { childrenIsMappedProp = false } = {}) {
+function buildExample(codegen, { childrenIsMappedProp }) {
   const directive = codegen?.example
   const exampleContent = codegen?.exampleContent
   const hasContent = typeof exampleContent === "string"

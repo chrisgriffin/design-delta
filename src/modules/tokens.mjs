@@ -712,7 +712,7 @@ export function candidateTokenIds(name, value, tokens, options = {}) {
  * project with a different root font-size would see false mismatches on
  * rem tokens. Add a `design.options.rootFontSize` when one exists.
  */
-function comparableForm(value, { unit, type, code = false } = {}) {
+function comparableForm(value, { unit, type, code = false }) {
   const text = String(value).trim().toLowerCase()
   if (text === "") return null
   // A font stack falls back after its first family, and a design tool names
@@ -1034,7 +1034,7 @@ function designModeValue(raw) {
  * @returns {{compared: number, mismatches: object[], missingInDesign:
  *   object[], missingInCode: object[]}|null}
  */
-function compareModes(entry, matched, { unit, type } = {}) {
+function compareModes(entry, matched, { unit, type }) {
   const designModes = new Map()
   if (isPlainObjectValue(entry.values))
     for (const [name, raw] of Object.entries(entry.values))
@@ -1434,7 +1434,7 @@ export function runTokensCheck(
         side,
         entity,
         message,
-        ...(data ? { data: withModeSubject(data) } : {}),
+        data: withModeSubject(data),
       }),
     )
   }
@@ -2052,7 +2052,7 @@ export function runTokensCheck(
         // — a matched token is not "untracked" whatever the rest of the
         // census holds, and a mismatched one is a specific defect, not a
         // coverage gap.
-        const matched = tokensByCollapsedId.get(candidates[0]) || []
+        const matched = tokensByCollapsedId.get(candidates[0])
 
         // A text style against a typography token (issue #380 part 2):
         // compare field by field on the canonical form, and say WHICH field.

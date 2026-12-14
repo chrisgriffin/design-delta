@@ -1157,7 +1157,7 @@ export function runStylesCheck(contracts, styleCensus, config = {}) {
         side: "code",
         entity,
         message,
-        ...(data ? { data: withSubject(data, SUBJECT_KEYS) } : {}),
+        data: withSubject(data, SUBJECT_KEYS),
       }),
     )
   }
@@ -1557,9 +1557,10 @@ export function runDesignBindingsCheck(
     const aliasOrigins = expandThroughAliases(boundFolds, aliasIndex)
 
     const declared = declaredTokenBindings(contract?.styles)
+    // Map keys are unique, so no two entries ever compare equal here.
     for (const [tokenId, { elements, declarations }] of [
       ...declared.entries(),
-    ].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
+    ].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
       const folded = fold(tokenId)
       // A declared id the census does not know (under ANY spelling) cannot
       // be translated into the design side's vocabulary — that is a
