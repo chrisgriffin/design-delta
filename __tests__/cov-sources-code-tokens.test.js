@@ -157,17 +157,18 @@ describe("exclusions", () => {
 })
 
 describe("unreadable values", () => {
+  // A duration: Terrazzo 2.11 reads a string dimension as written (#145).
   it("names every mode a legacy string value was lost in", async () => {
     const result = await census({
-      dim: {
-        $type: "dimension",
-        $value: px(4),
-        $extensions: { mode: { a: "4px", b: "8px" } },
+      dur: {
+        $type: "duration",
+        $value: { value: 150, unit: "ms" },
+        $extensions: { mode: { a: "100ms", b: "200ms" } },
       },
     })
-    expect(byId(result).dim.cssValue).toBe("4px")
+    expect(byId(result).dur.cssValue).toBe("150ms")
     expect(result.diagnostics[0].message).toMatch(
-      /"4px" \(mode "a"\) and "8px" \(mode "b"\) could not be read as CSS .*; those modes have no CSS value; the default value is still compared$/,
+      /"100ms" \(mode "a"\) and "200ms" \(mode "b"\) could not be read as CSS .*; those modes have no CSS value; the default value is still compared$/,
     )
   })
 })
