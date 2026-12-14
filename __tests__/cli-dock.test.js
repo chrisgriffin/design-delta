@@ -276,14 +276,13 @@ describe("generated template validity", () => {
     expect(hook).not.toContain(".claude/hooks/design-delta-verify.mjs")
   })
 
-  it("the hook's failure message reports no finding count", () => {
+  it("the hook names gating findings and never reads findings.total (#148)", () => {
     // `verify --json`'s `findings.total` counts every severity, not just the
-    // gating ones, and contract diagnostics fail a run with no findings —
-    // so the hook names the gate it failed and never a number.
+    // gating ones, so the hook reads the gating list and names each entry.
     const hook = renderHookTemplate()
-    expect(hook).toContain('did not pass its "${report.failOn}" gate')
-    expect(hook).not.toContain("report.findings")
-    expect(hook).not.toMatch(/finding\(s\)/)
+    expect(hook).toContain("report.findings.gating")
+    expect(hook).not.toContain("findings.total")
+    expect(hook).not.toContain("report.failOn")
   })
 
   it("the skill declares valid frontmatter with a name and description", () => {
