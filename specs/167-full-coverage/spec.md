@@ -20,11 +20,11 @@ The suite is green but leaves about 1,000 branches and 430 lines of `src/` and `
 
 ## Success criteria
 
-- [ ] `npm test` reports 100% statements, branches, functions and lines.
-- [ ] Jest fails the run when any of the four drops below 100%.
-- [ ] A module under `src/` or `scripts/` that no test imports counts toward coverage as 0%, not as absent.
-- [ ] No `istanbul ignore` or `c8 ignore` comment exists in the repo; code no test can reach is deleted instead.
-- [ ] **Runnable:** `npm test -- --coverage --coverageReporters=text-summary` prints `100%` on all four summary lines and exits 0 (prints 94.52 / 87.68 / 98.17 / 96.35 on `develop`).
+- [x] `npm test` reports 100% statements, branches, functions and lines.
+- [x] Jest fails the run when any of the four drops below 100%.
+- [x] A module under `src/` or `scripts/` that no test imports counts toward coverage as 0%, not as absent.
+- [x] No `istanbul ignore` or `c8 ignore` comment exists in the repo; code no test can reach is deleted instead.
+- [x] **Runnable:** `npm test -- --coverage --coverageReporters=text-summary` prints `100%` on all four summary lines and exits 0 (prints 94.52 / 87.68 / 98.17 / 96.35 on `develop`).
 
 ## Out of scope
 
