@@ -50,7 +50,7 @@ const runStateSchema = ajv.compile(STATE_SCHEMA)
 export function validateState(state) {
   const valid = runStateSchema(state)
   if (valid) return { valid: true, errors: [] }
-  const errors = (runStateSchema.errors || []).map(
+  const errors = runStateSchema.errors.map(
     err => `${err.instancePath || "(root)"} ${err.message}`,
   )
   return { valid: false, errors }

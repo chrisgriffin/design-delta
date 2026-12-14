@@ -106,14 +106,12 @@ function humanizeError(error) {
   const path = renderPath(error.instancePath) || "config"
 
   if (error.keyword === "additionalProperties") {
-    const allowed = Object.keys(error.parentSchema?.properties || {})
-      .sort()
-      .join(", ")
+    const allowed = Object.keys(error.parentSchema.properties).sort().join(", ")
     return `unknown key '${error.params.additionalProperty}' in ${path} — allowed: ${allowed}`
   }
 
   if (error.keyword === "enum") {
-    const allowed = (error.params.allowedValues || []).join(", ")
+    const allowed = error.params.allowedValues.join(", ")
     return `${path} must be one of: ${allowed}`
   }
 
@@ -125,10 +123,6 @@ function humanizeError(error) {
         ? ` (entity "${error.data.entity}")`
         : ""
     return `${path}${entity} is missing required property '${error.params.missingProperty}'`
-  }
-
-  if (error.keyword === "oneOf") {
-    return `${path} ${error.message}`
   }
 
   return `${path} ${error.message}`
@@ -144,16 +138,8 @@ function humanizeError(error) {
  * @returns {string[]}
  */
 function humanizeErrors(errors) {
-  const relevant = (errors || []).filter(error => !isBranchNoise(error))
-  const out = []
-  const seen = new Set()
-  for (const error of relevant) {
-    const message = humanizeError(error)
-    if (seen.has(message)) continue
-    seen.add(message)
-    out.push(message)
-  }
-  return out
+  const relevant = errors.filter(error => !isBranchNoise(error))
+  return [...new Set(relevant.map(humanizeError))]
 }
 
 /**
