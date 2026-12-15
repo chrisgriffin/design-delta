@@ -69,7 +69,7 @@ const missingIn = dir =>
   )
 
 describe("workflow job timeouts", () => {
-  it("the walk actually finds both kinds of job", () => {
+  it("the walk actually finds the jobs", () => {
     // Without this, a broken parse would find zero jobs and the assertion
     // below would pass vacuously — a guard that always passes is worse than
     // no guard, because it reads like coverage.
@@ -86,17 +86,25 @@ describe("workflow job timeouts", () => {
     // ci-workflow.test.js.
     //
     // It dropped to 1 again on 2026-08-23 when pr-issue-reference.yml was
-    // deleted fleet-wide — it had been carrying the
-    // last mirror job. `publish.yml` is now the only workflow here with a
-    // plain `runs-on:` job, so it alone keeps the timeout guard below
-    // non-vacuous. If publish.yml ever becomes a `uses:` call too, that
-    // guard stops asserting anything and should be deleted rather than left
-    // reading like coverage.
-    expect(all.filter(j => !isCall(j)).length).toBeGreaterThanOrEqual(1)
+    // deleted fleet-wide — it had been carrying the last mirror job — and to
+    // 0 in #183, when the manual publish workflow went: the shared release
+    // body's `republish` job retries a failed publish now. With no plain
+    // `runs-on:` job left here, the guard on this repo's own files would pass
+    // vacuously, so it is gone; the inline cases below keep `missingTimeouts`
+    // proven against a failing job.
     expect(all.filter(isCall).length).toBeGreaterThanOrEqual(7)
   })
 
-  it("every job that isn't a reusable-workflow call declares timeout-minutes", () => {
+  it("#183 every job here is a `uses:` call on a shared body, so none owes a timeout", () => {
+    // build / ci fails any workflow whose jobs are not calls on a
+    // chrisgriffin/workflows `_reusable-*.yml`; a plain job, such as a
+    // returning bespoke publish workflow, fails here first, naming it.
+    const plain = FILES.flatMap(file =>
+      jobsIn(file)
+        .filter(j => !isCall(j))
+        .map(({ id }) => `${file} → ${id}`),
+    )
+    expect(plain).toEqual([])
     expect(missingIn(WORKFLOWS)).toEqual([])
   })
 

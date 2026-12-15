@@ -133,13 +133,13 @@ for schema validation, `@clack/prompts` for the `init` wizard. `typescript` is
 an optional peer, loaded lazily for the code-side prop census. Every dependency
 being public is what lets CI run with no registry auth.
 
-**The build loop.** Six of the seven workflows in `.github/workflows/` are thin
-stubs that call a reusable workflow in the public
+**The build loop.** Every workflow in `.github/workflows/` is a thin stub
+that calls a reusable workflow in the public
 [chrisgriffin/workflows](https://github.com/chrisgriffin/workflows) repo
-at its `develop` branch, since that repo cuts no releases. The seventh,
-`publish.yml`, runs its own steps: it is the manual fallback that publishes
-the package by hand when
-`create-github-release.yml`'s own publish step failed. This repo carries no
+at its `develop` branch, since that repo cuts no releases. A publish that
+failed is retried by running Create GitHub Release from `main` in the Actions
+tab: the called workflow publishes `main`'s version, and skips one the
+registry already has. This repo carries no
 agent harness of its own and never commits `.agents/`: the build loop that
 runs it lays its role protocols over a checkout at run time. The flow is one
 way — that loop drives this repo, this repo drives its consumers, and nothing

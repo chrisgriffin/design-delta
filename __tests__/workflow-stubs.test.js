@@ -133,6 +133,16 @@ describe("create-github-release.yml — trigger stub", () => {
     expect(text).not.toContain("startsWith(github.event.pull_request.head.ref")
   })
 
+  it("#183 takes workflow_dispatch, and lets a dispatch reach the called workflow", () => {
+    // A run by hand from main is the publish retry: the called workflow's
+    // `republish` job publishes main's version, skipping one already on the
+    // registry. A stub `if:` that only passes a merged PR skips the call.
+    expect(text).toMatch(/^ {2}workflow_dispatch:$/m)
+    expect(text).toMatch(
+      /^ {4}if: github\.event_name == 'workflow_dispatch' \|\| github\.event\.pull_request\.merged == true$/m,
+    )
+  })
+
   it("calls the public reusable workflow with secrets by name", () => {
     expect(text).toContain(
       "uses: chrisgriffin/workflows/.github/workflows/_reusable-create-github-release.yml@develop",
