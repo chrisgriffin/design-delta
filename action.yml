@@ -1,13 +1,21 @@
 name: "design-delta"
 description: >-
   Runs `design-delta verify` as a CI gate, with an optional SARIF upload so
-  findings annotate the PR diff via GitHub code scanning.
+  findings annotate the PR diff via GitHub code scanning, a job summary, and
+  the finding counts and health score as outputs.
 author: chrisgriffin
 branding:
   icon: eye
   color: purple
 
 inputs:
+  working-directory:
+    description: >-
+      The directory every command runs in, relative to the workspace: set it
+      to the package a monorepo audits. `config-path`, `sarif-path` and
+      `dock-dir` are relative to it.
+    required: false
+    default: "."
   config-path:
     description: >-
       Path to the project's design-delta config, passed as `verify`'s
@@ -49,6 +57,28 @@ inputs:
     required: false
     default: ""
 
+outputs:
+  error-count:
+    description: The number of error-severity findings `verify` reported.
+    value: ${{ steps.verify.outputs.error-count }}
+  warn-count:
+    description: The number of warn-severity findings `verify` reported.
+    value: ${{ steps.verify.outputs.warn-count }}
+  review-count:
+    description: The number of review-severity findings `verify` reported.
+    value: ${{ steps.verify.outputs.review-count }}
+  exempted-count:
+    description: The number of findings an `exemptions` entry covered.
+    value: ${{ steps.verify.outputs.exempted-count }}
+  finding-count:
+    description: Every finding `verify` reported, at any severity.
+    value: ${{ steps.verify.outputs.finding-count }}
+  health-score:
+    description: >-
+      The health score, 0-100, as `verify --json` reports it; empty when the
+      verify step did not run or reported none.
+    value: ${{ steps.verify.outputs.health-score }}
+
 runs:
   using: "composite"
   steps:
@@ -57,8 +87,10 @@ runs:
     # so a value containing a quote is script injection in a published action;
     # an environment variable is just a value the shell reads.
     - name: design-delta report --format sarif
+      id: report
       if: inputs.sarif == 'true'
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       env:
         SARIF_PATH: ${{ inputs.sarif-path }}
         CONFIG_PATH: ${{ inputs.config-path }}
@@ -68,18 +100,26 @@ runs:
           args+=(--config "$CONFIG_PATH")
         fi
         npx --yes design-delta "${args[@]}"
+        # A `uses:` step takes no working-directory, so the upload reads the
+        # file by its absolute path.
+        case "$SARIF_PATH" in
+        /*) sarif_file="$SARIF_PATH" ;;
+        *) sarif_file="$PWD/$SARIF_PATH" ;;
+        esac
+        echo "sarif-file=$sarif_file" >> "$GITHUB_OUTPUT"
 
     - name: Upload SARIF to code scanning
       id: upload-sarif
       if: inputs.sarif == 'true'
-      uses: github/codeql-action/upload-sarif@v3
+      uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3.39.7
       with:
-        sarif_file: ${{ inputs.sarif-path }}
+        sarif_file: ${{ steps.report.outputs.sarif-file }}
 
     - name: design-delta dock --check
       id: dock-check
       if: inputs.check-skills == 'true'
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       env:
         DOCK_DIR: ${{ inputs.dock-dir }}
       run: |
@@ -93,15 +133,24 @@ runs:
     # neither should hide the drift verdict, so one run shows every verdict,
     # and the failed step still fails the action. A failed SARIF report still
     # skips it, and a cancelled run never starts it.
+    #
+    # `verify --json` goes to a file the summary script reads: it writes the
+    # outputs, the job summary and the log's verdict, then exits with
+    # verify's own status, so the gate is the same one `verify` alone is.
     - name: design-delta verify
+      id: verify
       if: ${{ !cancelled() && (success() || steps.dock-check.outcome == 'failure' || steps.upload-sarif.outcome == 'failure') }}
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       env:
         FAIL_ON: ${{ inputs.fail-on }}
         CONFIG_PATH: ${{ inputs.config-path }}
       run: |
-        args=(verify --fail-on "$FAIL_ON")
+        args=(verify --json --fail-on "$FAIL_ON")
         if [ -n "$CONFIG_PATH" ]; then
           args+=(--config "$CONFIG_PATH")
         fi
-        npx --yes design-delta "${args[@]}"
+        result="$RUNNER_TEMP/design-delta-verify.json"
+        status=0
+        npx --yes design-delta "${args[@]}" > "$result" || status=$?
+        node "$GITHUB_ACTION_PATH/scripts/action/verify-summary.mjs" "$result" "$status"

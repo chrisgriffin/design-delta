@@ -29,7 +29,7 @@ cd "$REPO_ROOT"
 # The commands this script exercises. Kept in sync with action.yml by the
 # derivation checks immediately below, not by hand.
 REPORT_CMD=(report --format sarif --config design-delta.json --out drift-report.sarif)
-VERIFY_CMD=(verify --config design-delta.json --fail-on error)
+VERIFY_CMD=(verify --json --config design-delta.json --fail-on error)
 # A non-default --dir, so the check-skills step's `dock-dir` pass-through is
 # what is exercised, not the default it falls back to.
 DOCK_CMD=(dock --check --dir agent-config)
@@ -110,20 +110,52 @@ fi
 echo "OK    drift-report.sarif written"
 
 # A vacuous config loads no contract, so verify checked nothing and must say
-# so by failing (issue #130); `--allow-skipped` is the one way past it.
+# so by failing (issue #130); `--allow-skipped` is the one way past it. The
+# action hands verify's JSON to scripts/action/verify-summary.mjs (#154), so
+# that script runs here against the tarball's real payload, from the source
+# tree, as it runs from the action's own checkout.
+SUMMARY_SCRIPT="$REPO_ROOT/scripts/action/verify-summary.mjs"
 echo "==> design-delta ${VERIFY_CMD[*]} (action.yml's verify step)"
-if VERIFY_OUT="$(npx --yes design-delta "${VERIFY_CMD[@]}")"; then
+status=0
+npx --yes design-delta "${VERIFY_CMD[@]}" >verify.json || status=$?
+if [ "$status" -eq 0 ]; then
   echo "::error::verify exited 0 against a vacuous config that loads no contract" >&2
   exit 1
 fi
-if ! printf '%s\n' "$VERIFY_OUT" | grep -q "contracts not checked: no contract loaded"; then
+if ! grep -q '"reason": "no contract loaded' verify.json; then
   echo "::error::verify failed on a vacuous config without naming the missing contracts" >&2
-  printf '%s\n' "$VERIFY_OUT" >&2
+  cat verify.json >&2
   exit 1
 fi
 echo "OK    verify failed, naming that no contract loaded"
-if ! npx --yes design-delta "${VERIFY_CMD[@]}" --allow-skipped; then
+: >outputs
+: >summary
+if GITHUB_OUTPUT=outputs GITHUB_STEP_SUMMARY=summary node "$SUMMARY_SCRIPT" verify.json "$status" >/dev/null; then
+  echo "::error::verify-summary.mjs exited 0 on a failed verify" >&2
+  exit 1
+fi
+# Every output, from the tarball's real payload: a key verify --json does not
+# emit would otherwise reach $GITHUB_OUTPUT as `undefined` (#154).
+for output in error-count=0 warn-count=0 review-count=0 exempted-count=0 finding-count=0; do
+  if ! grep -qx "$output" outputs; then
+    echo "::error::verify-summary.mjs did not write \`$output\` from verify's payload" >&2
+    cat outputs summary >&2
+    exit 1
+  fi
+done
+if ! grep -q '^health-score=' outputs || grep -q 'undefined' outputs summary ||
+  ! grep -q 'design-delta verify: failed' summary; then
+  echo "::error::verify-summary.mjs wrote no outputs or summary from verify's payload" >&2
+  cat outputs summary >&2
+  exit 1
+fi
+echo "OK    verify-summary.mjs wrote the outputs and the summary, and kept the failure"
+if ! npx --yes design-delta "${VERIFY_CMD[@]}" --allow-skipped >verify.json; then
   echo "::error::verify --allow-skipped exited non-zero against a vacuous config" >&2
+  exit 1
+fi
+if ! node "$SUMMARY_SCRIPT" verify.json 0 >/dev/null; then
+  echo "::error::verify-summary.mjs failed a passing verify" >&2
   exit 1
 fi
 echo "OK    verify --allow-skipped passed"

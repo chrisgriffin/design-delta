@@ -202,7 +202,13 @@ export async function runVerify(cmdArgv, ctx) {
   }
 
   const findings = sortFindings(audit.findings)
-  const counts = countBySeverity(findings)
+  // `exempted` is the audit's own count, which its `--json` always carries:
+  // an exempted finding never reaches `audit.findings`, so counting
+  // severities cannot see it.
+  const counts = {
+    ...countBySeverity(findings),
+    exempted: audit.counts.exempted,
+  }
 
   // Severities `--fail-on <severity>` gates on: that severity and everything
   // worse than it (SEVERITIES is worst-first, so this is a prefix). "none"
