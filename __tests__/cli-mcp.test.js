@@ -17,21 +17,9 @@ import { contractApiView } from "../src/spec/contracts.mjs"
 import { buildFullRuleRegistry } from "../src/cli/rule-registry.mjs"
 import { createMcpServer, TOOLS, words } from "../src/cli/mcp-server.mjs"
 import { CONTRACT_SCHEMA_VERSION } from "../src/spec/contracts.mjs"
-import { createSyntheticProject } from "./helpers/synthetic-project.mjs"
+import { withSyntheticProject } from "./helpers/cli-capture.mjs"
 
 const PACKAGE_VERSION = JSON.parse(readFileSync("package.json", "utf8")).version
-
-async function withSyntheticProject(fn, overrides) {
-  const project = createSyntheticProject(overrides)
-  const originalCwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn(project)
-  } finally {
-    process.chdir(originalCwd)
-    project.cleanup()
-  }
-}
 
 function server(project) {
   return createMcpServer({

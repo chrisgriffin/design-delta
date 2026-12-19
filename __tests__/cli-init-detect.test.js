@@ -11,7 +11,7 @@
  * — a made-up token/component/prefix vocabulary, never a real project's.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -24,6 +24,8 @@ import {
   detectProject,
 } from "../src/cli/init-detect.mjs"
 
+import { writeUnder } from "./helpers/temp-dir.mjs"
+
 let root
 
 beforeEach(() => {
@@ -34,11 +36,7 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-function write(relPath, content) {
-  const abs = join(root, relPath)
-  mkdirSync(join(abs, ".."), { recursive: true })
-  writeFileSync(abs, content)
-}
+const write = (relPath, content) => writeUnder(root, relPath, content)
 
 // ---------------------------------------------------------------------------
 // detectTokensFile

@@ -34,6 +34,8 @@ import {
   runDock,
 } from "../src/cli/commands/dock.mjs"
 
+import { captureIo } from "./helpers/cli-capture.mjs"
+
 let root
 
 beforeEach(() => {
@@ -44,21 +46,8 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-function fakeIo() {
-  const out = []
-  const err = []
-  return {
-    io: {
-      stdout: { write: chunk => out.push(chunk) },
-      stderr: { write: chunk => err.push(chunk) },
-    },
-    out: () => out.join(""),
-    err: () => err.join(""),
-  }
-}
-
 function ctx(overrides = {}) {
-  const { io } = fakeIo()
+  const { io } = captureIo()
   return { globalOpts: {}, io, root, ...overrides }
 }
 
@@ -504,7 +493,7 @@ describe("the linked stub's generated-by guard", () => {
 
   it("the human output marks a skip and says why", () => {
     writeExistingStub("Our own house rules.\n")
-    const { io, out } = fakeIo()
+    const { io, stdout: out } = captureIo()
     expect(runDock([], { globalOpts: {}, io, root })).toBe(0)
     expect(out()).toContain(`SKIP   ${STUB_PATH}`)
     expect(out()).toContain("left untouched")
@@ -817,7 +806,7 @@ describe("#73 a packaged skill's description, however it is written", () => {
       "design-delta-docs":
         "---\nname: design-delta-docs\n---\n\ndescription: not this\n",
     })
-    const { io, err } = fakeIo()
+    const { io, stderr: err } = captureIo()
     expect(runDock([], ctx({ io, packageRoot: pkg }))).toBe(1)
     expect(err()).toContain("skills/design-delta-docs/SKILL.md")
   })
@@ -826,7 +815,7 @@ describe("#73 a packaged skill's description, however it is written", () => {
     writePackage({
       "design-delta-adopt": "---\nname: design-delta-adopt\n---\n\n# adopt\n",
     })
-    const { io, err } = fakeIo()
+    const { io, stderr: err } = captureIo()
     const code = runDock([], ctx({ io, packageRoot: pkg }))
     expect(code).toBe(1)
     expect(err()).toContain("skills/design-delta-adopt/SKILL.md")
@@ -866,7 +855,7 @@ describe("#160 dock's Markdown templates write each paragraph on one line", () =
   })
 
   it("every .md file dock writes has no paragraph broken across lines", () => {
-    const { io, out } = fakeIo()
+    const { io, stdout: out } = captureIo()
     expect(runDock(["--json"], ctx({ io }))).toBe(0)
     const written = JSON.parse(out())
       .files.map(file => file.path)

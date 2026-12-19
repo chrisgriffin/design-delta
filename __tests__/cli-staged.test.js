@@ -22,27 +22,34 @@ import { execFileSync } from "node:child_process"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { run } from "../src/cli/main.mjs"
 import {
   createSyntheticProject,
-  SYNTHETIC_FILE_KEYS,
   SYNTHETIC_PATHS,
 } from "./helpers/synthetic-project.mjs"
+import {
+  runMain as runCapture,
+  withSyntheticProject,
+} from "./helpers/cli-capture.mjs"
+import {
+  audit,
+  auditJson,
+  verify,
+  BADGE_SIZE_DRIFT,
+  orphanDesignOverrides,
+  ghostLayerDesignOverrides,
+  ruleIds,
+} from "./helpers/cli-audit.mjs"
+
+// A synthetic project that is also a git repository, so `--staged` has an
+// index to read.
+const withStagedProject = (fn, overrides) =>
+  withSyntheticProject(project => {
+    git(project.root, ["init", "-q"])
+    return fn(project)
+  }, overrides)
 
 const SKIP_REASON =
   "requires full-codebase visibility, incompatible with --staged"
-
-function fakeStream() {
-  const writes = []
-  return { stream: { write: chunk => writes.push(chunk) }, writes }
-}
-
-async function runCapture(argv) {
-  const { stream: stdout, writes: stdoutWrites } = fakeStream()
-  const { stream: stderr, writes: stderrWrites } = fakeStream()
-  const code = await run(argv, { stdout, stderr })
-  return { code, stdout: stdoutWrites.join(""), stderr: stderrWrites.join("") }
-}
 
 function git(root, args) {
   execFileSync("git", args, { cwd: root, stdio: "ignore" })
@@ -61,20 +68,13 @@ function stage(root, ...paths) {
  * `cli-audit.test.js`'s `withSyntheticProject` — `audit` resolves every path
  * against `process.cwd()`, so the cwd is restored even on failure.
  */
-async function withStagedProject(fn, overrides) {
-  const project = createSyntheticProject(overrides)
-  git(project.root, ["init", "-q"])
-  const originalCwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn(project)
-  } finally {
-    process.chdir(originalCwd)
-    project.cleanup()
-  }
-}
 
-const ruleIds = payload => payload.findings.map(finding => finding.ruleId)
+// The `--json` payloads of a `--staged` run and a full run of one project.
+async function stagedAndFull(project) {
+  const staged = (await auditJson(project, "--staged", "--json")).payload
+  const full = (await auditJson(project, "--json")).payload
+  return { staged, full }
+}
 
 const entityFor = (payload, ruleId) =>
   payload.findings
@@ -109,29 +109,13 @@ describe("audit --staged — what is in scope", () => {
       // contract declares a "lg" size the component does not ship).
       stage(project.root, `${SYNTHETIC_PATHS.componentsDir}/badge/badge.tsx`)
 
-      const { code, stdout } = await runCapture([
-        "audit",
-        "--staged",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
+      const { code, payload } = await auditJson(project, "--staged", "--json")
 
       expect(code).toBe(0)
-      const payload = JSON.parse(stdout)
       expect(payload.counts.components).toBe(1)
       expect(payload.findings).toHaveLength(1)
       expect(payload.findings[0]).toEqual(
-        expect.objectContaining({
-          ruleId: "components/enum-values-mismatch",
-          entity: "badge",
-          data: {
-            prop: "size",
-            added: [],
-            removed: ["lg"],
-            subject: { prop: "size" },
-          },
-        }),
+        expect.objectContaining(BADGE_SIZE_DRIFT),
       )
     })
   })
@@ -142,21 +126,7 @@ describe("audit --staged — what is in scope", () => {
       // must leave badge's finding out of the report entirely.
       stage(project.root, `${SYNTHETIC_PATHS.componentsDir}/field/field.tsx`)
 
-      const staged = JSON.parse(
-        (
-          await runCapture([
-            "audit",
-            "--staged",
-            "--json",
-            "--config",
-            project.configPath,
-          ])
-        ).stdout,
-      )
-      const full = JSON.parse(
-        (await runCapture(["audit", "--json", "--config", project.configPath]))
-          .stdout,
-      )
+      const { staged, full } = await stagedAndFull(project)
 
       // The control: without --staged, badge's drift IS reported.
       expect(entityFor(full, "components/enum-values-mismatch")).toEqual([
@@ -179,14 +149,12 @@ describe("audit --staged — what is in scope", () => {
         `${SYNTHETIC_PATHS.componentsDir}/field/field.styles.scss`,
       )
 
-      const { code, stdout } = await runCapture([
-        "audit",
+      const { code, stdout } = await audit(
+        project,
         "--staged",
         "--check",
         "--json",
-        "--config",
-        project.configPath,
-      ])
+      )
 
       const payload = JSON.parse(stdout)
       expect(payload.counts.tokens).toBe(3) // the whole token file, unscoped
@@ -202,17 +170,7 @@ describe("audit --staged — the rules it skips, and why", () => {
     await withStagedProject(async project => {
       stage(project.root, `${SYNTHETIC_PATHS.componentsDir}/badge/badge.tsx`)
 
-      const payload = JSON.parse(
-        (
-          await runCapture([
-            "audit",
-            "--staged",
-            "--json",
-            "--config",
-            project.configPath,
-          ])
-        ).stdout,
-      )
+      const payload = (await auditJson(project, "--staged", "--json")).payload
 
       // Exactly the state the rule fires on: two contracts loaded, one
       // component censused — field's contract now points at code this run
@@ -229,21 +187,7 @@ describe("audit --staged — the rules it skips, and why", () => {
       const orphan = writeOrphanComponent(project.root)
       stage(project.root, orphan)
 
-      const staged = JSON.parse(
-        (
-          await runCapture([
-            "audit",
-            "--staged",
-            "--json",
-            "--config",
-            project.configPath,
-          ])
-        ).stdout,
-      )
-      const full = JSON.parse(
-        (await runCapture(["audit", "--json", "--config", project.configPath]))
-          .stdout,
-      )
+      const { staged, full } = await stagedAndFull(project)
 
       // The control: the orphan IS reported when the whole tree is in scope.
       expect(entityFor(full, "coverage/uncontracted-component")).toEqual([
@@ -260,57 +204,22 @@ describe("audit --staged — the rules it skips, and why", () => {
   })
 
   it("skips coverage/design-only, which a full run reports (ADR-003 Phase 5.1)", async () => {
-    await withStagedProject(
-      async project => {
-        stage(project.root, `${SYNTHETIC_PATHS.componentsDir}/badge/badge.tsx`)
+    await withStagedProject(async project => {
+      stage(project.root, `${SYNTHETIC_PATHS.componentsDir}/badge/badge.tsx`)
 
-        const staged = JSON.parse(
-          (
-            await runCapture([
-              "audit",
-              "--staged",
-              "--components",
-              "--json",
-              "--config",
-              project.configPath,
-            ])
-          ).stdout,
-        )
-        const full = JSON.parse(
-          (
-            await runCapture([
-              "audit",
-              "--components",
-              "--json",
-              "--config",
-              project.configPath,
-            ])
-          ).stdout,
-        )
+      const staged = (
+        await auditJson(project, "--staged", "--components", "--json")
+      ).payload
+      const full = (await auditJson(project, "--components", "--json")).payload
 
-        // The control: a full (unstaged) run reports the orphan design
-        // component — a git diff never touches Figma, so `designCensus` is
-        // never staged-scoped either way.
-        expect(ruleIds(full)).toContain("coverage/design-only")
-        expect(ruleIds(staged)).not.toContain("coverage/design-only")
-        expect(staged.skipped["coverage/design-only"]).toBe(SKIP_REASON)
-        expect(staged.skipped["coverage/design-missing"]).toBe(SKIP_REASON)
-      },
-      {
-        design: { provider: "figma" },
-        designComponents: {
-          components: [
-            {
-              fileKey: SYNTHETIC_FILE_KEYS.components,
-              nodeId: "99:99",
-              name: "Orphan",
-              type: "COMPONENT",
-              treeHash: "orphan-v1",
-            },
-          ],
-        },
-      },
-    )
+      // The control: a full (unstaged) run reports the orphan design
+      // component — a git diff never touches Figma, so `designCensus` is
+      // never staged-scoped either way.
+      expect(ruleIds(full)).toContain("coverage/design-only")
+      expect(ruleIds(staged)).not.toContain("coverage/design-only")
+      expect(staged.skipped["coverage/design-only"]).toBe(SKIP_REASON)
+      expect(staged.skipped["coverage/design-missing"]).toBe(SKIP_REASON)
+    }, orphanDesignOverrides())
   })
 
   it("skips tokens/design-value-untracked, which a full run reports (ADR-003 Phase 5.3)", async () => {
@@ -318,29 +227,10 @@ describe("audit --staged — the rules it skips, and why", () => {
       async project => {
         stage(project.root, `${SYNTHETIC_PATHS.componentsDir}/badge/badge.tsx`)
 
-        const staged = JSON.parse(
-          (
-            await runCapture([
-              "audit",
-              "--staged",
-              "--tokens",
-              "--json",
-              "--config",
-              project.configPath,
-            ])
-          ).stdout,
-        )
-        const full = JSON.parse(
-          (
-            await runCapture([
-              "audit",
-              "--tokens",
-              "--json",
-              "--config",
-              project.configPath,
-            ])
-          ).stdout,
-        )
+        const staged = (
+          await auditJson(project, "--staged", "--tokens", "--json")
+        ).payload
+        const full = (await auditJson(project, "--tokens", "--json")).payload
 
         // The control: a full (unstaged) run reports the untracked design
         // value — a git diff never touches Figma, so `designTokenCensus` is
@@ -363,27 +253,7 @@ describe("audit --staged — the rules it skips, and why", () => {
       async project => {
         stage(project.root, `${SYNTHETIC_PATHS.componentsDir}/badge/badge.tsx`)
 
-        const staged = JSON.parse(
-          (
-            await runCapture([
-              "audit",
-              "--staged",
-              "--json",
-              "--config",
-              project.configPath,
-            ])
-          ).stdout,
-        )
-        const full = JSON.parse(
-          (
-            await runCapture([
-              "audit",
-              "--json",
-              "--config",
-              project.configPath,
-            ])
-          ).stdout,
-        )
+        const { staged, full } = await stagedAndFull(project)
 
         expect(entityFor(full, "coverage/stale-exemption")).toEqual([
           "no-such-component",
@@ -405,21 +275,7 @@ describe("audit --staged — the rules it skips, and why", () => {
     await withStagedProject(async project => {
       stage(project.root, `${SYNTHETIC_PATHS.componentsDir}/badge/badge.tsx`)
 
-      const staged = JSON.parse(
-        (
-          await runCapture([
-            "audit",
-            "--staged",
-            "--json",
-            "--config",
-            project.configPath,
-          ])
-        ).stdout,
-      )
-      const full = JSON.parse(
-        (await runCapture(["audit", "--json", "--config", project.configPath]))
-          .stdout,
-      )
+      const { staged, full } = await stagedAndFull(project)
 
       // The control: a FULL run reports exactly one genuinely unreferenced
       // token. Staging one component leaves the other two tokens' stylesheets
@@ -441,12 +297,7 @@ describe("audit --staged — the rules it skips, and why", () => {
     await withStagedProject(async project => {
       stage(project.root, `${SYNTHETIC_PATHS.componentsDir}/badge/badge.tsx`)
 
-      const { stdout } = await runCapture([
-        "audit",
-        "--staged",
-        "--config",
-        project.configPath,
-      ])
+      const { stdout } = await audit(project, "--staged")
 
       for (const ruleId of [
         "coverage/uncontracted-component",
@@ -465,63 +316,35 @@ describe("audit --staged — the rules it skips, and why", () => {
     // side's rule id too, so skipping it by id would silence the half that
     // IS staged-scoped. Same reasoning as `coverage/design-only` above —
     // neither the design census nor the contract list is staged-scoped.
-    await withStagedProject(
-      async project => {
-        stage(project.root, `${SYNTHETIC_PATHS.componentsDir}/badge/badge.tsx`)
+    await withStagedProject(async project => {
+      stage(project.root, `${SYNTHETIC_PATHS.componentsDir}/badge/badge.tsx`)
 
-        const auditAnatomy = async extra =>
-          JSON.parse(
-            (
-              await runCapture([
-                "audit",
-                ...extra,
-                "--anatomy",
-                "--json",
-                "--config",
-                project.configPath,
-              ])
-            ).stdout,
-          )
-        const staged = await auditAnatomy(["--staged"])
-        const full = await auditAnatomy([])
-
-        const designSide = payload =>
-          payload.findings.filter(f => f.side === "design")
-        expect(designSide(full).map(f => f.ruleId)).toContain(
-          "anatomy/node-unexpected",
+      const auditAnatomy = async extra =>
+        JSON.parse(
+          (
+            await runCapture([
+              "audit",
+              ...extra,
+              "--anatomy",
+              "--json",
+              "--config",
+              project.configPath,
+            ])
+          ).stdout,
         )
-        expect(designSide(staged)).toEqual([])
-        expect(staged.skipped.designAnatomy).toBe(SKIP_REASON)
-        // The CODE half is untouched by the design half's skip.
-        expect(staged.skipped.anatomy).toBeUndefined()
-      },
-      {
-        design: { provider: "figma" },
-        designComponents: {
-          components: [
-            {
-              fileKey: SYNTHETIC_FILE_KEYS.components,
-              nodeId: "10:20",
-              name: "Field",
-              type: "COMPONENT_SET",
-              treeHash: "field-layers-v1",
-              // A variant set's children are its variants (issue #658).
-              layers: {
-                name: "Field",
-                type: "container",
-                children: [
-                  {
-                    name: "tone=neutral",
-                    type: "container",
-                    children: [{ name: "Ghost", type: "text" }],
-                  },
-                ],
-              },
-            },
-          ],
-        },
-      },
-    )
+      const staged = await auditAnatomy(["--staged"])
+      const full = await auditAnatomy([])
+
+      const designSide = payload =>
+        payload.findings.filter(f => f.side === "design")
+      expect(designSide(full).map(f => f.ruleId)).toContain(
+        "anatomy/node-unexpected",
+      )
+      expect(designSide(staged)).toEqual([])
+      expect(staged.skipped.designAnatomy).toBe(SKIP_REASON)
+      // The CODE half is untouched by the design half's skip.
+      expect(staged.skipped.anatomy).toBeUndefined()
+    }, ghostLayerDesignOverrides())
   })
 })
 
@@ -529,14 +352,12 @@ describe("audit --staged — the edges", () => {
   it("an empty staged diff is a clean, empty scope — not an error, not a full run", async () => {
     await withStagedProject(async project => {
       // Nothing staged at all.
-      const { code, stdout, stderr } = await runCapture([
-        "audit",
+      const { code, stdout, stderr } = await audit(
+        project,
         "--staged",
         "--check",
         "--json",
-        "--config",
-        project.configPath,
-      ])
+      )
 
       expect(stderr).not.toContain("design-delta audit:")
       expect(code).toBe(0)
@@ -562,13 +383,7 @@ describe("audit --staged — the edges", () => {
     const originalCwd = process.cwd()
     process.chdir(project.root)
     try {
-      const { code, stderr } = await runCapture([
-        "audit",
-        "--staged",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
+      const { code, stderr } = await audit(project, "--staged", "--json")
       expect(code).toBe(1)
       expect(stderr).toContain("--staged: could not read the staged file list")
     } finally {
@@ -585,22 +400,11 @@ describe("verify --staged", () => {
       // Staging only the clean component must leave the gate green.
       stage(project.root, `${SYNTHETIC_PATHS.componentsDir}/field/field.tsx`)
 
-      const full = await runCapture([
-        "verify",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
+      const full = await verify(project, "--json")
       expect(full.code).toBe(1)
       expect(JSON.parse(full.stdout).ok).toBe(false)
 
-      const staged = await runCapture([
-        "verify",
-        "--staged",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
+      const staged = await verify(project, "--staged", "--json")
       expect(staged.code).toBe(0)
       expect(JSON.parse(staged.stdout).ok).toBe(true)
     })
@@ -610,13 +414,7 @@ describe("verify --staged", () => {
     await withStagedProject(async project => {
       stage(project.root, `${SYNTHETIC_PATHS.componentsDir}/badge/badge.tsx`)
 
-      const { code, stdout } = await runCapture([
-        "verify",
-        "--staged",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
+      const { code, stdout } = await verify(project, "--staged", "--json")
 
       expect(code).toBe(1)
       const payload = JSON.parse(stdout)
@@ -630,15 +428,7 @@ describe("verify --staged", () => {
       stage(project.root, `${SYNTHETIC_PATHS.componentsDir}/field/field.tsx`)
 
       const payload = JSON.parse(
-        (
-          await runCapture([
-            "verify",
-            "--staged",
-            "--json",
-            "--config",
-            project.configPath,
-          ])
-        ).stdout,
+        (await verify(project, "--staged", "--json")).stdout,
       )
 
       // Contract validity is the fixed point every other check compares
@@ -651,15 +441,13 @@ describe("verify --staged", () => {
     await withStagedProject(async project => {
       stage(project.root, `${SYNTHETIC_PATHS.componentsDir}/field/field.tsx`)
 
-      const { stdout } = await runCapture([
-        "verify",
+      const { stdout } = await verify(
+        project,
         "--staged",
         "--fail-on",
         "none",
         "--json",
-        "--config",
-        project.configPath,
-      ])
+      )
       const payload = JSON.parse(stdout)
       expect(payload.healthScore).toBeNull()
       expect(payload.healthScorePillars).toBeNull()
@@ -670,14 +458,12 @@ describe("verify --staged", () => {
     await withStagedProject(async project => {
       stage(project.root, `${SYNTHETIC_PATHS.componentsDir}/field/field.tsx`)
 
-      const { code, stderr } = await runCapture([
-        "verify",
+      const { code, stderr } = await verify(
+        project,
         "--staged",
         "--fail-below",
         "85",
-        "--config",
-        project.configPath,
-      ])
+      )
       expect(code).toBe(1)
       expect(stderr).toContain("--fail-below is not supported with --staged")
     })

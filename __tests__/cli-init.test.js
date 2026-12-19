@@ -8,14 +8,7 @@
  * as injected `ctx` fields for exactly this reason.
  */
 
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -27,6 +20,10 @@ import {
 } from "../src/cli/commands/dock.mjs"
 import { runInit } from "../src/cli/commands/init.mjs"
 
+import { captureIo } from "./helpers/cli-capture.mjs"
+
+import { writeUnder } from "./helpers/temp-dir.mjs"
+
 let root
 
 beforeEach(() => {
@@ -37,33 +34,16 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-function write(relPath, content) {
-  const abs = join(root, relPath)
-  mkdirSync(join(abs, ".."), { recursive: true })
-  writeFileSync(abs, content)
-}
+const write = (relPath, content) => writeUnder(root, relPath, content)
 
 function readConfig(relPath = "design-delta.json") {
   return JSON.parse(readFileSync(join(root, relPath), "utf8"))
 }
 
-function fakeIo() {
-  const out = []
-  const err = []
-  return {
-    io: {
-      stdout: { write: chunk => out.push(chunk) },
-      stderr: { write: chunk => err.push(chunk) },
-    },
-    out: () => out.join(""),
-    err: () => err.join(""),
-  }
-}
-
 // `isTTY: true` by default: the interactive cases stand in for a terminal,
 // which jest's own stdin is not (no terminal and no --yes exits 1, #147).
 function ctx(overrides = {}) {
-  const { io } = fakeIo()
+  const { io } = captureIo()
   return { globalOpts: {}, io, root, isTTY: true, ...overrides }
 }
 
@@ -119,7 +99,7 @@ describe("runInit --yes", () => {
   })
 
   it("prints the suggested npm scripts to stdout", async () => {
-    const { io, out } = fakeIo()
+    const { io, stdout: out } = captureIo()
     await runInit(["--yes"], { globalOpts: {}, io, root })
     expect(out()).toContain('"drift:audit": "design-delta audit"')
     expect(out()).toContain('"drift:lint": "design-delta lint"')
@@ -169,14 +149,7 @@ describe("runInit — the linked skill stub", () => {
   })
 
   it("interactive init writes it too", async () => {
-    const { prompts } = scriptedPrompts([
-      "tokens.json",
-      "components",
-      "components",
-      "--",
-      "",
-      "none",
-    ])
+    const { prompts } = scriptedPrompts(answersThrough("none"))
     const code = await runInit([], ctx({ prompts }))
     expect(code).toBe(0)
     expect(existsSync(join(root, ".claude/skills/design-delta/SKILL.md"))).toBe(
@@ -190,8 +163,7 @@ describe("runInit — the linked skill stub", () => {
     const hand = "---\nname: design-delta\n---\n\nOur own house rules.\n"
     write(".claude/skills/design-delta/SKILL.md", hand)
 
-    const { io, out } = fakeIo()
-    const code = await runInit(["--yes"], { globalOpts: {}, io, root })
+    const { code, out } = await initYes()
     expect(code).toBe(0)
     expect(
       readFileSync(join(root, ".claude/skills/design-delta/SKILL.md"), "utf8"),
@@ -206,8 +178,7 @@ describe("runInit — the linked skill stub", () => {
     const path = `.claude/skills/${name}/SKILL.md`
 
     it("is written, linking to the packaged skill, and reported", async () => {
-      const { io, out } = fakeIo()
-      const code = await runInit(["--yes"], { globalOpts: {}, io, root })
+      const { code, out } = await initYes()
       expect(code).toBe(0)
       expect(readFileSync(join(root, path), "utf8")).toContain(
         `node_modules/design-delta/skills/${name}/SKILL.md`,
@@ -218,8 +189,7 @@ describe("runInit — the linked skill stub", () => {
     it("is left untouched when the consumer owns a file at that path", async () => {
       const hand = `---\nname: ${name}\n---\n\nOur own procedure.\n`
       write(path, hand)
-      const { io, out } = fakeIo()
-      const code = await runInit(["--yes"], { globalOpts: {}, io, root })
+      const { code, out } = await initYes()
       expect(code).toBe(0)
       expect(readFileSync(join(root, path), "utf8")).toBe(hand)
       expect(out()).toContain(`skipped ${path}`)
@@ -328,6 +298,24 @@ describe("runInit --yes — update flow against an existing config", () => {
 // Interactive path — a scripted fake `@clack/prompts`.
 // ---------------------------------------------------------------------------
 
+// Every prompt answered with its plain default, the last (the design
+// provider) with `last`.
+const answersThrough = last => [
+  "tokens.json",
+  "components",
+  "components",
+  "--",
+  "",
+  last,
+]
+
+// `init --yes` with no terminal flag set, and what it printed.
+async function initYes() {
+  const { io, stdout } = captureIo()
+  const code = await runInit(["--yes"], { globalOpts: {}, io, root })
+  return { code, out: stdout }
+}
+
 function scriptedPrompts(answers) {
   const calls = []
   let i = 0
@@ -372,14 +360,7 @@ describe("runInit — interactive", () => {
 
   it("#147 prefills current-or-detected as each prompt's shown initialValue", async () => {
     write("tokens.json", JSON.stringify({ color: { $value: "#000" } }))
-    const { prompts, calls } = scriptedPrompts([
-      "tokens.json",
-      "components",
-      "components",
-      "--",
-      "",
-      "none",
-    ])
+    const { prompts, calls } = scriptedPrompts(answersThrough("none"))
     await runInit([], ctx({ prompts }))
     expect(calls[0].initialValue).toBe("tokens.json") // detected
     expect(calls[0].defaultValue).toBeUndefined() // never a hidden value
@@ -412,14 +393,7 @@ describe("runInit — interactive", () => {
   })
 
   it("writes no design block when 'none' is picked", async () => {
-    const { prompts } = scriptedPrompts([
-      "tokens.json",
-      "components",
-      "components",
-      "--",
-      "",
-      "none",
-    ])
+    const { prompts } = scriptedPrompts(answersThrough("none"))
     await runInit([], ctx({ prompts }))
     expect(readConfig().design).toBeUndefined()
   })
@@ -429,14 +403,7 @@ describe("runInit — interactive", () => {
       "design-delta.json",
       JSON.stringify({ design: { provider: "figma" } }),
     )
-    const { prompts, calls } = scriptedPrompts([
-      "tokens.json",
-      "components",
-      "components",
-      "--",
-      "",
-      "figma",
-    ])
+    const { prompts, calls } = scriptedPrompts(answersThrough("figma"))
     await runInit([], ctx({ prompts }))
     const selectCall = calls[calls.length - 1]
     expect(selectCall.initialValue).toBe("figma")
@@ -453,14 +420,7 @@ describe("runInit — interactive", () => {
       "design-delta.json",
       JSON.stringify({ design: { provider: "figma" } }),
     )
-    const { prompts } = scriptedPrompts([
-      "tokens.json",
-      "components",
-      "components",
-      "--",
-      "",
-      "none",
-    ])
+    const { prompts } = scriptedPrompts(answersThrough("none"))
     await runInit([], ctx({ prompts }))
     expect(readConfig().design).toBeUndefined()
   })
@@ -473,14 +433,7 @@ describe("runInit — interactive", () => {
   })
 
   it("cancelling on the LAST prompt still writes nothing — all-or-nothing", async () => {
-    const { prompts } = scriptedPrompts([
-      "tokens.json",
-      "components",
-      "components",
-      "--",
-      "",
-      "CANCEL",
-    ])
+    const { prompts } = scriptedPrompts(answersThrough("CANCEL"))
     const code = await runInit([], ctx({ prompts }))
     expect(code).toBe(1)
     expect(() => readConfig()).toThrow()
@@ -493,7 +446,7 @@ describe("runInit — interactive", () => {
 
 describe("runInit — flag errors", () => {
   it("rejects an unknown flag rather than running with defaults", async () => {
-    const { io, err } = fakeIo()
+    const { io, stderr: err } = captureIo()
     const code = await runInit(["--bogus"], { globalOpts: {}, io, root })
     expect(code).toBe(1)
     expect(err()).toMatch(/bogus/)
