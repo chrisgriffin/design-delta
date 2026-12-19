@@ -9,19 +9,7 @@
 
 import { runVerify } from "../src/cli/commands/verify.mjs"
 import { createSyntheticProject } from "./helpers/synthetic-project.mjs"
-
-function capture() {
-  const out = []
-  const err = []
-  return {
-    io: {
-      stdout: { write: c => (out.push(c), true) },
-      stderr: { write: c => (err.push(c), true) },
-    },
-    stdout: () => out.join(""),
-    stderr: () => err.join(""),
-  }
-}
+import { captureIo as capture } from "./helpers/cli-capture.mjs"
 
 async function verifyIn(project, argv = []) {
   const cap = capture()

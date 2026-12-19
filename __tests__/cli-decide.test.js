@@ -18,53 +18,51 @@ import { runAudit } from "../src/cli/commands/audit.mjs"
 import { runDecide, saveAnswers } from "../src/cli/commands/decide.mjs"
 import { EMPTY_DECISIONS_FILE, buildDecisions } from "../src/core/decisions.mjs"
 import { createSyntheticProject } from "./helpers/synthetic-project.mjs"
+import { captureIo, inProject } from "./helpers/cli-capture.mjs"
 
-function streams() {
-  const out = []
-  const err = []
-  return {
-    io: {
-      stdout: { write: c => (out.push(c), true) },
-      stderr: { write: c => (err.push(c), true) },
-    },
-    out: () => out.join(""),
-    err: () => err.join(""),
+// Starts `decide --port 0` and waits for the local URL it prints.
+async function serve(project, s) {
+  const running = runDecide(["--port", "0"], {
+    io: s.io,
+    globalOpts: { config: project.configPath },
+  })
+  let url
+  for (let i = 0; i < 200 && !url; i++) {
+    url = s.stdout().match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0]
+    if (!url) await new Promise(r => setTimeout(r, 25))
   }
-}
-
-async function inProject(project, fn) {
-  const cwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn()
-  } finally {
-    process.chdir(cwd)
-  }
+  return { running, url }
 }
 
 async function decide(project, argv) {
-  const s = streams()
+  const s = captureIo()
   const code = await inProject(project, () =>
     runDecide(argv, { io: s.io, globalOpts: { config: project.configPath } }),
   )
-  return { code, stdout: s.out(), stderr: s.err() }
+  return { code, stdout: s.stdout(), stderr: s.stderr() }
 }
 
 async function auditJson(project) {
-  const s = streams()
+  const s = captureIo()
   await inProject(project, () =>
     runAudit(["--json"], {
       io: s.io,
       globalOpts: { config: project.configPath },
     }),
   )
-  return JSON.parse(s.out())
+  return JSON.parse(s.stdout())
 }
 
 const readConfig = project =>
   JSON.parse(readFileSync(project.configPath, "utf8"))
 const decisionsPath = project =>
   join(project.root, project.config.paths.decisionsFile)
+
+// The decision for the synthetic project's one unreferenced token.
+const unreferencedToken = async project =>
+  (await decisionsOf(project)).decisions.find(
+    d => d.ruleId === "tokens/token-unreferenced",
+  )
 
 async function decisionsOf(project) {
   const { code, stdout } = await decide(project, ["--json"])
@@ -110,8 +108,7 @@ describe("design-delta decide", () => {
   })
 
   it("--apply writes an accept as an exemption, and the next audit lists it as decided", async () => {
-    const { decisions } = await decisionsOf(project)
-    const target = decisions.find(d => d.ruleId === "tokens/token-unreferenced")
+    const target = await unreferencedToken(project)
     const { code, stderr } = await decide(project, [
       "--apply",
       writeAnswers(project, [
@@ -141,8 +138,7 @@ describe("design-delta decide", () => {
   })
 
   it("--apply records a change answer in the decisions file, and drops it once its findings are gone", async () => {
-    const { decisions } = await decisionsOf(project)
-    const target = decisions.find(d => d.ruleId === "tokens/token-unreferenced")
+    const target = await unreferencedToken(project)
     expect(
       (
         await decide(project, [
@@ -187,8 +183,7 @@ describe("design-delta decide", () => {
   })
 
   it("removes done entries on a run that saves nothing, and never on --json", async () => {
-    const { decisions } = await decisionsOf(project)
-    const target = decisions.find(d => d.ruleId === "tokens/token-unreferenced")
+    const target = await unreferencedToken(project)
     const gone = {
       id: "000000000000",
       ruleId: target.ruleId,
@@ -301,22 +296,10 @@ describe("design-delta decide", () => {
   })
 
   it("serves on 127.0.0.1 only, refuses a post without the token, and exits 0 after a valid save", async () => {
-    const { decisions } = await decisionsOf(project)
-    const target = decisions.find(d => d.ruleId === "tokens/token-unreferenced")
-    const s = streams()
-    const cwd = process.cwd()
-    process.chdir(project.root)
-    let running
-    try {
-      running = runDecide(["--port", "0"], {
-        io: s.io,
-        globalOpts: { config: project.configPath },
-      })
-      let url
-      for (let i = 0; i < 200 && !url; i++) {
-        url = s.out().match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0]
-        if (!url) await new Promise(r => setTimeout(r, 25))
-      }
+    const target = await unreferencedToken(project)
+    const s = captureIo()
+    await inProject(project, async () => {
+      const { running, url } = await serve(project, s)
       expect(url).toBeTruthy()
 
       const page = await fetch(url)
@@ -345,31 +328,17 @@ describe("design-delta decide", () => {
       expect(saved.status).toBe(200)
       expect((await saved.json()).written).toHaveLength(1)
       expect(await running).toBe(0)
-    } finally {
-      process.chdir(cwd)
-    }
+    })
     expect(
       readConfig(project).exemptions["tokens/token-unreferenced"][0],
     ).toMatchObject({ decision: "waived", reason: "not this release" })
   })
 
   it("refuses a served save when the config changed on disk while the page was open", async () => {
-    const { decisions } = await decisionsOf(project)
-    const target = decisions.find(d => d.ruleId === "tokens/token-unreferenced")
-    const s = streams()
-    const cwd = process.cwd()
-    process.chdir(project.root)
-    let running
-    try {
-      running = runDecide(["--port", "0"], {
-        io: s.io,
-        globalOpts: { config: project.configPath },
-      })
-      let url
-      for (let i = 0; i < 200 && !url; i++) {
-        url = s.out().match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0]
-        if (!url) await new Promise(r => setTimeout(r, 25))
-      }
+    const target = await unreferencedToken(project)
+    const s = captureIo()
+    await inProject(project, async () => {
+      const { running, url } = await serve(project, s)
       const token = (await (await fetch(url)).text()).match(
         /"token":"([0-9a-f]+)"/,
       )[1]
@@ -400,9 +369,7 @@ describe("design-delta decide", () => {
       writeFileSync(project.configPath, original)
       expect((await save()).status).toBe(200)
       expect(await running).toBe(0)
-    } finally {
-      process.chdir(cwd)
-    }
+    })
   })
 
   it("rejects --port that is not a port", async () => {
@@ -453,23 +420,14 @@ describe("design-delta decide: the paths that write nothing", () => {
 
   it("stopped with SIGINT, returns 130 and leaves the project untouched", async () => {
     const configBefore = readFileSync(project.configPath, "utf8")
-    const s = streams()
-    const cwd = process.cwd()
-    process.chdir(project.root)
-    try {
-      const running = runDecide(["--port", "0"], {
-        io: s.io,
-        globalOpts: { config: project.configPath },
-      })
-      for (let i = 0; i < 200 && !/http:\/\/127/.test(s.out()); i++)
-        await new Promise(r => setTimeout(r, 25))
-      expect(s.out()).toMatch(/http:\/\/127\.0\.0\.1:\d+\//)
+    const s = captureIo()
+    await inProject(project, async () => {
+      const { running, url } = await serve(project, s)
+      expect(url).toBeTruthy()
       process.emit("SIGINT")
       expect(await running).toBe(130)
-    } finally {
-      process.chdir(cwd)
-    }
-    expect(s.err()).toContain("no answers written")
+    })
+    expect(s.stderr()).toContain("no answers written")
     expect(readFileSync(project.configPath, "utf8")).toBe(configBefore)
     expect(existsSync(decisionsPath(project))).toBe(false)
   })

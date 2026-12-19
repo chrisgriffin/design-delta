@@ -23,16 +23,23 @@ const audit = (project, ...flags) =>
 let project
 afterEach(() => project?.cleanup())
 
+// The `--json` payloads of an unscoped audit and one scoped to `badge`, from
+// the same fresh synthetic project.
+async function fullAndScopedToBadge() {
+  project = createSyntheticProject()
+  const full = JSON.parse((await audit(project, "--json")).stdout)
+  const scoped = JSON.parse(
+    (await audit(project, "--json", "--contract", "badge")).stdout,
+  )
+  return { full, scoped }
+}
+
 const belongsTo = id => finding =>
   finding.entity === id || finding.entity.startsWith(`${id}.`)
 
 describe("design-delta audit --contract <id>", () => {
   it("--json holds exactly the findings the unscoped run reports for that contract", async () => {
-    project = createSyntheticProject()
-    const full = JSON.parse((await audit(project, "--json")).stdout)
-    const scoped = JSON.parse(
-      (await audit(project, "--json", "--contract", "badge")).stdout,
-    )
+    const { full, scoped } = await fullAndScopedToBadge()
 
     const expected = full.findings.filter(belongsTo("badge"))
     expect(expected.length).toBeGreaterThan(0)
@@ -47,11 +54,7 @@ describe("design-delta audit --contract <id>", () => {
   })
 
   it("changes nothing the audit computes", async () => {
-    project = createSyntheticProject()
-    const full = JSON.parse((await audit(project, "--json")).stdout)
-    const scoped = JSON.parse(
-      (await audit(project, "--json", "--contract", "badge")).stdout,
-    )
+    const { full, scoped } = await fullAndScopedToBadge()
 
     const { findings: _f, exempted: _e, ...fullCensus } = full.counts
     const { findings: _sf, exempted: _se, ...scopedCensus } = scoped.counts

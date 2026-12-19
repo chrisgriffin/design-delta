@@ -25,42 +25,43 @@ export function fakeStream() {
   }
 }
 
-function streams() {
+// An `io` pair to hand a subcommand, with what each stream has received so
+// far: `stdout()` and `stderr()` can be read while the command still runs.
+export function captureIo() {
   const out = fakeStream()
   const err = fakeStream()
   return {
     io: { stdout: out.stream, stderr: err.stream },
-    result: code => ({
-      code,
-      stdout: out.writes.join(""),
-      stderr: err.writes.join(""),
-    }),
+    stdout: () => out.writes.join(""),
+    stderr: () => err.writes.join(""),
   }
 }
 
 // `main.mjs`'s `run` for a subcommand that finishes synchronously.
 export function runMainSync(argv) {
-  const { io, result } = streams()
-  return result(run(argv, io))
+  const { io, stdout, stderr } = captureIo()
+  const code = run(argv, io)
+  return { code, stdout: stdout(), stderr: stderr() }
 }
 
 // `main.mjs`'s `run`, the whole path a consumer takes: global flags,
 // dispatch, the subcommand's own flags and the exit code.
 export async function runMain(argv) {
-  const { io, result } = streams()
-  return result(await run(argv, io))
+  const { io, stdout, stderr } = captureIo()
+  const code = await run(argv, io)
+  return { code, stdout: stdout(), stderr: stderr() }
 }
 
 // One subcommand's own `run*` export, called with `--config` as the global
 // option and no event bus.
 export async function runCommand(command, cmdArgv, { config } = {}) {
-  const { io, result } = streams()
+  const { io, stdout, stderr } = captureIo()
   const code = await command(cmdArgv, {
     globalOpts: { config },
     io,
     bus: undefined,
   })
-  return result(code)
+  return { code, stdout: stdout(), stderr: stderr() }
 }
 
 // Runs `fn` with the working directory set to `project.root`, restoring the
