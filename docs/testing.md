@@ -19,7 +19,7 @@ mirrors code says what the code says.
   then `npm test`. Run it before pushing.
 - `npm run checks` — the fast checks chain. Its steps are listed once, in
   `package.json`'s `checks` script, run cheapest-first so the first failure
-  stops it; CI's `checks` job runs this script and nothing else, so a step
+  stops it; CI's `build` job runs this script and nothing else, so a step
   added there is a step CI runs.
 - `npm test` — the whole Jest suite. The script sets
   `NODE_OPTIONS=--experimental-vm-modules`, which is what lets Jest's VM load

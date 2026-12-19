@@ -9,14 +9,14 @@ import { diffRulesets, requiredContexts } from "../scripts/ci/check-ruleset.mjs"
 const BOTH = {
   id: 1,
   name: "Require CI + Evaluator to pass",
-  contexts: ["checks / ci", "test_22 / ci", "Evaluator"],
+  contexts: ["build / ci", "Evaluator"],
 }
 const MAIN = {
   id: 2,
   name: "Require CI to pass (main)",
-  contexts: ["checks / ci", "test_22 / ci"],
+  contexts: ["build / ci"],
 }
-const PINNED = ["checks / ci", "test_22 / ci", "Evaluator"]
+const PINNED = ["build / ci", "Evaluator"]
 
 describe("diffRulesets", () => {
   it("agrees when every required context is pinned and every pinned one required — a subset ruleset is not a disagreement", () => {
@@ -45,11 +45,10 @@ describe("diffRulesets", () => {
   })
 
   it("reports both directions at once", () => {
-    const live = { ...MAIN, contexts: ["checks / ci", "test_24 / ci"] }
+    const live = { ...MAIN, contexts: ["test_24 / ci", "Evaluator"] }
     expect(diffRulesets(PINNED, [live])).toEqual([
       { context: "test_24 / ci", direction: "unpinned", rulesets: [live] },
-      { context: "test_22 / ci", direction: "stale", rulesets: [live] },
-      { context: "Evaluator", direction: "stale", rulesets: [live] },
+      { context: "build / ci", direction: "stale", rulesets: [live] },
     ])
   })
 })
@@ -64,14 +63,14 @@ describe("requiredContexts", () => {
             type: "required_status_checks",
             parameters: {
               required_status_checks: [
-                { context: "checks / ci" },
+                { context: "build / ci" },
                 { context: "Evaluator", integration_id: 15368 },
               ],
             },
           },
         ],
       }),
-    ).toEqual(["checks / ci", "Evaluator"])
+    ).toEqual(["build / ci", "Evaluator"])
   })
 
   it("returns nothing for a ruleset with no required-checks rule", () => {

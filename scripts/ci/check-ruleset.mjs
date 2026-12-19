@@ -13,7 +13,7 @@
  * each disagreement: a context some ruleset requires that the record does not
  * pin, and a pinned context no ruleset requires any more. Exits 1 on any,
  * 0 when they agree. Needs `GH_TOKEN` or `GITHUB_TOKEN`; deliberately not a
- * `checks` job command — see docs/ci.md.
+ * `build` job command — see docs/ci.md.
  */
 
 import { spawnSync } from "child_process"

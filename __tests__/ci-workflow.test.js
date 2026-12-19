@@ -33,6 +33,7 @@ import {
   OTHER_REQUIRED_CHECKS,
   PUSH_ONLY,
   REQUIRED_CHECKS,
+  UNREQUIRED_PR_JOBS,
 } from "../scripts/ci/required-checks.mjs"
 
 const CI = readFileSync(
@@ -61,14 +62,32 @@ describe("ci.yml reports every check the live ruleset requires, with no mirror o
     expect(JOBS.length).toBeGreaterThan(0)
   })
 
-  it("has exactly one job per required check plus the push-only matrix — no mirror job, no orphan", () => {
-    // Both directions: a job with no ruleset entry burns minutes for a check
-    // nothing gates on, and a ruleset entry with no job blocks every PR
-    // forever. Equality is what catches the second one.
+  it("has exactly one job per required check plus the recorded unrequired PR jobs and push-only matrix — no mirror job, no orphan", () => {
+    // Both directions: a job the record does not name is one nobody decided
+    // about, and a ruleset entry with no job blocks every PR forever.
+    // Equality is what catches the second one.
     expect(JOBS.map(j => j.id).sort()).toEqual(
-      [...REQUIRED_CHECKS.map(c => c.split(" / ")[0]), ...PUSH_ONLY].sort(),
+      [
+        ...REQUIRED_CHECKS.map(c => c.split(" / ")[0]),
+        ...UNREQUIRED_PR_JOBS,
+        ...PUSH_ONLY,
+      ].sort(),
     )
   })
+
+  it("#185 requires exactly `build / ci` from ci.yml — the name the fleet's shared ruleset requires in every repo", () => {
+    expect(REQUIRED_CHECKS).toEqual(["build / ci"])
+  })
+
+  for (const id of UNREQUIRED_PR_JOBS) {
+    it(`\`${id}\` runs on every PR, and no ruleset requires it by name (#185)`, () => {
+      const job = JOBS.find(j => j.id === id)
+      expect(job).toBeDefined()
+      expect(job.body).not.toMatch(/^ {4}if:/m)
+      expect(REQUIRED_CHECKS).not.toContain(`${id} / ci`)
+      expect(PUSH_ONLY).not.toContain(id)
+    })
+  }
 
   for (const id of PUSH_ONLY) {
     it(`\`${id}\` runs on push only — never on a PR, where its skipped call would report nothing`, () => {
@@ -147,12 +166,12 @@ describe("ci.yml reports every check the live ruleset requires, with no mirror o
     }
   })
 
-  it("#10 the `checks` job runs `npm run checks` — package.json is the one home of the chain", () => {
+  it("#10 the `build` job runs `npm run checks` — package.json is the one home of the chain", () => {
     // The chain used to be written out here, in CLAUDE.md and in
     // docs/testing.md, and the lint step went missing from all three with
     // nothing noticing (#10). A step added to the `checks` script is now a
     // step CI runs, so this `run:` must stay exactly the script call.
-    const job = JOBS.find(j => j.id === "checks")
+    const job = JOBS.find(j => j.id === "build")
     expect(job).toBeDefined()
     expect(job.body).toMatch(/^ {6}run: npm run checks$/m)
     expect(PKG.scripts.checks).toEqual(expect.any(String))

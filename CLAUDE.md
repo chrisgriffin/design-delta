@@ -12,7 +12,7 @@ The fleet rules (spec, branch, commit, PR, and how a CI stub on [chrisgriffin/wo
 **`npm run verify`** (`npm run checks`, then `npm test`), then
 `npx --yes knip@6.46.1`; run both before opening a PR. In CI:
 
-- `checks` — `npm run checks`, the chain `package.json` holds once, plus the
+- `build` — `npm run checks`, the chain `package.json` holds once, plus the
   `CLAUDE.md` budget and Knip (`knip: true`)
 - `test_22` — `npm test` on Node 22 (`test_24` and `test_26` run it again on a
   push to `main` or a manual run, never on a PR)
@@ -65,7 +65,7 @@ Stack and standards:
 - **Two docs are generated, never hand-edited**: `docs/config-reference.md`
   (from `schema/config.schema.json`) and `docs/rules.md` (from the rule
   registries). Add a rule, or reword its `description`, and re-run
-  `node scripts/generate-rules-reference.mjs` — the `checks` CI job fails on a
+  `node scripts/generate-rules-reference.mjs` — the `build` CI job fails on a
   stale copy.
 - `.prettierignore` carves out only what `docs/testing.md` lists — never a
   source file.
