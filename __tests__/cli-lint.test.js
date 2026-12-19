@@ -19,11 +19,12 @@ import { join } from "node:path"
 
 import { run } from "../src/cli/main.mjs"
 import { createSyntheticProject } from "./helpers/synthetic-project.mjs"
+import { fakeStream, inProject, runMain } from "./helpers/cli-capture.mjs"
 
-function fakeStream() {
-  const writes = []
-  return { stream: { write: chunk => writes.push(chunk) }, writes }
-}
+const lintCapture = (project, extraArgv = []) =>
+  inProject(project, () =>
+    runMain(["--config", project.configPath, "lint", ...extraArgv]),
+  )
 
 async function lintJson(project, extraArgv = []) {
   const { stream: stdout, writes: outWrites } = fakeStream()
@@ -48,21 +49,6 @@ async function lintJson(project, extraArgv = []) {
 // A raw, non-JSON-parsing capture — for the validation-failure paths below,
 // where nothing is ever written to stdout and `lintJson`'s JSON.parse would
 // throw on the empty string before the assertion ever ran.
-async function lintCapture(project, extraArgv = []) {
-  const { stream: stdout, writes: outWrites } = fakeStream()
-  const { stream: stderr, writes: errWrites } = fakeStream()
-  const cwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    const code = await run(
-      ["--config", project.configPath, "lint", ...extraArgv],
-      { stdout, stderr },
-    )
-    return { code, stdout: outWrites.join(""), stderr: errWrites.join("") }
-  } finally {
-    process.chdir(cwd)
-  }
-}
 
 // The fixture's default tokens are `acme.color.{fg,bg,danger}` — governing
 // `acme.color` with all three leaves in the set means the rule RUNS and

@@ -21,10 +21,14 @@ import { mkdirSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { runQuery } from "../src/cli/commands/query.mjs"
+import { SYNTHETIC_CONVENTIONS } from "./helpers/synthetic-project.mjs"
 import {
-  createSyntheticProject,
-  SYNTHETIC_CONVENTIONS,
-} from "./helpers/synthetic-project.mjs"
+  runCommand,
+  withSyntheticProject as withProject,
+} from "./helpers/cli-capture.mjs"
+
+const runCapture = (argv, opts) => runCommand(runQuery, argv, opts)
+const withSyntheticProject = (overrides, fn) => withProject(fn, overrides)
 
 // `acme.color.bg` is `#fafafa` in the synthetic token file and censuses to
 // the CSS-output value `#fafafa`; `acme.color.fg` is `#111111` and censuses
@@ -63,36 +67,9 @@ function tokenOnlyComponents() {
   ]
 }
 
-function fakeStream() {
-  const writes = []
-  return { stream: { write: chunk => writes.push(chunk) }, writes }
-}
-
-async function runCapture(cmdArgv, { config } = {}) {
-  const { stream: stdout, writes: stdoutWrites } = fakeStream()
-  const { stream: stderr, writes: stderrWrites } = fakeStream()
-  const code = await runQuery(cmdArgv, {
-    globalOpts: { config },
-    io: { stdout, stderr },
-    bus: undefined,
-  })
-  return { code, stdout: stdoutWrites.join(""), stderr: stderrWrites.join("") }
-}
-
 // Awaited, like `cli-impact.test.js`'s equivalent: `runQuery` awaits
 // `censusTokens`, and an un-awaited `fn` would let `cleanup()` delete the
 // project out from under that still-pending read.
-async function withSyntheticProject(overrides, fn) {
-  const project = createSyntheticProject(overrides)
-  const originalCwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn(project)
-  } finally {
-    process.chdir(originalCwd)
-    project.cleanup()
-  }
-}
 
 describe("design-delta query raw-values — the listing", () => {
   it("lists every literal with its file, selector, property and token match", async () => {

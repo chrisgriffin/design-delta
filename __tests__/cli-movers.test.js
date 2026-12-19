@@ -16,6 +16,13 @@ import {
   createSyntheticProject,
   SYNTHETIC_PATHS,
 } from "./helpers/synthetic-project.mjs"
+import {
+  runCommand as runCapture,
+  withSyntheticProject as withProject,
+} from "./helpers/cli-capture.mjs"
+
+const withSyntheticProject = (fn, overrides = {}) =>
+  withProject(fn, { components: customComponents(), ...overrides })
 
 function customComponents() {
   const dir = `${SYNTHETIC_PATHS.componentsDir}/button`
@@ -34,39 +41,8 @@ function customComponents() {
   ]
 }
 
-function fakeStream() {
-  const writes = []
-  return { stream: { write: chunk => writes.push(chunk) }, writes }
-}
-
-async function runCapture(run, cmdArgv, { config } = {}) {
-  const { stream: stdout, writes: stdoutWrites } = fakeStream()
-  const { stream: stderr, writes: stderrWrites } = fakeStream()
-  const code = await run(cmdArgv, {
-    globalOpts: { config },
-    io: { stdout, stderr },
-    bus: undefined,
-  })
-  return { code, stdout: stdoutWrites.join(""), stderr: stderrWrites.join("") }
-}
-
 const snapshotCapture = (...args) => runCapture(runSnapshot, ...args)
 const moversCapture = (...args) => runCapture(runMovers, ...args)
-
-async function withSyntheticProject(fn, overrides = {}) {
-  const project = createSyntheticProject({
-    components: customComponents(),
-    ...overrides,
-  })
-  const originalCwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn(project)
-  } finally {
-    process.chdir(originalCwd)
-    project.cleanup()
-  }
-}
 
 describe("design-delta movers", () => {
   it("prints a clear message and exits 0 when no state.json exists yet", async () => {

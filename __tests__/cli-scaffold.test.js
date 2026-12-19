@@ -16,10 +16,18 @@ import {
   CONTRACT_SCHEMA_VERSION,
   loadContracts,
 } from "../src/spec/contracts.mjs"
+import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
 import {
-  createSyntheticProject,
-  SYNTHETIC_PATHS,
-} from "./helpers/synthetic-project.mjs"
+  runCommand,
+  withSyntheticProject as withProject,
+} from "./helpers/cli-capture.mjs"
+
+const runCapture = (argv, opts) => runCommand(runScaffold, argv, opts)
+const withSyntheticProject = (components, fn, overrides = {}) =>
+  withProject(fn, {
+    ...overrides,
+    components: components ?? customComponents(),
+  })
 
 // A real, typed component — every scalar kind the classifier maps
 // (boolean/number/string/function), plus destructuring defaults, so the
@@ -192,41 +200,11 @@ function customComponents(extra = []) {
   ]
 }
 
-function fakeStream() {
-  const writes = []
-  return { stream: { write: chunk => writes.push(chunk) }, writes }
-}
-
-async function runCapture(cmdArgv, { config } = {}) {
-  const { stream: stdout, writes: stdoutWrites } = fakeStream()
-  const { stream: stderr, writes: stderrWrites } = fakeStream()
-  const code = await runScaffold(cmdArgv, {
-    globalOpts: { config },
-    io: { stdout, stderr },
-    bus: undefined,
-  })
-  return { code, stdout: stdoutWrites.join(""), stderr: stderrWrites.join("") }
-}
-
 // `runScaffold` is async (issue #261 — it censuses `tokens.json` before
 // drafting), so `fn` may return a pending promise: awaiting it INSIDE `try`
 // is load-bearing, not style — a bare `return fn(project)` would let
 // `finally`'s `project.cleanup()` delete the fixture while `fn`'s own
 // `await`ed work was still reading it.
-async function withSyntheticProject(components, fn, overrides = {}) {
-  const project = createSyntheticProject({
-    ...overrides,
-    components: components ?? customComponents(),
-  })
-  const originalCwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn(project)
-  } finally {
-    process.chdir(originalCwd)
-    project.cleanup()
-  }
-}
 
 describe("design-delta scaffold — happy path", () => {
   it("drafts a valid contract from the props census", async () => {

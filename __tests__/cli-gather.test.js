@@ -7,35 +7,11 @@
  * MCP call.
  */
 
-import { run } from "../src/cli/main.mjs"
+import { SYNTHETIC_FILE_KEYS } from "./helpers/synthetic-project.mjs"
 import {
-  createSyntheticProject,
-  SYNTHETIC_FILE_KEYS,
-} from "./helpers/synthetic-project.mjs"
-
-function fakeStream() {
-  const writes = []
-  return { stream: { write: chunk => writes.push(chunk) }, writes }
-}
-
-async function runCapture(argv) {
-  const { stream: stdout, writes: stdoutWrites } = fakeStream()
-  const { stream: stderr, writes: stderrWrites } = fakeStream()
-  const code = await run(argv, { stdout, stderr })
-  return { code, stdout: stdoutWrites.join(""), stderr: stderrWrites.join("") }
-}
-
-async function withSyntheticProject(fn, overrides) {
-  const project = createSyntheticProject(overrides)
-  const originalCwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn(project)
-  } finally {
-    process.chdir(originalCwd)
-    project.cleanup()
-  }
-}
+  runMain as runCapture,
+  withSyntheticProject,
+} from "./helpers/cli-capture.mjs"
 
 describe("design-delta gather", () => {
   it("fails with a stated reason when design.provider is unconfigured", async () => {

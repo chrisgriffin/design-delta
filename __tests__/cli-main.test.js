@@ -24,7 +24,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { isMain, parseFlags } from "../src/cli/flags.mjs"
-import { buildHelp, run, SUBCOMMANDS } from "../src/cli/main.mjs"
+import { buildHelp, SUBCOMMANDS } from "../src/cli/main.mjs"
+import {
+  fakeStream,
+  runMainSync as runCapture,
+} from "./helpers/cli-capture.mjs"
 
 const REPO_ROOT = process.cwd()
 const CLI_PATH = join(REPO_ROOT, "src", "cli", "main.mjs")
@@ -33,25 +37,6 @@ const PACKAGE_VERSION = JSON.parse(
 ).version
 
 /** A minimal writable-stream stand-in that just records what was written. */
-function fakeStream() {
-  const writes = []
-  return {
-    stream: {
-      write(chunk) {
-        writes.push(chunk)
-        return true
-      },
-    },
-    writes,
-  }
-}
-
-function runCapture(argv) {
-  const { stream: stdout, writes: stdoutWrites } = fakeStream()
-  const { stream: stderr, writes: stderrWrites } = fakeStream()
-  const code = run(argv, { stdout, stderr })
-  return { code, stdout: stdoutWrites.join(""), stderr: stderrWrites.join("") }
-}
 
 // ---------------------------------------------------------------------------
 // The subcommand table

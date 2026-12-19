@@ -22,27 +22,26 @@ import { execFileSync } from "node:child_process"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { run } from "../src/cli/main.mjs"
 import {
   createSyntheticProject,
   SYNTHETIC_FILE_KEYS,
   SYNTHETIC_PATHS,
 } from "./helpers/synthetic-project.mjs"
+import {
+  runMain as runCapture,
+  withSyntheticProject,
+} from "./helpers/cli-capture.mjs"
+
+// A synthetic project that is also a git repository, so `--staged` has an
+// index to read.
+const withStagedProject = (fn, overrides) =>
+  withSyntheticProject(project => {
+    git(project.root, ["init", "-q"])
+    return fn(project)
+  }, overrides)
 
 const SKIP_REASON =
   "requires full-codebase visibility, incompatible with --staged"
-
-function fakeStream() {
-  const writes = []
-  return { stream: { write: chunk => writes.push(chunk) }, writes }
-}
-
-async function runCapture(argv) {
-  const { stream: stdout, writes: stdoutWrites } = fakeStream()
-  const { stream: stderr, writes: stderrWrites } = fakeStream()
-  const code = await run(argv, { stdout, stderr })
-  return { code, stdout: stdoutWrites.join(""), stderr: stderrWrites.join("") }
-}
 
 function git(root, args) {
   execFileSync("git", args, { cwd: root, stdio: "ignore" })
@@ -61,18 +60,6 @@ function stage(root, ...paths) {
  * `cli-audit.test.js`'s `withSyntheticProject` — `audit` resolves every path
  * against `process.cwd()`, so the cwd is restored even on failure.
  */
-async function withStagedProject(fn, overrides) {
-  const project = createSyntheticProject(overrides)
-  git(project.root, ["init", "-q"])
-  const originalCwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn(project)
-  } finally {
-    process.chdir(originalCwd)
-    project.cleanup()
-  }
-}
 
 const ruleIds = payload => payload.findings.map(finding => finding.ruleId)
 

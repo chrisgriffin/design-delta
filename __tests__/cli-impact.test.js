@@ -12,10 +12,14 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { runImpact } from "../src/cli/commands/impact.mjs"
+import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
 import {
-  createSyntheticProject,
-  SYNTHETIC_PATHS,
-} from "./helpers/synthetic-project.mjs"
+  runCommand,
+  withSyntheticProject as withProject,
+} from "./helpers/cli-capture.mjs"
+
+const runCapture = (argv, opts) => runCommand(runImpact, argv, opts)
+const withSyntheticProject = (overrides, fn) => withProject(fn, overrides)
 
 // A "Button" imported by a "Toolbar" — the component-usage half needs one
 // file another file actually imports, which the default field/badge fixture
@@ -63,37 +67,10 @@ function dynamicImportComponents() {
   ]
 }
 
-function fakeStream() {
-  const writes = []
-  return { stream: { write: chunk => writes.push(chunk) }, writes }
-}
-
-async function runCapture(cmdArgv, { config } = {}) {
-  const { stream: stdout, writes: stdoutWrites } = fakeStream()
-  const { stream: stderr, writes: stderrWrites } = fakeStream()
-  const code = await runImpact(cmdArgv, {
-    globalOpts: { config },
-    io: { stdout, stderr },
-    bus: undefined,
-  })
-  return { code, stdout: stdoutWrites.join(""), stderr: stderrWrites.join("") }
-}
-
 // async + awaited `fn(project)` matters here (unlike `cli-movers.test.js`'s
 // sync equivalent): `runImpact`'s token branch awaits `censusTokens`, and an
 // un-awaited `fn` would let `finally`'s `cleanup()` delete the project
 // directory out from under that still-pending read.
-async function withSyntheticProject(overrides, fn) {
-  const project = createSyntheticProject(overrides)
-  const originalCwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn(project)
-  } finally {
-    process.chdir(originalCwd)
-    project.cleanup()
-  }
-}
 
 describe("design-delta impact — component entity", () => {
   it("lists the file(s) that import a used component", async () => {

@@ -9,32 +9,10 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { run } from "../src/cli/main.mjs"
-import { createSyntheticProject } from "./helpers/synthetic-project.mjs"
-
-function fakeStream() {
-  const writes = []
-  return { stream: { write: chunk => writes.push(chunk) }, writes }
-}
-
-async function runCapture(argv) {
-  const { stream: stdout, writes: stdoutWrites } = fakeStream()
-  const { stream: stderr, writes: stderrWrites } = fakeStream()
-  const code = await run(argv, { stdout, stderr })
-  return { code, stdout: stdoutWrites.join(""), stderr: stderrWrites.join("") }
-}
-
-async function withSyntheticProject(fn, overrides) {
-  const project = createSyntheticProject(overrides)
-  const originalCwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn(project)
-  } finally {
-    process.chdir(originalCwd)
-    project.cleanup()
-  }
-}
+import {
+  runMain as runCapture,
+  withSyntheticProject,
+} from "./helpers/cli-capture.mjs"
 
 const RAW_ENVELOPE = {
   provider: "figma",

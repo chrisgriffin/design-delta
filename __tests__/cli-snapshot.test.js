@@ -21,6 +21,14 @@ import {
   createSyntheticProject,
   SYNTHETIC_PATHS,
 } from "./helpers/synthetic-project.mjs"
+import {
+  runCommand,
+  withSyntheticProject as withProject,
+} from "./helpers/cli-capture.mjs"
+
+const runCapture = (argv, opts) => runCommand(runSnapshot, argv, opts)
+const withSyntheticProject = (fn, overrides = {}) =>
+  withProject(fn, { components: customComponents(), ...overrides })
 
 function customComponents() {
   const dir = `${SYNTHETIC_PATHS.componentsDir}/button`
@@ -48,37 +56,6 @@ function customComponents() {
       },
     },
   ]
-}
-
-function fakeStream() {
-  const writes = []
-  return { stream: { write: chunk => writes.push(chunk) }, writes }
-}
-
-async function runCapture(cmdArgv, { config } = {}) {
-  const { stream: stdout, writes: stdoutWrites } = fakeStream()
-  const { stream: stderr, writes: stderrWrites } = fakeStream()
-  const code = await runSnapshot(cmdArgv, {
-    globalOpts: { config },
-    io: { stdout, stderr },
-    bus: undefined,
-  })
-  return { code, stdout: stdoutWrites.join(""), stderr: stderrWrites.join("") }
-}
-
-async function withSyntheticProject(fn, overrides = {}) {
-  const project = createSyntheticProject({
-    components: customComponents(),
-    ...overrides,
-  })
-  const originalCwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn(project)
-  } finally {
-    process.chdir(originalCwd)
-    project.cleanup()
-  }
 }
 
 function readState(project) {

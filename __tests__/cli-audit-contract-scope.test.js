@@ -12,29 +12,13 @@
 import { readFileSync, writeFileSync } from "node:fs"
 
 import { contractScope } from "../src/cli/commands/audit.mjs"
-import { run } from "../src/cli/main.mjs"
 import { createSyntheticProject } from "./helpers/synthetic-project.mjs"
+import { inProject, runMain } from "./helpers/cli-capture.mjs"
 
-function fakeStream() {
-  const writes = []
-  return { stream: { write: chunk => writes.push(chunk) }, writes }
-}
-
-async function audit(project, ...flags) {
-  const { stream: stdout, writes: out } = fakeStream()
-  const { stream: stderr, writes: err } = fakeStream()
-  const originalCwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    const code = await run(
-      ["audit", ...flags, "--config", project.configPath],
-      { stdout, stderr },
-    )
-    return { code, stdout: out.join(""), stderr: err.join("") }
-  } finally {
-    process.chdir(originalCwd)
-  }
-}
+const audit = (project, ...flags) =>
+  inProject(project, () =>
+    runMain(["audit", ...flags, "--config", project.configPath]),
+  )
 
 let project
 afterEach(() => project?.cleanup())
