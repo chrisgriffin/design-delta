@@ -189,6 +189,16 @@ describe("ci.yml reports every check the live ruleset requires, with no mirror o
     expect(CI).not.toMatch(/^ *run:.*npm run verify/m)
   })
 
+  it("#188 a pull request runs the copied-code check in the `build` job alone", () => {
+    // The callee runs jscpd on a pull request unless a job passes
+    // `jscpd: false`; two PR jobs would scan and report each copy twice.
+    const onPullRequest = JOBS.filter(j => !PUSH_ONLY.includes(j.id))
+    const scanning = onPullRequest.filter(
+      j => !/^ {6}jscpd: false$/m.test(j.body),
+    )
+    expect(scanning.map(j => j.id)).toEqual(["build"])
+  })
+
   it("the pull_request trigger fires on ready_for_review", () => {
     // The reusable workflow skips drafts. Without ready_for_review in the
     // trigger types, marking a draft PR ready never re-fires this workflow —

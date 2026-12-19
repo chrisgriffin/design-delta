@@ -59,6 +59,9 @@ jobs:
     with:
       node_version: "22"
       run: npm test
+      # The copied-code check runs in `build` alone, or a PR reports each
+      # copy twice (#188).
+      jscpd: false
 
   # Push to main only: the 24/26 matrix has never differed from 22 here, and
   # a skipped `uses:` job emits NO check-run, so neither name is in a

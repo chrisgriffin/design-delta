@@ -32,6 +32,10 @@ would bill it twice on every PR. `__tests__/ci-workflow.test.js` pins both:
 the `build` job's `run:` is the script call, and a PR runs the suite in
 exactly one job.
 
+The shared workflow also runs the copied-code check (jscpd) on a pull
+request unless a job passes `jscpd: false`. `test_22` passes it, so the check
+runs in `build` alone and reports each copy once (#188); the same test pins it.
+
 ## Thin stubs
 
 Every job `uses:` the shared `_reusable-node-ci.yml`, hosted in the public
