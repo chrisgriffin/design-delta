@@ -24,27 +24,11 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT"
 
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-
-echo "==> Packing the package as the release would"
-npm pack --pack-destination "$WORK" >/dev/null
-TARBALL="$(find "$WORK" -maxdepth 1 -name '*.tgz' -print -quit)"
-if [ -z "$TARBALL" ]; then
-  echo "::error::npm pack produced no tarball" >&2
-  exit 1
-fi
-echo "    $(basename "$TARBALL")"
-
-echo "==> Installing the tarball into a throwaway consumer project"
-mkdir -p "$WORK/consumer"
-cd "$WORK/consumer"
-# A bare private project — no registry auth, mirroring a consumer that has
-# already resolved design-delta and is installing it for real.
-cat > package.json <<'JSON'
-{ "name": "design-delta-package-check", "private": true, "type": "module" }
-JSON
-npm install "$TARBALL" --no-audit --no-fund --loglevel=error
+# A bare private consumer project — no registry auth, mirroring a consumer
+# that has already resolved design-delta and is installing it for real.
+# shellcheck source=scripts/ci/pack-install.sh
+source "$REPO_ROOT/scripts/ci/pack-install.sh"
+pack_and_install design-delta-package-check
 
 PKG_DIR="node_modules/design-delta"
 if [ ! -d "$PKG_DIR" ]; then

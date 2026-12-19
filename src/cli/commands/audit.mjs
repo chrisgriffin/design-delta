@@ -215,7 +215,7 @@ import {
   runDesignAnatomyCheck,
 } from "../../modules/anatomy.mjs"
 import { componentTitles } from "../component-titles.mjs"
-import { parseFlags } from "../flags.mjs"
+import { parseCommandFlags } from "../flags.mjs"
 import { stagedFileScope } from "../staged.mjs"
 import { parseJson } from "../../core/text.mjs"
 
@@ -429,13 +429,8 @@ function renderJson(result) {
  */
 export async function runAudit(cmdArgv, ctx) {
   const { io, globalOpts = {}, bus } = ctx
-  const { opts, errors } = parseFlags(cmdArgv, FLAG_SPEC)
-
-  if (errors.length > 0) {
-    for (const error of errors)
-      io.stderr.write(`design-delta audit: ${error}\n`)
-    return 1
-  }
+  const opts = parseCommandFlags("audit", cmdArgv, FLAG_SPEC, io.stderr)
+  if (!opts) return 1
 
   const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {

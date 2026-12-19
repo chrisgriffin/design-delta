@@ -39,7 +39,7 @@ import { resolveRunConfig } from "../../core/config.mjs"
 import { toPosixRelative } from "../../core/paths.mjs"
 import { censusTokens, findStyleFiles } from "../../sources/code.mjs"
 import { censusStyles } from "../../sources/styles.mjs"
-import { parseFlags } from "../flags.mjs"
+import { parseCommandFlags } from "../flags.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = { boolean: ["--json"], value: [], positional: true }
@@ -154,13 +154,8 @@ function renderText(result) {
  */
 export async function runQuery(cmdArgv, ctx) {
   const { io, globalOpts = {}, bus } = ctx
-  const { opts, errors } = parseFlags(cmdArgv, FLAG_SPEC)
-
-  if (errors.length > 0) {
-    for (const error of errors)
-      io.stderr.write(`design-delta query: ${error}\n`)
-    return 1
-  }
+  const opts = parseCommandFlags("query", cmdArgv, FLAG_SPEC, io.stderr)
+  if (!opts) return 1
 
   if (opts.positional.length !== 1) {
     io.stderr.write(

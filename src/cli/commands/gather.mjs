@@ -49,7 +49,7 @@ import { resolveConfig, resolveRunConfig } from "../../core/config.mjs"
 import { toPosixRelative } from "../../core/paths.mjs"
 import { loadContracts } from "../../spec/contracts.mjs"
 import { loadProvider } from "../../providers/index.mjs"
-import { parseFlags } from "../flags.mjs"
+import { parseCommandFlags } from "../flags.mjs"
 import { parseJson } from "../../core/text.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
@@ -65,13 +65,8 @@ export const FLAG_SPEC = { boolean: ["--tokens", "--bindings"], value: [] }
  */
 export async function runGather(cmdArgv, ctx) {
   const { io, globalOpts = {}, bus } = ctx
-  const { opts, errors } = parseFlags(cmdArgv, FLAG_SPEC)
-
-  if (errors.length > 0) {
-    for (const error of errors)
-      io.stderr.write(`design-delta gather: ${error}\n`)
-    return 1
-  }
+  const opts = parseCommandFlags("gather", cmdArgv, FLAG_SPEC, io.stderr)
+  if (!opts) return 1
 
   const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {

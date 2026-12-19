@@ -8,12 +8,10 @@
  * that module's own `resolveTypeScript` directly (a sibling import WITHIN
  * `sources/`, which the layering rule below allows), since "try to require a
  * module by name, return `null` instead of throwing" has no room for a
- * second, divergent implementation to be worth avoiding. `compilerOptions`,
- * by contrast, is a SMALL, DELIBERATE duplicate of `extract.mjs`'s own copy:
- * a config object this small is cheaper to repeat
- * than to import, and this module's compiler needs (source-only, no type
- * resolution beyond finding JSX children) never has to stay in lockstep with
- * `extract.mjs`'s own (which resolves types for prop classification).
+ * second, divergent implementation to be worth avoiding. `compilerOptions`
+ * comes from there too, called without a project root: this module reads
+ * source only (no type resolution beyond finding JSX children), so it takes
+ * the shared lenient settings without `extract.mjs`'s tsconfig path aliases.
  *
  * `sources/` may import `core/` (+ own siblings) and NOTHING else internal
  * (`__tests__/layering.test.js` enforces this) — never `spec/`, `modules/`.
@@ -168,7 +166,7 @@
 import { existsSync } from "node:fs"
 
 import { domAttributeName, elementNamespace } from "./dom-attributes.mjs"
-import { resolveTypeScript } from "./extract.mjs"
+import { compilerOptions, resolveTypeScript } from "./extract.mjs"
 import { componentMissMessage, findComponent } from "./find.mjs"
 import { decodeJsxEntities } from "./jsx-entities.mjs"
 import { toPosixRelative } from "../../core/paths.mjs"
@@ -215,23 +213,6 @@ export const CENSUS_NODE_KINDS = Object.freeze([
   "unknown",
   "unresolved",
 ])
-
-function compilerOptions(ts) {
-  return {
-    allowJs: false,
-    checkJs: false,
-    jsx: ts.JsxEmit.ReactJSX,
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.CommonJS,
-    moduleResolution:
-      ts.ModuleResolutionKind.Node10 ?? ts.ModuleResolutionKind.NodeJs,
-    esModuleInterop: true,
-    skipLibCheck: true,
-    noEmit: true,
-    strict: false,
-    strictNullChecks: false,
-  }
-}
 
 // ---------------------------------------------------------------------------
 // 1. The component function comes from `find.mjs`, the finder this reader

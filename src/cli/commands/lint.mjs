@@ -59,7 +59,7 @@ import { loadProvider } from "../../providers/index.mjs"
 import { readDesignSnapshot } from "./audit.mjs"
 import { censusTokenLint, censusTokens } from "../../sources/code.mjs"
 import { buildFullRuleRegistry } from "../rule-registry.mjs"
-import { parseFlags } from "../flags.mjs"
+import { parseCommandFlags } from "../flags.mjs"
 
 // `--rule` is SINGLE-VALUED: the shared `parseFlags` has no repeatable-flag
 // support, so a second `--rule` would silently overwrite the first. v1's linter
@@ -74,12 +74,8 @@ export const FLAG_SPEC = {
 
 export async function runLint(cmdArgv, ctx) {
   const { io, globalOpts = {}, bus } = ctx
-  const { opts, errors } = parseFlags(cmdArgv, FLAG_SPEC)
-
-  if (errors.length > 0) {
-    for (const error of errors) io.stderr.write(`design-delta lint: ${error}\n`)
-    return 1
-  }
+  const opts = parseCommandFlags("lint", cmdArgv, FLAG_SPEC, io.stderr)
+  if (!opts) return 1
 
   const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {

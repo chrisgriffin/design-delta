@@ -214,6 +214,19 @@ export function compareEntities(a, b) {
   return 0
 }
 
+/**
+ * A copy of `items` in natural `id` order (`compareEntities`), the order every
+ * check walks its contracts and tokens in. A missing list is an empty one;
+ * the input is never mutated.
+ *
+ * @template {{id: string}} T
+ * @param {T[]|undefined|null} items
+ * @returns {T[]}
+ */
+export function sortById(items) {
+  return [...(items || [])].sort((a, b) => compareEntities(a.id, b.id))
+}
+
 const compareRuleId = (a, b) =>
   a.ruleId < b.ruleId ? -1 : a.ruleId > b.ruleId ? 1 : 0
 
