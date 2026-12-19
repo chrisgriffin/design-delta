@@ -46,9 +46,11 @@ old bare check name alive.
 `build / ci`, plus `Evaluator`, the commit status the PR review gate sets:
 the same pair the fleet's shared ruleset requires in every repo, which is why
 the fast-checks job is named `build` (#185; it was `checks`, and `test_22`'s check
-was required too). `test_22` still runs on every PR and the fleet's gate counts
-it like any other check, but no ruleset requires it by name;
-`UNREQUIRED_PR_JOBS` in the record says so. A `uses:` job skipped by its `if:`
+was required too). `test_22` still runs on every PR, but no ruleset requires it
+by name, and the fleet's gate counts only a ruleset's required checks once it
+names any, so a red `test_22` no longer blocks a merge on its own: a failing
+suite shows on the PR and is the reviewer's to catch. `UNREQUIRED_PR_JOBS` in
+the record says so. A `uses:` job skipped by its `if:`
 emits no check-run at all, so the push-only `test_24` and `test_26` can never
 be required without blocking every PR.
 

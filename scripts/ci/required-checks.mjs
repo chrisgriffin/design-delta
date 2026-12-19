@@ -8,9 +8,8 @@
  */
 
 // The required_status_checks contexts ci.yml reports on both design-delta
-// rulesets. Each is
-// `<job id> / ci` — `ci` because that is _reusable-node-ci.yml's own internal
-// job id over in chrisgriffin/workflows.
+// rulesets. Each is `<job id> / ci` — `ci` because that is
+// _reusable-node-ci.yml's own internal job id over in chrisgriffin/workflows.
 //
 // #327 REDUCED THIS FROM SEVEN TO FOUR. `action`, `format`, `package` and
 // `schema` were four separate jobs doing 66 seconds of work between them, and
@@ -31,8 +30,9 @@
 export const REQUIRED_CHECKS = ["build / ci"]
 
 // Jobs that run on every PR but that no ruleset requires by name. `test_22`
-// is the PR's one run of the suite; the fleet's gate counts it like any
-// other check on the PR, so dropping it from the ruleset loses no coverage.
+// is the PR's one run of the suite. The fleet's gate counts only the
+// ruleset's required checks once it names any, so a red `test_22` no longer
+// blocks a merge on its own: dropping it from the ruleset does lose that.
 // Listed so the job-id equality assertion still accounts for every job.
 export const UNREQUIRED_PR_JOBS = ["test_22"]
 

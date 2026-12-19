@@ -65,7 +65,7 @@ Stack and standards:
 - **Two docs are generated, never hand-edited**: `docs/config-reference.md`
   (from `schema/config.schema.json`) and `docs/rules.md` (from the rule
   registries). Add a rule, or reword its `description`, and re-run
-  `node scripts/generate-rules-reference.mjs` — the `checks` CI job fails on a
+  `node scripts/generate-rules-reference.mjs` — the `build` CI job fails on a
   stale copy.
 - `.prettierignore` carves out only what `docs/testing.md` lists — never a
   source file.
