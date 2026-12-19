@@ -3,7 +3,6 @@
  * config reference. Driven with synthetic schemas so every shape the walker
  * handles is pinned, plus the real CLI's `--check` against the committed doc.
  */
-import { jest } from "@jest/globals"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -12,7 +11,7 @@ import {
   loadProviderOptions,
   renderConfigReference,
 } from "../scripts/generate-config-reference.mjs"
-import { runAsMain } from "./helpers/cov-scripts-run-as-main.mjs"
+import { expectCheckPasses } from "./helpers/cov-scripts-run-as-main.mjs"
 
 const SCRIPT = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -273,14 +272,6 @@ describe("loadProviderOptions", () => {
 
 describe("CLI", () => {
   it("--check passes against the committed docs/config-reference.md", async () => {
-    const log = jest.spyOn(console, "log").mockImplementation(() => {})
-    try {
-      expect(await runAsMain(SCRIPT, ["--check"])).toBe(0)
-      expect(log).toHaveBeenCalledWith(
-        "OK    docs/config-reference.md is current",
-      )
-    } finally {
-      log.mockRestore()
-    }
+    await expectCheckPasses(SCRIPT, "OK    docs/config-reference.md is current")
   })
 })

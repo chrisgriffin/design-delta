@@ -2,12 +2,11 @@
  * scripts/write-or-check.mjs — the write-or-`--check` tail both doc
  * generators share. Driven against a temp file, never a committed doc.
  */
-import { jest } from "@jest/globals"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { writeOrCheck } from "../scripts/write-or-check.mjs"
+import { useScriptSandbox } from "./helpers/script-sandbox.mjs"
 
 const LABELS = {
   doc: "docs/example.md",
@@ -15,43 +14,31 @@ const LABELS = {
   script: "scripts/generate-example.mjs",
 }
 
-let dir
-let log
-let error
-beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "write-or-check-"))
-  log = jest.spyOn(console, "log").mockImplementation(() => {})
-  error = jest.spyOn(console, "error").mockImplementation(() => {})
-})
-afterEach(() => {
-  log.mockRestore()
-  error.mockRestore()
-  rmSync(dir, { recursive: true, force: true })
-})
+const sandbox = useScriptSandbox("write-or-check-")
 
 describe("writeOrCheck", () => {
   it("writes the rendered doc without --check and returns 0", () => {
-    const outPath = join(dir, "out.md")
+    const outPath = join(sandbox.dir, "out.md")
     expect(writeOrCheck(["node", "x"], "# Doc\n", { outPath, ...LABELS })).toBe(
       0,
     )
     expect(readFileSync(outPath, "utf8")).toBe("# Doc\n")
-    expect(log).toHaveBeenCalledWith(`Wrote ${outPath}`)
+    expect(sandbox.log).toHaveBeenCalledWith(`Wrote ${outPath}`)
   })
 
   it("passes --check when the committed doc matches exactly", () => {
-    const outPath = join(dir, "out.md")
+    const outPath = join(sandbox.dir, "out.md")
     writeFileSync(outPath, "# Doc\n")
     expect(writeOrCheck(["--check"], "# Doc\n", { outPath, ...LABELS })).toBe(0)
-    expect(log).toHaveBeenCalledWith("OK    docs/example.md is current")
-    expect(error).not.toHaveBeenCalled()
+    expect(sandbox.log).toHaveBeenCalledWith("OK    docs/example.md is current")
+    expect(sandbox.error).not.toHaveBeenCalled()
   })
 
   it("fails --check on a differing doc, naming the source and the regenerate command, and writes nothing", () => {
-    const outPath = join(dir, "out.md")
+    const outPath = join(sandbox.dir, "out.md")
     writeFileSync(outPath, "# Old\n")
     expect(writeOrCheck(["--check"], "# New\n", { outPath, ...LABELS })).toBe(1)
-    expect(error).toHaveBeenCalledWith(
+    expect(sandbox.error).toHaveBeenCalledWith(
       "FAIL  docs/example.md is stale relative to the example source.\n" +
         "      Run: node scripts/generate-example.mjs",
     )
@@ -59,8 +46,8 @@ describe("writeOrCheck", () => {
   })
 
   it("fails --check when the doc does not exist", () => {
-    const outPath = join(dir, "missing.md")
+    const outPath = join(sandbox.dir, "missing.md")
     expect(writeOrCheck(["--check"], "# New\n", { outPath, ...LABELS })).toBe(1)
-    expect(error).toHaveBeenCalledTimes(1)
+    expect(sandbox.error).toHaveBeenCalledTimes(1)
   })
 })

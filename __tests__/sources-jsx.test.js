@@ -13,9 +13,25 @@ import {
   extractJsxComponent,
   extractJsxComponents,
 } from "../src/sources/react/jsx.mjs"
+import {
+  expectTypeScriptMissing,
+  MISSING_TS_MODULE,
+} from "./helpers/typescript-missing.mjs"
 
 const FIXTURES = join(process.cwd(), "__tests__", "fixtures", "jsx")
 const f = name => join(FIXTURES, name)
+
+// A component that resolves with its root's children list withheld: the root
+// is still the `tag` element, flagged so an empty list never reads as "renders
+// nothing".
+function expectChildrenWithheld(component, tag) {
+  expect(component.resolvable).toBe(true)
+  expect(component.root).toMatchObject({
+    kind: "element",
+    tag,
+    childrenResolved: false,
+  })
+}
 
 // ---------------------------------------------------------------------------
 // The resolvable cases — a single, unambiguous static tree.
@@ -166,13 +182,8 @@ describe("extractJsxComponent — decline reasons (never a guessed structure)", 
     // variable region resolve, and the withheld list is reported.
     const { ok, component } = extractJsxComponent(f("conditional.tsx"))
     expect(ok).toBe(true)
-    expect(component.resolvable).toBe(true)
+    expectChildrenWithheld(component, "div")
     expect(component.partial).toBe(true)
-    expect(component.root).toMatchObject({
-      kind: "element",
-      tag: "div",
-      childrenResolved: false,
-    })
     expect(component.root.children).toEqual([])
     expect(component.unresolvedAt).toEqual(["root children"])
   })
@@ -188,13 +199,8 @@ describe("extractJsxComponent — decline reasons (never a guessed structure)", 
     // The `<ul>` itself is still asserted, which is what a contract most often
     // declares about a list.
     const { component } = extractJsxComponent(f("mapped-list.tsx"))
-    expect(component.resolvable).toBe(true)
+    expectChildrenWithheld(component, "ul")
     expect(component.partial).toBe(true)
-    expect(component.root).toMatchObject({
-      kind: "element",
-      tag: "ul",
-      childrenResolved: false,
-    })
     expect(component.unresolvedAt).toEqual(["root children"])
   })
 
@@ -222,12 +228,7 @@ describe("extractJsxComponent — decline reasons (never a guessed structure)", 
     // and exactly the invented structure the variable-count path exists to
     // refuse. Shipped briefly on #168 before the Evaluator caught it.
     const { component } = extractJsxComponent(f("ternary-child-null-arm.tsx"))
-    expect(component.resolvable).toBe(true)
-    expect(component.root).toMatchObject({
-      kind: "element",
-      tag: "div",
-      childrenResolved: false,
-    })
+    expectChildrenWithheld(component, "div")
     expect(component.root.children).toEqual([])
     expect(component.unresolvedAt).toEqual(["root children"])
   })
@@ -237,12 +238,7 @@ describe("extractJsxComponent — decline reasons (never a guessed structure)", 
     const { component } = extractJsxComponent(
       f("ternary-child-fragment-arm.tsx"),
     )
-    expect(component.resolvable).toBe(true)
-    expect(component.root).toMatchObject({
-      kind: "element",
-      tag: "ul",
-      childrenResolved: false,
-    })
+    expectChildrenWithheld(component, "ul")
   })
 
   it("a Fragment child still declines — it splices unknown siblings", () => {
@@ -341,13 +337,8 @@ describe("extractJsxComponent — decline reasons (never a guessed structure)", 
     // synthesize a tree matching NEITHER branch. The node itself still
     // resolves; only its children are withheld.
     const { component } = extractJsxComponent(f("shared-root-child-count.tsx"))
-    expect(component.resolvable).toBe(true)
+    expectChildrenWithheld(component, "div")
     expect(component.partial).toBe(true)
-    expect(component.root).toMatchObject({
-      kind: "element",
-      tag: "div",
-      childrenResolved: false,
-    })
     expect(component.root.children).toEqual([])
     expect(component.unresolvedAt).toEqual(["root children"])
   })
@@ -361,13 +352,8 @@ describe("extractJsxComponent — decline reasons (never a guessed structure)", 
     const { component } = extractJsxComponent(
       f("shared-root-three-branches.tsx"),
     )
-    expect(component.resolvable).toBe(true)
+    expectChildrenWithheld(component, "div")
     expect(component.partial).toBe(true)
-    expect(component.root).toMatchObject({
-      kind: "element",
-      tag: "div",
-      childrenResolved: false,
-    })
     // Deduplicated — the fold reaches the same position twice.
     expect(component.unresolvedAt).toEqual(["root children"])
   })
@@ -390,12 +376,7 @@ describe("extractJsxComponent — decline reasons (never a guessed structure)", 
     const { component } = extractJsxComponent(
       f("shared-root-branch-declines.tsx"),
     )
-    expect(component.resolvable).toBe(true)
-    expect(component.root).toMatchObject({
-      kind: "element",
-      tag: "ul",
-      childrenResolved: false,
-    })
+    expectChildrenWithheld(component, "ul")
   })
 
   it("stays multiple-returns when a branch has no nameable root", () => {
@@ -454,7 +435,7 @@ describe("extractJsxComponent — decline reasons (never a guessed structure)", 
 describe("extractJsxComponent — never throws", () => {
   it("degrades to ok:false when typescript cannot load", () => {
     const result = extractJsxComponent(f("simple.tsx"), {
-      tsModuleName: "definitely-not-a-real-module-xyz",
+      tsModuleName: MISSING_TS_MODULE,
     })
     expect(result.ok).toBe(false)
     expect(result.component).toBeNull()
@@ -546,15 +527,9 @@ describe("extractJsxComponents", () => {
   it("degrades to ok:false, skipped:true when typescript cannot load — never one diagnostic per file", () => {
     const result = extractJsxComponents(
       [f("simple.tsx"), f("self-closing.tsx")],
-      {
-        tsModuleName: "definitely-not-a-real-module-xyz",
-      },
+      { tsModuleName: MISSING_TS_MODULE },
     )
-    expect(result.ok).toBe(false)
-    expect(result.skipped).toBe(true)
-    expect(result.components).toEqual([])
-    expect(result.diagnostics).toHaveLength(1)
-    expect(result.diagnostics[0].code).toBe("typescript-not-installed")
+    expectTypeScriptMissing(result)
   })
 
   it("is deterministic — the same file set censuses to byte-identical JSON twice", () => {

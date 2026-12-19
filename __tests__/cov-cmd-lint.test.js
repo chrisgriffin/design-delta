@@ -9,58 +9,29 @@
 
 import { rmSync, writeFileSync } from "node:fs"
 
-import { run } from "../src/cli/main.mjs"
 import {
-  createSyntheticProject,
-  SYNTHETIC_PATHS,
-} from "./helpers/synthetic-project.mjs"
+  inProject,
+  runMain,
+  withSyntheticProject,
+} from "./helpers/cli-capture.mjs"
+import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
 import { listProviders } from "../src/providers/index.mjs"
 
 // The one provider the engine ships, by its own registry key — so no
 // design tool is named here.
 const PROVIDER = listProviders()[0]
 
-function capture() {
-  const out = []
-  const err = []
-  return {
-    io: {
-      stdout: { write: chunk => out.push(String(chunk)) },
-      stderr: { write: chunk => err.push(String(chunk)) },
-    },
-    out: () => out.join(""),
-    err: () => err.join(""),
-  }
-}
-
-async function lint(project, argv = []) {
-  const c = capture()
-  const cwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    const code = await run(
-      ["--config", project.configPath, "lint", ...argv],
-      c.io,
-    )
-    return { code, stdout: c.out(), stderr: c.err() }
-  } finally {
-    process.chdir(cwd)
-  }
-}
+const lint = (project, argv = []) =>
+  inProject(project, () =>
+    runMain(["--config", project.configPath, "lint", ...argv]),
+  )
 
 async function lintJson(project, argv = []) {
   const result = await lint(project, ["--json", ...argv])
   return { code: result.code, ...JSON.parse(result.stdout) }
 }
 
-async function withProject(overrides, fn) {
-  const project = createSyntheticProject(overrides)
-  try {
-    return await fn(project)
-  } finally {
-    project.cleanup()
-  }
-}
+const withProject = (overrides, fn) => withSyntheticProject(fn, overrides)
 
 describe("lint — token census", () => {
   it("states a missing tokens file and evaluates none of the token rules", async () => {

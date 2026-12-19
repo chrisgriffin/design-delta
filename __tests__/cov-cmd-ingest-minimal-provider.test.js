@@ -30,22 +30,11 @@ jest.unstable_mockModule("../src/providers/index.mjs", () => ({
 }))
 
 const { run } = await import("../src/cli/main.mjs")
+// After the mock, so its import of `main.mjs` gets the mocked providers.
+const { captureIo } = await import("./helpers/cli-capture.mjs")
 
 // The one provider the engine ships, by its own registry key.
 const PROVIDER = realProviders.listProviders()[0]
-
-function capture() {
-  const out = []
-  const err = []
-  return {
-    io: {
-      stdout: { write: chunk => out.push(String(chunk)) },
-      stderr: { write: chunk => err.push(String(chunk)) },
-    },
-    out: () => out.join(""),
-    err: () => err.join(""),
-  }
-}
 
 it("censuses each token envelope on its own and writes the snapshot", async () => {
   const project = createSyntheticProject({ design: { provider: PROVIDER } })
@@ -61,7 +50,7 @@ it("censuses each token envelope on its own and writes the snapshot", async () =
         payload: { "fg/default": "#181818", "inset/md": "16" },
       }),
     )
-    const c = capture()
+    const c = captureIo()
     const code = await run(
       [
         "--config",
@@ -73,9 +62,9 @@ it("censuses each token envelope on its own and writes the snapshot", async () =
       ],
       c.io,
     )
-    expect(c.err()).toBe("")
+    expect(c.stderr()).toBe("")
     expect(code).toBe(0)
-    expect(JSON.parse(c.out()).counts).toEqual({
+    expect(JSON.parse(c.stdout()).counts).toEqual({
       tokens: 2,
       filesIngested: 1,
       skipped: 0,

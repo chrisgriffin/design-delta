@@ -103,6 +103,27 @@ const variablesPage = (currentPage, totalPages, variables) => ({
   },
 })
 
+// A Badge set whose one VARIANT property, `size`, carries `variantOptions`
+// exactly as given, so a test can hand the reader any shape of option list.
+const badgeWithSizeOptions = variantOptions => ({
+  name: "Badge",
+  nodeId: "30:40",
+  type: "COMPONENT_SET",
+  properties: {
+    size: { name: "size", type: "VARIANT", key: "size", variantOptions },
+  },
+})
+
+/** Write `payload` as a raw components answer and ingest it. */
+function ingestComponents(project, payload) {
+  const rawPath = write(project, "components.json", {
+    provider: "figma",
+    fileKey: "ACME123",
+    payload,
+  })
+  return ingest(rawPath)
+}
+
 describe("ingest reads a non-finite value as absent (issue #138)", () => {
   it("omits a lineHeight of {unit: AUTO}, and the written file passes its own schema", async () => {
     await withProject(async project => {
@@ -412,25 +433,8 @@ describe("ingest skips a malformed entry and keeps the rest (issue #138)", () =>
         type: "COMPONENT",
         properties: {},
       }
-      const bad = {
-        name: "Badge",
-        nodeId: "30:40",
-        type: "COMPONENT_SET",
-        properties: {
-          size: {
-            name: "size",
-            type: "VARIANT",
-            key: "size",
-            variantOptions: 5,
-          },
-        },
-      }
-      const rawPath = write(project, "components.json", {
-        provider: "figma",
-        fileKey: "ACME123",
-        payload: [bad, good],
-      })
-      const { code, result } = await ingest(rawPath)
+      const bad = badgeWithSizeOptions(5)
+      const { code, result } = await ingestComponents(project, [bad, good])
       expect(code).toBe(0)
       expect(result.counts.components).toBe(1)
       // The project's earlier census bound Badge; the carry-forward skip that
@@ -443,25 +447,9 @@ describe("ingest skips a malformed entry and keeps the rest (issue #138)", () =>
 
   it("a VARIANT option list that is null reads as no options, as before", async () => {
     await withProject(async project => {
-      const component = {
-        name: "Badge",
-        nodeId: "30:40",
-        type: "COMPONENT_SET",
-        properties: {
-          size: {
-            name: "size",
-            type: "VARIANT",
-            key: "size",
-            variantOptions: null,
-          },
-        },
-      }
-      const rawPath = write(project, "components.json", {
-        provider: "figma",
-        fileKey: "ACME123",
-        payload: [component],
-      })
-      const { code, result } = await ingest(rawPath)
+      const { code, result } = await ingestComponents(project, [
+        badgeWithSizeOptions(null),
+      ])
       expect(code).toBe(0)
       expect(result.counts.components).toBe(1)
       expect(result.skipped.map(s => s.reason).join("\n")).not.toContain(
@@ -477,25 +465,9 @@ describe("ingest skips a malformed entry and keeps the rest (issue #138)", () =>
     "a VARIANT option list that is %s is still skipped",
     async (_label, variantOptions) => {
       await withProject(async project => {
-        const component = {
-          name: "Badge",
-          nodeId: "30:40",
-          type: "COMPONENT_SET",
-          properties: {
-            size: {
-              name: "size",
-              type: "VARIANT",
-              key: "size",
-              variantOptions,
-            },
-          },
-        }
-        const rawPath = write(project, "components.json", {
-          provider: "figma",
-          fileKey: "ACME123",
-          payload: [component],
-        })
-        const { code, result } = await ingest(rawPath)
+        const { code, result } = await ingestComponents(project, [
+          badgeWithSizeOptions(variantOptions),
+        ])
         expect(code).toBe(0)
         expect(result.skipped.map(s => s.reason).join("\n")).toContain(
           "has an option list that is not a list",

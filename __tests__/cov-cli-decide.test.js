@@ -29,21 +29,9 @@ import {
 import { EMPTY_DECISIONS_FILE, buildDecisions } from "../src/core/decisions.mjs"
 import { listProviders } from "../src/providers/index.mjs"
 import { createSyntheticProject } from "./helpers/synthetic-project.mjs"
+import { captureIo } from "./helpers/cli-capture.mjs"
 
 const PROVIDER = { design: { provider: listProviders()[0] } }
-
-function streams() {
-  const out = []
-  const err = []
-  return {
-    io: {
-      stdout: { write: c => (out.push(c), true) },
-      stderr: { write: c => (err.push(c), true) },
-    },
-    out: () => out.join(""),
-    err: () => err.join(""),
-  }
-}
 
 let project
 afterEach(() => project?.cleanup())
@@ -62,9 +50,17 @@ async function decide(
   argv,
   ctx = { globalOpts: { config: project.configPath } },
 ) {
-  const s = streams()
+  const s = captureIo()
   const code = await inRoot(() => runDecide(argv, { io: s.io, ...ctx }))
-  return { code, stdout: s.out(), stderr: s.err() }
+  return { code, stdout: s.stdout(), stderr: s.stderr() }
+}
+
+// Writes `answers.json`, as `decide --apply` reads it, at the project root.
+function writeAnswers(answers) {
+  writeFileSync(
+    join(project.root, "answers.json"),
+    JSON.stringify({ version: 1, answers }),
+  )
 }
 
 const decisionsPath = () =>
@@ -137,13 +133,7 @@ describe("paths decide resolves", () => {
   it("resolves a relative --config and --apply against the working directory", async () => {
     project = createSyntheticProject()
     const { decisions } = JSON.parse((await decide(["--json"])).stdout)
-    writeFileSync(
-      join(project.root, "answers.json"),
-      JSON.stringify({
-        version: 1,
-        answers: [{ id: decisions[0].id, answer: "waive", reason: "later" }],
-      }),
-    )
+    writeAnswers([{ id: decisions[0].id, answer: "waive", reason: "later" }])
     const { code, stderr } = await decide(["--apply", "answers.json"], {
       globalOpts: { config: "design-delta.json" },
     })
@@ -168,13 +158,7 @@ describe("paths decide resolves", () => {
       const file = join(elsewhere, "decisions.json")
       project = createSyntheticProject({ paths: { decisionsFile: file } })
       const { decisions } = JSON.parse((await decide(["--json"])).stdout)
-      writeFileSync(
-        join(project.root, "answers.json"),
-        JSON.stringify({
-          version: 1,
-          answers: [{ id: decisions[0].id, answer: "fix-code" }],
-        }),
-      )
+      writeAnswers([{ id: decisions[0].id, answer: "fix-code" }])
       const { code, stderr } = await decide([
         "--apply",
         join(project.root, "answers.json"),
@@ -220,13 +204,7 @@ describe("what decide reports", () => {
     const { decisions } = JSON.parse((await decide(["--json"])).stdout)
     const target = decisions.find(d => d.ruleId === "tokens/token-unreferenced")
     expect(target.entities).toEqual(["acme.color.danger", "acme.color.extra"])
-    writeFileSync(
-      join(project.root, "answers.json"),
-      JSON.stringify({
-        version: 1,
-        answers: [{ id: target.id, answer: "accept", reason: "kept" }],
-      }),
-    )
+    writeAnswers([{ id: target.id, answer: "accept", reason: "kept" }])
     const { stderr } = await decide([
       "--apply",
       join(project.root, "answers.json"),
@@ -372,7 +350,7 @@ describe("handleDecideRequest", () => {
 describe("the served page", () => {
   async function waitForUrl(s) {
     for (let i = 0; i < 400; i++) {
-      const url = s.out().match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0]
+      const url = s.stdout().match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0]
       if (url) return url
       await new Promise(r => setTimeout(r, 25))
     }
@@ -381,7 +359,7 @@ describe("the served page", () => {
 
   it("drops a post larger than a megabyte and keeps serving until stopped", async () => {
     project = createSyntheticProject()
-    const s = streams()
+    const s = captureIo()
     await inRoot(async () => {
       const running = runDecide(["--port", "0"], {
         io: s.io,

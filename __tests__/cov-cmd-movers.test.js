@@ -10,38 +10,12 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 
 import { runMovers } from "../src/cli/commands/movers.mjs"
-import { createSyntheticProject } from "./helpers/synthetic-project.mjs"
+import { runCommand, withSyntheticProject } from "./helpers/cli-capture.mjs"
 
-function capture() {
-  const out = []
-  const err = []
-  return {
-    io: {
-      stdout: { write: chunk => out.push(String(chunk)) },
-      stderr: { write: chunk => err.push(String(chunk)) },
-    },
-    out: () => out.join(""),
-    err: () => err.join(""),
-  }
-}
+const movers = (project, argv = []) =>
+  runCommand(runMovers, argv, { config: project.configPath })
 
-async function movers(project, argv = []) {
-  const c = capture()
-  const code = await runMovers(argv, {
-    io: c.io,
-    globalOpts: { config: project.configPath },
-  })
-  return { code, stdout: c.out(), stderr: c.err() }
-}
-
-async function withProject(overrides, fn) {
-  const project = createSyntheticProject(overrides)
-  try {
-    return await fn(project)
-  } finally {
-    project.cleanup()
-  }
-}
+const withProject = (overrides, fn) => withSyntheticProject(fn, overrides)
 
 function writeState(project, state) {
   mkdirSync(dirname(project.paths.stateFile), { recursive: true })

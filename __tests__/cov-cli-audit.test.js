@@ -11,12 +11,13 @@
  * here: only a provider's own tests may name one.
  */
 
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { contractScope, runAudit } from "../src/cli/commands/audit.mjs"
 import { listProviders } from "../src/providers/index.mjs"
 import { createSyntheticProject } from "./helpers/synthetic-project.mjs"
+import { installProjectTypeScript } from "./helpers/project-typescript.mjs"
 
 const PROVIDER = { design: { provider: listProviders()[0] } }
 
@@ -51,16 +52,7 @@ const writeContract = (name, text) =>
 // A project-local `typescript` outside the supported range: the components
 // census is skipped with a diagnostic that names no file.
 function unsupportedTypeScript() {
-  const dir = join(project.root, "node_modules", "typescript")
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(
-    join(dir, "package.json"),
-    JSON.stringify({ name: "typescript", version: "1.0.0", main: "index.js" }),
-  )
-  writeFileSync(
-    join(dir, "index.js"),
-    'module.exports = { version: "1.0.0" }\n',
-  )
+  installProjectTypeScript(project.root, "1.0.0")
 }
 
 describe("contractScope", () => {

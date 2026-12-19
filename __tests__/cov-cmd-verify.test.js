@@ -6,51 +6,19 @@
  */
 
 import { execFileSync } from "node:child_process"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { runVerify } from "../src/cli/commands/verify.mjs"
+import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
 import {
-  createSyntheticProject,
-  SYNTHETIC_PATHS,
-} from "./helpers/synthetic-project.mjs"
+  runCommand,
+  withSyntheticProject as withProject,
+} from "./helpers/cli-capture.mjs"
+import { installProjectTypeScript } from "./helpers/project-typescript.mjs"
 
-function capture() {
-  const out = []
-  const err = []
-  return {
-    io: {
-      stdout: { write: chunk => out.push(String(chunk)) },
-      stderr: { write: chunk => err.push(String(chunk)) },
-    },
-    out: () => out.join(""),
-    err: () => err.join(""),
-  }
-}
-
-async function verify(project, argv = []) {
-  const c = capture()
-  const cwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    const code = await runVerify(argv, {
-      io: c.io,
-      globalOpts: { config: project.configPath },
-    })
-    return { code, stdout: c.out(), stderr: c.err() }
-  } finally {
-    process.chdir(cwd)
-  }
-}
-
-async function withProject(fn) {
-  const project = createSyntheticProject()
-  try {
-    return await fn(project)
-  } finally {
-    project.cleanup()
-  }
-}
+const verify = (project, argv = []) =>
+  runCommand(runVerify, argv, { config: project.configPath })
 
 const lines = stdout => stdout.split("\n")
 
@@ -83,20 +51,7 @@ describe("verify — human output", () => {
     await withProject(async project => {
       // The project's own `typescript` is a major outside the engine's peer
       // range, so the components surface is skipped with a stated reason.
-      const ts = join(project.root, "node_modules", "typescript")
-      mkdirSync(ts, { recursive: true })
-      writeFileSync(
-        join(ts, "package.json"),
-        JSON.stringify({
-          name: "typescript",
-          version: "99.0.0",
-          main: "index.js",
-        }),
-      )
-      writeFileSync(
-        join(ts, "index.js"),
-        'module.exports = { version: "99.0.0" }\n',
-      )
+      installProjectTypeScript(project.root, "99.0.0")
 
       const gated = await verify(project, ["--fail-on", "none"])
       expect(gated.code).toBe(1)

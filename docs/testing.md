@@ -110,6 +110,12 @@ repeatedly not been sufficient on its own.
   `__tests__/helpers/`; both are imported, never collected as suites
   (`jest.config.mjs`'s `testPathIgnorePatterns`). Reuse
   `helpers/synthetic-project.mjs` for anything that needs a project on disk.
+- Code two places would copy lives once in `helpers/`, one module per job:
+  `cli-capture.mjs` runs a subcommand and captures its streams, `temp-dir.mjs`
+  makes and fills a temp root, `script-sandbox.mjs` gives a `scripts/` suite
+  a temp dir and silenced console, `mcp-call.mjs` calls one MCP tool, and
+  `project-typescript.mjs`, `typescript-missing.mjs`, `apply-answer.mjs`,
+  `walk-files.mjs` and `srgb-colors.mjs` each do what their name says.
 - A fixture several tests in a suite share is wrapped in
   `helpers/frozen.mjs`'s `deepFreeze`, so a test that writes into it throws
   instead of changing what every later test runs on; a test that needs to

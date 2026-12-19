@@ -2,22 +2,18 @@
 // the bar is lowered, if the full `npm test` stops collecting coverage, if a module
 // could escape the count by never being imported, or if an ignore comment
 // hides code from it.
-import { readdirSync, readFileSync, statSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { buildArgv } from "jest"
 import { configFor } from "../jest.config.mjs"
+import { walkFiles } from "./helpers/walk-files.mjs"
 
 // The full run: `npm test` with no path pattern or filter (#179).
 const config = configFor(await buildArgv([]))
 
 const ROOT = join(import.meta.dirname, "..")
 
-function walk(dir) {
-  return readdirSync(dir).flatMap(name => {
-    const path = join(dir, name)
-    return statSync(path).isDirectory() ? walk(path) : [path]
-  })
-}
+const walk = walkFiles
 
 describe("coverage gate (#167)", () => {
   test("the full npm test run collects coverage", () => {

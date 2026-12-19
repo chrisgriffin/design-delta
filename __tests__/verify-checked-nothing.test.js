@@ -9,13 +9,7 @@
  * a configured provider with no snapshot, and a blank `--fail-below`.
  */
 
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs"
+import { mkdtempSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 
@@ -30,22 +24,11 @@ import {
 } from "../src/sources/react/extract.mjs"
 import { extractJsxComponents } from "../src/sources/react/jsx.mjs"
 import { createSyntheticProject } from "./helpers/synthetic-project.mjs"
-
-function capture() {
-  const out = []
-  const err = []
-  return {
-    io: {
-      stdout: { write: c => (out.push(c), true) },
-      stderr: { write: c => (err.push(c), true) },
-    },
-    stdout: () => out.join(""),
-    stderr: () => err.join(""),
-  }
-}
+import { captureIo } from "./helpers/cli-capture.mjs"
+import { installProjectTypeScript } from "./helpers/project-typescript.mjs"
 
 async function run(command, cwd, argv, config) {
-  const cap = capture()
+  const cap = captureIo()
   const before = process.cwd()
   process.chdir(cwd)
   try {
@@ -62,17 +45,31 @@ async function run(command, cwd, argv, config) {
 
 // A `typescript` installed in the project itself, reporting `version`. The
 // engine must load this one, not its own.
-function installProjectTypeScript(root, version) {
-  const dir = join(root, "node_modules", "typescript")
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(
-    join(dir, "package.json"),
-    JSON.stringify({ name: "typescript", version, main: "index.js" }),
+function installProjectCopy(root, version) {
+  installProjectTypeScript(root, version, { projectCopy: true })
+}
+
+// `command` run from the project's own folder and from its parent, each
+// naming the config relative to where it runs, with both JSON answers.
+async function fromOwnAndParent(
+  project,
+  command,
+  ownArgv,
+  parentArgv = ownArgv,
+) {
+  const fromOwn = await run(command, project.root, ownArgv, "design-delta.json")
+  const fromParent = await run(
+    command,
+    dirname(project.root),
+    parentArgv,
+    join(basename(project.root), "design-delta.json"),
   )
-  writeFileSync(
-    join(dir, "index.js"),
-    `module.exports = { version: ${JSON.stringify(version)}, projectCopy: true }\n`,
-  )
+  return {
+    fromOwn,
+    fromParent,
+    own: JSON.parse(fromOwn.stdout),
+    fromAbove: JSON.parse(fromParent.stdout),
+  }
 }
 
 describe("verify fails when it checked nothing (#130)", () => {
@@ -132,21 +129,11 @@ describe("verify fails when it checked nothing (#130)", () => {
   describe("2. paths.* resolve from the config file's folder", () => {
     it("reads the same project from a parent folder as from its own", async () => {
       project = createSyntheticProject()
-      const fromOwn = await run(
+      const { fromParent, own, fromAbove } = await fromOwnAndParent(
+        project,
         runVerify,
-        project.root,
         ["--json"],
-        "design-delta.json",
       )
-      const parent = dirname(project.root)
-      const fromParent = await run(
-        runVerify,
-        parent,
-        ["--json"],
-        join(basename(project.root), "design-delta.json"),
-      )
-      const own = JSON.parse(fromOwn.stdout)
-      const fromAbove = JSON.parse(fromParent.stdout)
       expect(own.contracts.checked).toBeGreaterThan(0)
       expect(fromAbove.contracts.checked).toBe(own.contracts.checked)
       expect(fromAbove.findings).toEqual(own.findings)
@@ -158,20 +145,11 @@ describe("verify fails when it checked nothing (#130)", () => {
 
     it("contracts reads the configured folder from a parent folder as from its own", async () => {
       project = createSyntheticProject()
-      const fromOwn = await run(
+      const { fromOwn, fromParent, own, fromAbove } = await fromOwnAndParent(
+        project,
         runContracts,
-        project.root,
         ["--json"],
-        "design-delta.json",
       )
-      const fromParent = await run(
-        runContracts,
-        dirname(project.root),
-        ["--json"],
-        join(basename(project.root), "design-delta.json"),
-      )
-      const own = JSON.parse(fromOwn.stdout)
-      const fromAbove = JSON.parse(fromParent.stdout)
       expect(own.counts.files).toBeGreaterThan(0)
       expect(fromAbove).toEqual(own)
       expect(fromParent.code).toBe(fromOwn.code)
@@ -179,20 +157,12 @@ describe("verify fails when it checked nothing (#130)", () => {
 
     it("contracts resolves a typed --dir against the working directory, not the config's folder", async () => {
       project = createSyntheticProject()
-      const fromOwn = await run(
+      const { fromOwn, fromParent, own, fromAbove } = await fromOwnAndParent(
+        project,
         runContracts,
-        project.root,
         ["--json", "--dir", "specs"],
-        "design-delta.json",
-      )
-      const fromParent = await run(
-        runContracts,
-        dirname(project.root),
         ["--json", "--dir", join(basename(project.root), "specs")],
-        join(basename(project.root), "design-delta.json"),
       )
-      const own = JSON.parse(fromOwn.stdout)
-      const fromAbove = JSON.parse(fromParent.stdout)
       expect(own.counts.files).toBeGreaterThan(0)
       expect(fromAbove.contracts).toEqual(own.contracts)
       expect(fromParent.code).toBe(fromOwn.code)
@@ -207,7 +177,7 @@ describe("verify fails when it checked nothing (#130)", () => {
   describe("3. typescript resolves from the project first", () => {
     it("loads the project's own typescript before the engine's", () => {
       project = createSyntheticProject()
-      installProjectTypeScript(project.root, "6.0.0")
+      installProjectCopy(project.root, "6.0.0")
       expect(
         loadTypeScript(undefined, { root: project.root }).projectCopy,
       ).toBe(true)
@@ -220,7 +190,7 @@ describe("verify fails when it checked nothing (#130)", () => {
 
     it("states a major outside the peer range as a skip", () => {
       project = createSyntheticProject()
-      installProjectTypeScript(project.root, "7.0.2")
+      installProjectCopy(project.root, "7.0.2")
       const loaded = resolveTypeScript({ root: project.root })
       expect(loaded.ts).toBeNull()
       expect(loaded.code).toBe("typescript-unsupported-version")
@@ -231,7 +201,7 @@ describe("verify fails when it checked nothing (#130)", () => {
       project = createSyntheticProject({
         rules: { "components/enum-values-mismatch": "off" },
       })
-      installProjectTypeScript(project.root, "7.0.2")
+      installProjectCopy(project.root, "7.0.2")
       const { code, stdout } = await run(
         runVerify,
         project.root,
@@ -247,7 +217,7 @@ describe("verify fails when it checked nothing (#130)", () => {
 
     it("does not skip either extractor on an empty file list, whatever typescript is", () => {
       project = createSyntheticProject()
-      installProjectTypeScript(project.root, "7.0.2")
+      installProjectCopy(project.root, "7.0.2")
       const components = extractComponents([], { root: project.root })
       expect(components.skipped).toBe(false)
       expect(components.ok).toBe(true)
@@ -266,7 +236,7 @@ describe("verify fails when it checked nothing (#130)", () => {
       project = createSyntheticProject({
         rules: { "components/enum-values-mismatch": "off" },
       })
-      installProjectTypeScript(project.root, "7.0.2")
+      installProjectCopy(project.root, "7.0.2")
       const componentsDir = join(
         project.root,
         project.config.paths.componentsDir,

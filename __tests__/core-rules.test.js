@@ -214,8 +214,9 @@ describe("normalizeRuleEntry", () => {
   })
 })
 
-describe("validateRuleIds", () => {
-  const registry = createRegistry([
+// A fresh registry of two tokens rules and one lint rule.
+function threeRuleRegistry() {
+  return createRegistry([
     validDef(),
     validDef({
       id: "tokens/code-only",
@@ -227,6 +228,10 @@ describe("validateRuleIds", () => {
       description: "A token name is not camelCase.",
     }),
   ])
+}
+
+describe("validateRuleIds", () => {
+  const registry = threeRuleRegistry()
 
   it("returns [] for an empty or absent rules block", () => {
     expect(validateRuleIds({}, registry)).toEqual([])
@@ -298,18 +303,7 @@ describe("validateRuleIds", () => {
 })
 
 describe("validateExemptionRuleIds", () => {
-  const registry = createRegistry([
-    validDef(),
-    validDef({
-      id: "tokens/code-only",
-      description: "A token exists in code but not in the contract.",
-    }),
-    validDef({
-      id: "lint/camel-case",
-      surface: "lint",
-      description: "A token name is not camelCase.",
-    }),
-  ])
+  const registry = threeRuleRegistry()
 
   it("returns [] for an empty or absent exemptions block", () => {
     expect(validateExemptionRuleIds({}, registry)).toEqual([])
