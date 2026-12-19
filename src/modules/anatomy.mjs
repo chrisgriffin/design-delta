@@ -208,14 +208,9 @@
  * check already follows.
  */
 
-import {
-  compareEntities,
-  makeFinding,
-  sortFindings,
-  withSubject,
-} from "../core/findings.mjs"
+import { compareEntities, sortById, sortFindings } from "../core/findings.mjs"
 import { isContentNode, isStructuralNode } from "../core/census.mjs"
-import { createRegistry, resolveRuleConfig } from "../core/rules.mjs"
+import { createEmitter, createRegistry } from "../core/rules.mjs"
 import { compareStrings } from "../core/text.mjs"
 import { resolveConfig } from "../core/config.mjs"
 
@@ -734,27 +729,6 @@ function compareShapes(shapes, branches, ctx) {
 // The checkers.
 // ---------------------------------------------------------------------------
 
-// One `emit` for both sides — `side` is a FIELD of a finding, never part of a
-// rule id (ADR-001 D5), so the two checkers below differ in what they compare
-// and in nothing else about how a finding is raised.
-function createEmitter(findings, rulesConfig, side) {
-  return function emit(ruleId, { entity, message, data }) {
-    const { severity } = resolveRuleConfig(ruleId, rulesConfig, registry)
-    if (severity === "off") return
-    findings.push(
-      makeFinding({
-        ruleId,
-        severity,
-        surface: registry.get(ruleId).surface,
-        side,
-        entity,
-        message,
-        data: withSubject(data, SUBJECT_KEYS),
-      }),
-    )
-  }
-}
-
 /**
  * Compare every loaded contract's `anatomy` against its own structural census and
  * emit D5 findings. Pure — never reads fs/network, never mutates its
@@ -774,7 +748,12 @@ function createEmitter(findings, rulesConfig, side) {
 export function runAnatomyCheck(contracts, treeCensus, config = {}) {
   const { rules: rulesConfig } = resolveConfig(config)
   const findings = []
-  const emit = createEmitter(findings, rulesConfig, "code")
+  const emit = createEmitter(findings, {
+    rulesConfig,
+    registry,
+    subjectKeys: SUBJECT_KEYS,
+    side: "code",
+  })
 
   const componentsByFile = new Map(
     (treeCensus?.components || []).map(component => [
@@ -783,9 +762,7 @@ export function runAnatomyCheck(contracts, treeCensus, config = {}) {
     ]),
   )
 
-  const sortedContracts = [...(contracts || [])].sort((a, b) =>
-    compareEntities(a.id, b.id),
-  )
+  const sortedContracts = sortById(contracts)
 
   for (const { id, contract } of sortedContracts) {
     const codePath = contract?.sources?.code?.path
@@ -1018,15 +995,18 @@ function unitRootOf(entry) {
 export function runDesignAnatomyCheck(contracts, designCensus, config = {}) {
   const { rules: rulesConfig } = resolveConfig(config)
   const findings = []
-  const emit = createEmitter(findings, rulesConfig, "design")
+  const emit = createEmitter(findings, {
+    rulesConfig,
+    registry,
+    subjectKeys: SUBJECT_KEYS,
+    side: "design",
+  })
 
   const entriesByKey = new Map(
     (designCensus?.entries || []).map(entry => [entry.matchKey, entry]),
   )
 
-  const sortedContracts = [...(contracts || [])].sort((a, b) =>
-    compareEntities(a.id, b.id),
-  )
+  const sortedContracts = sortById(contracts)
 
   for (const { id, contract, designMatchKey } of sortedContracts) {
     if (!designMatchKey) continue // no design address — `coverage/*` already says so

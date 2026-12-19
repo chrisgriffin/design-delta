@@ -50,7 +50,7 @@
 import { resolveRunConfig } from "../../core/config.mjs"
 import { compareEntities } from "../../core/findings.mjs"
 import { loadContracts } from "../../spec/contracts.mjs"
-import { parseFlags } from "../flags.mjs"
+import { parseCommandFlags } from "../flags.mjs"
 import { runAudit } from "./audit.mjs"
 import { sink } from "../gather-health-score.mjs"
 
@@ -243,12 +243,8 @@ export async function computeMap({ globalOpts = {}, bus, stderr }) {
  */
 export async function runMap(cmdArgv, ctx) {
   const { io, globalOpts = {}, bus } = ctx
-  const { opts, errors } = parseFlags(cmdArgv, FLAG_SPEC)
-
-  if (errors.length > 0) {
-    for (const error of errors) io.stderr.write(`design-delta map: ${error}\n`)
-    return 1
-  }
+  const opts = parseCommandFlags("map", cmdArgv, FLAG_SPEC, io.stderr)
+  if (!opts) return 1
 
   const computed = await computeMap({ globalOpts, bus, stderr: io.stderr })
   if (computed.error) {

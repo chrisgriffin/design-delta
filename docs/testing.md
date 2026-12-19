@@ -110,6 +110,10 @@ repeatedly not been sufficient on its own.
   `__tests__/helpers/`; both are imported, never collected as suites
   (`jest.config.mjs`'s `testPathIgnorePatterns`). Reuse
   `helpers/synthetic-project.mjs` for anything that needs a project on disk.
+- A fixture several tests in a suite share is wrapped in
+  `helpers/frozen.mjs`'s `deepFreeze`, so a test that writes into it throws
+  instead of changing what every later test runs on; a test that needs to
+  change one builds its own literal.
 - A false finding becomes a fixture test before its fix, so the class cannot
   come back.
 - Never `.skip(` or `.only(` to get past a failure.

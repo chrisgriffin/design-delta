@@ -23,7 +23,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { isMain, parseFlags } from "../src/cli/flags.mjs"
+import { isMain, parseCommandFlags, parseFlags } from "../src/cli/flags.mjs"
 import { buildHelp, SUBCOMMANDS } from "../src/cli/main.mjs"
 import {
   fakeStream,
@@ -476,5 +476,36 @@ describe("design-delta CLI — stdout must not truncate on a pipe", () => {
     // on the buggy code.
     expect(fileBytes).toBeGreaterThan(65536)
     expect(pipedBytes).toBe(fileBytes)
+  })
+})
+
+describe("parseCommandFlags (#189)", () => {
+  const sink = () => {
+    const lines = []
+    return { lines, write: text => lines.push(text) }
+  }
+
+  test("returns the parsed opts and writes nothing when argv parses", () => {
+    const stderr = sink()
+    expect(
+      parseCommandFlags("audit", ["--json"], { boolean: ["--json"] }, stderr),
+    ).toEqual({ json: true })
+    expect(stderr.lines).toEqual([])
+  })
+
+  test("returns null and writes each error on its own line, prefixed with the subcommand", () => {
+    const stderr = sink()
+    expect(
+      parseCommandFlags(
+        "lint",
+        ["--nope", "--rule"],
+        { value: ["--rule"] },
+        stderr,
+      ),
+    ).toBeNull()
+    expect(stderr.lines).toEqual([
+      'design-delta lint: Unknown argument "--nope".\n',
+      'design-delta lint: "--rule" requires a value.\n',
+    ])
   })
 })

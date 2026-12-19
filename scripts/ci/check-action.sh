@@ -71,25 +71,9 @@ for token in $ACTION_TOKENS; do
 done
 echo "OK    every subcommand and flag action.yml runs is exercised below"
 
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-
-echo "==> Packing the package as the release would"
-npm pack --pack-destination "$WORK" >/dev/null
-TARBALL="$(find "$WORK" -maxdepth 1 -name '*.tgz' -print -quit)"
-if [ -z "$TARBALL" ]; then
-  echo "::error::npm pack produced no tarball" >&2
-  exit 1
-fi
-echo "    $(basename "$TARBALL")"
-
-echo "==> Installing the tarball into a throwaway consumer project"
-mkdir -p "$WORK/consumer"
-cd "$WORK/consumer"
-cat >package.json <<'JSON'
-{ "name": "design-delta-action-check", "private": true, "type": "module" }
-JSON
-npm install "$TARBALL" --no-audit --no-fund --loglevel=error
+# shellcheck source=scripts/ci/pack-install.sh
+source "$REPO_ROOT/scripts/ci/pack-install.sh"
+pack_and_install design-delta-action-check
 
 # `{}` is a valid, vacuous config (validateConfig's own docs: no field is
 # required) — a stand-in for a consumer with no contracts authored yet.

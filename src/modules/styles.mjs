@@ -128,10 +128,14 @@ import { candidateTokenIds } from "./tokens.mjs"
 import {
   compareEntities,
   makeFinding,
+  sortById,
   sortFindings,
-  withSubject,
 } from "../core/findings.mjs"
-import { createRegistry, resolveRuleConfig } from "../core/rules.mjs"
+import {
+  createEmitter,
+  createRegistry,
+  resolveRuleConfig,
+} from "../core/rules.mjs"
 import { resolveConfig } from "../core/config.mjs"
 import { candidateVarName } from "./tokens.mjs"
 import { kebabCase } from "../core/text.mjs"
@@ -1146,29 +1150,18 @@ export function runStylesCheck(contracts, styleCensus, config = {}) {
   } = resolveConfig(config)
   const findings = []
 
-  function emit(ruleId, { entity, message, data }) {
-    const { severity } = resolveRuleConfig(ruleId, rulesConfig, registry)
-    if (severity === "off") return
-    findings.push(
-      makeFinding({
-        ruleId,
-        severity,
-        surface: registry.get(ruleId).surface,
-        side: "code",
-        entity,
-        message,
-        data: withSubject(data, SUBJECT_KEYS),
-      }),
-    )
-  }
+  const emit = createEmitter(findings, {
+    rulesConfig,
+    registry,
+    subjectKeys: SUBJECT_KEYS,
+    side: "code",
+  })
 
   const filesByPath = new Map(
     (styleCensus?.files || []).map(f => [f.file, buildFileIndex(f)]),
   )
 
-  const sortedContracts = [...(contracts || [])].sort((a, b) =>
-    compareEntities(a.id, b.id),
-  )
+  const sortedContracts = sortById(contracts)
 
   for (const { id, contract } of sortedContracts) {
     const stylesPath = contract?.sources?.code?.styles

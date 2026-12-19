@@ -69,7 +69,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { parseFlags } from "../flags.mjs"
+import { parseCommandFlags } from "../flags.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = { boolean: ["--json", "--check"], value: ["--dir"] }
@@ -705,13 +705,20 @@ function dockCommand(dir) {
   return `npx design-delta dock --dir ${arg}`
 }
 
-function renderCheckHuman(result) {
-  const lines = [`design-delta dock --check: ${result.dir}`, ""]
+// The opening both renderers share: the heading, one line per generated file
+// with its action, and BROKEN_NOTE when the AGENTS.md section is broken.
+function fileLines(heading, result) {
+  const lines = [heading, ""]
   for (const file of [...result.files, result.agentsMd]) {
     lines.push(`  ${ACTION_LABELS[file.action]}  ${file.path}`)
   }
   lines.push("")
   if (result.agentsMd.action === "broken") lines.push(BROKEN_NOTE, "")
+  return lines
+}
+
+function renderCheckHuman(result) {
+  const lines = fileLines(`design-delta dock --check: ${result.dir}`, result)
   // A broken section is the one drift `dock` cannot clear, so the re-run
   // advice is given only when something it can clear is stale or missing;
   // broken alone gets BROKEN_NOTE above and nothing that contradicts it.
@@ -734,12 +741,10 @@ function renderCheckHuman(result) {
 }
 
 function renderHuman(result) {
-  const lines = [`design-delta dock: scaffolded into ${result.dir}`, ""]
-  for (const file of [...result.files, result.agentsMd]) {
-    lines.push(`  ${ACTION_LABELS[file.action]}  ${file.path}`)
-  }
-  lines.push("")
-  if (result.agentsMd.action === "broken") lines.push(BROKEN_NOTE, "")
+  const lines = fileLines(
+    `design-delta dock: scaffolded into ${result.dir}`,
+    result,
+  )
   if (result.files.some(file => file.action === "skipped")) {
     lines.push(
       "SKIP means the file already exists and is not one this package " +
@@ -799,12 +804,8 @@ export function runDock(cmdArgv, ctx) {
   const { io } = ctx
   const fs = ctx.fs || { mkdirSync, readFileSync, writeFileSync }
   const root = ctx.root || process.cwd()
-  const { opts, errors } = parseFlags(cmdArgv, FLAG_SPEC)
-
-  if (errors.length > 0) {
-    for (const error of errors) io.stderr.write(`design-delta dock: ${error}\n`)
-    return 1
-  }
+  const opts = parseCommandFlags("dock", cmdArgv, FLAG_SPEC, io.stderr)
+  if (!opts) return 1
 
   const dir = opts.dir || DEFAULT_DIR
 

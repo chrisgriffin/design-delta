@@ -210,7 +210,16 @@ function projectPathOptions(ts, root) {
   }
 }
 
-function compilerOptions(ts, root) {
+/**
+ * The lenient, source-level compiler settings both React readers share
+ * (`jsx.mjs` imports this one). With a project `root`, the project's own
+ * tsconfig `baseUrl` and `paths` come along, so an aliased prop type resolves.
+ *
+ * @param {object} ts the loaded `typescript` module
+ * @param {string} [root] the project root, when path aliases should resolve
+ * @returns {object}
+ */
+export function compilerOptions(ts, root) {
   return {
     ...(root ? projectPathOptions(ts, root) : {}),
     allowJs: false,

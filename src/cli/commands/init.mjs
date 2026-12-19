@@ -63,7 +63,7 @@ import {
   writeTemplateFile,
 } from "./dock.mjs"
 import { detectCssVarPrefix, detectProject } from "../init-detect.mjs"
-import { parseFlags } from "../flags.mjs"
+import { parseCommandFlags } from "../flags.mjs"
 import { parseJson } from "../../core/text.mjs"
 import { listProviders } from "../../providers/index.mjs"
 
@@ -396,12 +396,8 @@ export async function runInit(cmdArgv, ctx) {
     writeFileSync,
   }
   const root = ctx.root || process.cwd()
-  const { opts, errors } = parseFlags(cmdArgv, FLAG_SPEC)
-
-  if (errors.length > 0) {
-    for (const error of errors) io.stderr.write(`design-delta init: ${error}\n`)
-    return 1
-  }
+  const opts = parseCommandFlags("init", cmdArgv, FLAG_SPEC, io.stderr)
+  if (!opts) return 1
 
   const configPath = globalOpts.config
     ? isAbsolute(globalOpts.config)

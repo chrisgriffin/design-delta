@@ -44,7 +44,7 @@ import {
 } from "../../core/report.mjs"
 import { loadContracts } from "../../spec/contracts.mjs"
 import { censusTokens } from "../../sources/code.mjs"
-import { parseFlags } from "../flags.mjs"
+import { parseCommandFlags } from "../flags.mjs"
 import { buildFullRuleRegistry } from "../rule-registry.mjs"
 import { runAudit } from "./audit.mjs"
 import { runLint } from "./lint.mjs"
@@ -239,13 +239,8 @@ async function sarifLocations(config, root, bus) {
 
 export async function runReport(cmdArgv, ctx) {
   const { io, globalOpts = {}, bus } = ctx
-  const { opts, errors } = parseFlags(cmdArgv, FLAG_SPEC)
-
-  if (errors.length > 0) {
-    for (const error of errors)
-      io.stderr.write(`design-delta report: ${error}\n`)
-    return 1
-  }
+  const opts = parseCommandFlags("report", cmdArgv, FLAG_SPEC, io.stderr)
+  if (!opts) return 1
 
   const requested = opts.format
     ? String(opts.format)
