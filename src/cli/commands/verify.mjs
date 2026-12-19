@@ -79,7 +79,7 @@ import {
 import { resolvePaths, resolveRunConfig } from "../../core/config.mjs"
 import { loadContracts } from "../../spec/contracts.mjs"
 import { PILLAR_LABELS, PILLAR_MAX } from "../../core/health-score.mjs"
-import { parseFlags } from "../flags.mjs"
+import { parseCommandFlags } from "../flags.mjs"
 import { runAudit } from "./audit.mjs"
 import { gatherHealthScore, sink } from "../gather-health-score.mjs"
 
@@ -138,13 +138,8 @@ function uncheckedSurfaces(contracts, audit, contractsDir) {
 
 export async function runVerify(cmdArgv, ctx) {
   const { io, globalOpts = {}, bus } = ctx
-  const { opts, errors } = parseFlags(cmdArgv, FLAG_SPEC)
-
-  if (errors.length > 0) {
-    for (const error of errors)
-      io.stderr.write(`design-delta verify: ${error}\n`)
-    return 1
-  }
+  const opts = parseCommandFlags("verify", cmdArgv, FLAG_SPEC, io.stderr)
+  if (!opts) return 1
 
   const failOn = opts.failOn || DEFAULT_FAIL_ON
   if (!FAIL_ON_VALUES.includes(failOn)) {

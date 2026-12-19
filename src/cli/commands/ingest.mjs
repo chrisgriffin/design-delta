@@ -55,7 +55,7 @@ import { dirname, join } from "node:path"
 import { resolveConfig, resolveRunConfig } from "../../core/config.mjs"
 import { packageVersion } from "../../core/version.mjs"
 import { loadProvider } from "../../providers/index.mjs"
-import { parseFlags } from "../flags.mjs"
+import { parseCommandFlags } from "../flags.mjs"
 import { compareStrings, parseJson } from "../../core/text.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
@@ -608,13 +608,8 @@ export function serializeSnapshot(snapshot, validate) {
  */
 export async function runIngest(cmdArgv, ctx) {
   const { io, globalOpts = {} } = ctx
-  const { opts, errors } = parseFlags(cmdArgv, FLAG_SPEC)
-
-  if (errors.length > 0) {
-    for (const error of errors)
-      io.stderr.write(`design-delta ingest: ${error}\n`)
-    return 1
-  }
+  const opts = parseCommandFlags("ingest", cmdArgv, FLAG_SPEC, io.stderr)
+  if (!opts) return 1
 
   const rawPaths = opts.positional
   if (rawPaths.length === 0) {

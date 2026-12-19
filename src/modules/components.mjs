@@ -140,10 +140,14 @@
 import {
   compareEntities,
   makeFinding,
+  sortById,
   sortFindings,
-  withSubject,
 } from "../core/findings.mjs"
-import { createRegistry, resolveRuleConfig } from "../core/rules.mjs"
+import {
+  createEmitter,
+  createRegistry,
+  resolveRuleConfig,
+} from "../core/rules.mjs"
 import { resolveConfig } from "../core/config.mjs"
 import { DESIGN_MECHANISM_TYPES } from "../core/mechanisms.mjs"
 import { contractApiView } from "../spec/contracts.mjs"
@@ -814,21 +818,11 @@ export function runComponentsCheck(
       )
     : null
 
-  function emit(ruleId, { side, entity, message, data }) {
-    const { severity } = resolveRuleConfig(ruleId, rulesConfig, registry)
-    if (severity === "off") return
-    findings.push(
-      makeFinding({
-        ruleId,
-        severity,
-        surface: registry.get(ruleId).surface,
-        side,
-        entity,
-        message,
-        ...(data ? { data: withSubject(data, SUBJECT_KEYS) } : {}),
-      }),
-    )
-  }
+  const emit = createEmitter(findings, {
+    rulesConfig,
+    registry,
+    subjectKeys: SUBJECT_KEYS,
+  })
 
   const componentsByFile = new Map()
   for (const component of codeCensus?.components || [])
@@ -845,9 +839,7 @@ export function runComponentsCheck(
     : null
   const matchedDesignKeys = new Set()
 
-  const contractList = [...(contracts || [])].sort((a, b) =>
-    compareEntities(a.id, b.id),
-  )
+  const contractList = sortById(contracts)
 
   // The component file is confirmed to exist either way (a matched component
   // or a confirmed-but-unreadable-props one) — usage is independent of

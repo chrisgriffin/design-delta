@@ -30,7 +30,7 @@ import { resolve } from "node:path"
 
 import { resolvePaths, resolveRunConfig } from "../../core/config.mjs"
 import { loadContracts } from "../../spec/contracts.mjs"
-import { parseFlags } from "../flags.mjs"
+import { parseCommandFlags } from "../flags.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = {
@@ -131,13 +131,8 @@ function renderJson(result, { dirLabel }) {
  */
 export function runContracts(cmdArgv, ctx) {
   const { io, globalOpts = {}, bus } = ctx
-  const { opts, errors } = parseFlags(cmdArgv, FLAG_SPEC)
-
-  if (errors.length > 0) {
-    for (const error of errors)
-      io.stderr.write(`design-delta contracts: ${error}\n`)
-    return 1
-  }
+  const opts = parseCommandFlags("contracts", cmdArgv, FLAG_SPEC, io.stderr)
+  if (!opts) return 1
 
   const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {

@@ -96,7 +96,8 @@ The rest of the top level supports that core:
   `docs/rules.md`.
 - `scripts/` — the two generators for those files and `write-or-check.mjs`,
   their shared write-or-`--check` tail, plus `scripts/ci/`, the
-  guards CI runs over the published package, `action.yml` and the schemas, and
+  guards CI runs over the published package, `action.yml` and the schemas (the
+  first two install the packed tarball through `pack-install.sh`), and
   `check-ruleset.mjs`, run by hand, which compares the required-check record
   against the live branch rulesets ([`docs/ci.md`](ci.md)).
 - `skills/` — the tool's own Claude Code instructions, versioned with the engine

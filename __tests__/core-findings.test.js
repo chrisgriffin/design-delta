@@ -6,6 +6,7 @@ import {
   SIDES,
   makeFinding,
   compareEntities,
+  sortById,
   sortFindings,
   groupFindingsByEntity,
   groupFindingsBySurface,
@@ -359,5 +360,27 @@ describe("hasError", () => {
 
   it("is false for an empty list", () => {
     expect(hasError([])).toBe(false)
+  })
+})
+
+describe("sortById (#189)", () => {
+  test("returns a copy in natural id order and leaves the input alone", () => {
+    const items = [{ id: "button/10" }, { id: "button/2" }, { id: "alert" }]
+    const sorted = sortById(items)
+    expect(sorted.map(item => item.id)).toEqual([
+      "alert",
+      "button/2",
+      "button/10",
+    ])
+    expect(items.map(item => item.id)).toEqual([
+      "button/10",
+      "button/2",
+      "alert",
+    ])
+  })
+
+  test("reads a missing list as an empty one", () => {
+    expect(sortById(undefined)).toEqual([])
+    expect(sortById(null)).toEqual([])
   })
 })

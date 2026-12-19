@@ -208,6 +208,7 @@
 import {
   compareEntities,
   makeFinding,
+  sortById,
   sortFindings,
 } from "../core/findings.mjs"
 import { createRegistry, resolveRuleConfig } from "../core/rules.mjs"
@@ -1439,9 +1440,7 @@ export function runTokensCheck(
     )
   }
 
-  const tokens = [...(tokenCensus?.tokens || [])].sort((a, b) =>
-    compareEntities(a.id, b.id),
-  )
+  const tokens = sortById(tokenCensus?.tokens)
   const vars = [...(cssVarCensus?.vars || [])].sort((a, b) =>
     compareEntities(a.name, b.name),
   )

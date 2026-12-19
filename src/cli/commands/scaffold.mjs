@@ -106,7 +106,7 @@ import {
 import { resolveFramework } from "../../sources/frameworks.mjs"
 import { censusTokens } from "../../sources/code.mjs"
 import { censusStyles } from "../../sources/styles.mjs"
-import { parseFlags } from "../flags.mjs"
+import { parseCommandFlags } from "../flags.mjs"
 import { toPosixRelative } from "../../core/paths.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
@@ -651,13 +651,8 @@ async function runScaffoldUncontracted({
  */
 export async function runScaffold(cmdArgv, ctx) {
   const { io, globalOpts = {}, bus } = ctx
-  const { opts, errors } = parseFlags(cmdArgv, FLAG_SPEC)
-
-  if (errors.length > 0) {
-    for (const error of errors)
-      io.stderr.write(`design-delta scaffold: ${error}\n`)
-    return 1
-  }
+  const opts = parseCommandFlags("scaffold", cmdArgv, FLAG_SPEC, io.stderr)
+  if (!opts) return 1
 
   if (opts.uncontracted) {
     if (opts.positional.length !== 0) {

@@ -875,17 +875,18 @@ function withoutSuggestions(aliasDiagnostics) {
  * suggestion to "fix" it, is worse than saying nothing: applying the
  * suggestion broke that consumer's token build outright.
  *
- * SHARED BY BOTH CALLERS deliberately. `censusTokens` and `censusTokenLint`
- * run the same pre-scan, and fixing only one left `lint` handing out the exact
- * advice `docs/spikes/terrazzo-fit.md` retracts as build-breaking. One helper
- * means a third caller cannot inherit the old behaviour by omission.
+ * SHARED BY BOTH CALLERS deliberately, through `loadParseableDocument`.
+ * `censusTokens` and `censusTokenLint` run the same pre-scan, and fixing only
+ * one left `lint` handing out the exact advice `docs/spikes/terrazzo-fit.md`
+ * retracts as build-breaking. One helper means a third caller cannot inherit
+ * the old behaviour by omission.
  *
  * @returns {object[]} the diagnostics, with resolvable-after-prep entries
  *   reclassified and any file-level problem appended
  */
 function judgeAliasesAgainstResolved(
   aliasDiagnostics,
-  { resolvedTokensFile, tokensFile, root, fs = defaultFs },
+  { resolvedTokensFile, tokensFile, root, fs },
 ) {
   if (!resolvedTokensFile) return aliasDiagnostics
 
@@ -1346,6 +1347,53 @@ function parserInputs(sources, excluded) {
 }
 
 /**
+ * Load the tokens document and drop the leaves Terrazzo cannot parse, for
+ * both `censusTokens` and `censusTokenLint` — one helper, so a fix to one
+ * caller cannot leave the other behind (issue #176).
+ *
+ * Terrazzo's `parse()` REFUSES A WHOLE FILE over one unresolvable alias, so
+ * the treatment is PARTIAL, NOT ALL-OR-NOTHING (issue #123): the unresolvable
+ * aliases come back as diagnostics, ONLY those leaves are excluded, and
+ * everything else is checked. Returning `{ok: false}` for the whole file once
+ * meant two bad leaves out of 657 produced ZERO findings on a real design
+ * system, said only as a diagnostic that read like "we noticed something"
+ * rather than "your token rules did not run".
+ *
+ * Aliases are judged against the document the PARSER resolves when one is
+ * declared (`judgeAliasesAgainstResolved`, issue #176). Only alias
+ * diagnostics name a token; the resolved-file ones that helper can append are
+ * about the FILE, so they never contribute an `undefined` leaf to exclude. A
+ * leaf whose alias reaches an excluded one, or that has no value, is dropped
+ * with it (#134): either would refuse the whole parse.
+ *
+ * @param {object} config the project's config
+ * @param {{root: string, fs: object, step: string, onProgress?: object}} options
+ *   `step` is the progress step a non-empty exclusion is reported under
+ * @returns {{ok: false, diagnostic: object} | {ok: true, sources: object[], aliasDiagnostics: object[], excluded: string[]}}
+ */
+function loadParseableDocument(config, { root, fs, step, onProgress }) {
+  const { tokensFile, resolvedTokensFile, ignore } = resolvePaths(config)
+  const loaded = loadTokenDocument(tokensFile, { root, fs, ignore })
+  if (!loaded.ok) return loaded
+  const { diagnostics: aliasDiagnostics, excluded } = excludeUnparseable(
+    loaded.doc,
+    judgeAliasesAgainstResolved(findUnresolvableAliases(loaded.doc), {
+      resolvedTokensFile,
+      tokensFile,
+      root,
+      fs,
+    }),
+  )
+  if (excluded.length > 0) {
+    onProgress?.skip?.(
+      step,
+      `${excluded.length} token(s) excluded — unresolvable alias`,
+    )
+  }
+  return { ...loaded, aliasDiagnostics, excluded }
+}
+
+/**
  * Load + census the project's DTCG `tokens.json` (ADR-001 D3 — this file IS
  * the token contract), or every `*.json` under `paths.tokensFile` when it
  * names a directory (`loadTokenDocument`). Never throws: a missing path, an
@@ -1373,7 +1421,7 @@ export async function censusTokens(
   config,
   { root = process.cwd(), fs = defaultFs, onProgress } = {},
 ) {
-  const { tokensFile, resolvedTokensFile } = resolvePaths(config)
+  const { tokensFile } = resolvePaths(config)
 
   onProgress?.start?.("tokens", `loading ${tokensFile}`)
 
@@ -1382,42 +1430,15 @@ export async function censusTokens(
     return { ok: false, tokens: [], diagnostics: [diagnostic] }
   }
 
-  const loaded = loadTokenDocument(tokensFile, {
+  const loaded = loadParseableDocument(config, {
     root,
     fs,
-    ignore: resolvePaths(config).ignore,
+    step: "tokens",
+    onProgress,
   })
   if (!loaded.ok) return fail(loaded.diagnostic)
-  const { doc } = loaded
-
-  // PARTIAL, NOT ALL-OR-NOTHING (issue #123). Report the unresolvable aliases
-  // as diagnostics, drop ONLY those leaves, and check everything else. The
-  // previous behavior returned `{ok: false, tokens: []}` for the whole file,
-  // so two bad leaves out of 657 meant this surface produced ZERO findings on
-  // a real design system — and said so only as a diagnostic, which reads like
-  // "we noticed something" rather than "your token rules did not run".
-  // Judged against the document the PARSER resolves when one is declared —
-  // see `judgeAliasesAgainstResolved`, shared with `censusTokenLint` so a
-  // second caller cannot inherit the old behaviour by omission (issue #176).
-  // Only alias diagnostics name a token; the resolved-file ones the helper can
-  // append are about the FILE, so they must not contribute an `undefined` leaf
-  // to exclude. A leaf whose alias reaches an excluded one, or that has no
-  // value, is dropped with it (#134): either would refuse the whole parse.
-  const { diagnostics: aliasDiagnostics, excluded } = excludeUnparseable(
-    doc,
-    judgeAliasesAgainstResolved(findUnresolvableAliases(doc), {
-      resolvedTokensFile,
-      tokensFile,
-      root,
-      fs,
-    }),
-  )
-  if (excluded.length > 0) {
-    onProgress?.skip?.(
-      "tokens",
-      `${excluded.length} token(s) excluded — unresolvable alias`,
-    )
-  }
+  // Partial, not all-or-nothing (#123): see `loadParseableDocument`.
+  const { aliasDiagnostics, excluded } = loaded
 
   let parsed
   try {
@@ -1613,7 +1634,7 @@ export async function censusTokenLint(
   config,
   { root = process.cwd(), onProgress, rules } = {},
 ) {
-  const { tokensFile, resolvedTokensFile } = resolvePaths(config)
+  const { tokensFile } = resolvePaths(config)
 
   const fail = diagnostic => {
     onProgress?.skip?.("lint", diagnostic.message)
@@ -1640,41 +1661,16 @@ export async function censusTokenLint(
     return { ok: true, violations: [], diagnostics: [], delegated: false }
   }
 
-  const loaded = loadTokenDocument(tokensFile, {
+  const loaded = loadParseableDocument(config, {
     root,
     fs: defaultFs,
-    ignore: resolvePaths(config).ignore,
+    step: "lint",
+    onProgress,
   })
   if (!loaded.ok) return fail(loaded.diagnostic)
-  const { doc } = loaded
-
-  // The same pre-scan `censusTokens` runs, and for the same reason: Terrazzo's
-  // `parse()` REFUSES A WHOLE FILE over one unresolvable alias. A real token
-  // file had two, which the token census reports as ordinary diagnostics — so
-  // without this, two bad aliases would take down a surface that has nothing
-  // to do with them.
-  // Same partial treatment as `censusTokens` (issue #123): drop only the
-  // unresolvable leaves so the rest of the file can still be linted, rather
-  // than letting two bad aliases silence every rule.
-  // Judged against the PARSED document too, not only in `censusTokens`
-  // (issue #176). Fixing one caller left `lint` emitting the exact suggestion
-  // `docs/spikes/terrazzo-fit.md` retracts as build-breaking, on any project
-  // that configures lint rules and runs a token prep step.
-  const { diagnostics: aliasDiagnostics, excluded } = excludeUnparseable(
-    doc,
-    judgeAliasesAgainstResolved(
-      findUnresolvableAliases(doc),
-      // No `fs` — this census has no injected seam of its own, so the helper's
-      // default applies rather than inventing a half-honoured one here.
-      { resolvedTokensFile, tokensFile, root },
-    ),
-  )
-  if (excluded.length > 0) {
-    onProgress?.skip?.(
-      "lint",
-      `${excluded.length} token(s) excluded — unresolvable alias`,
-    )
-  }
+  // The same pre-scan `censusTokens` runs, through the same helper, so two
+  // bad aliases cannot take down a surface that has nothing to do with them.
+  const { aliasDiagnostics, excluded } = loaded
 
   const logger = new CollectingLogger({ level: "silent" })
   const input = parserInputs(loaded.sources, excluded)
