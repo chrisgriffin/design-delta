@@ -29,7 +29,7 @@
  * that the schema accepted and the staleness rule could never match, so the
  * example itself produced a finding no author could clear. A generated
  * reference cannot cover this — the guide is hand-written prose, and the
- * `checks` job only pairs `docs/config-reference.md` with its schema — so the
+ * `build` job only pairs `docs/config-reference.md` with its schema — so the
  * binding lives here instead.
  *
  * This follows `layering.test.js`: a cross-cutting rule enforced as a test
