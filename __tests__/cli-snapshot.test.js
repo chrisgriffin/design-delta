@@ -25,25 +25,15 @@ import {
   runCommand,
   withSyntheticProject as withProject,
 } from "./helpers/cli-capture.mjs"
+import { contractedButton } from "./helpers/button-component.mjs"
 
 const runCapture = (argv, opts) => runCommand(runSnapshot, argv, opts)
 const withSyntheticProject = (fn, overrides = {}) =>
   withProject(fn, { components: customComponents(), ...overrides })
 
 function customComponents() {
-  const dir = `${SYNTHETIC_PATHS.componentsDir}/button`
   return [
-    {
-      name: "button",
-      dir: "button",
-      tsx: "export type ButtonProps = { label: string }\nexport function Button({ label }: ButtonProps) { return null }\n",
-      contract: {
-        id: "button",
-        title: "Button",
-        sources: { code: { path: `${dir}/button.tsx` } },
-        props: { label: { type: "string", required: true } },
-      },
-    },
+    contractedButton(),
     {
       name: "orphan",
       dir: "orphan",

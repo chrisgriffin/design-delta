@@ -21,6 +21,19 @@ import { run } from "../src/cli/main.mjs"
 import { createSyntheticProject } from "./helpers/synthetic-project.mjs"
 import { fakeStream, inProject, runMain } from "./helpers/cli-capture.mjs"
 
+// `lint --json` in a fresh synthetic project built from `overrides`.
+async function lintJsonWith(overrides) {
+  const project = createSyntheticProject(overrides)
+  try {
+    return await lintJson(project)
+  } finally {
+    project.cleanup()
+  }
+}
+
+const staleExemptions = result =>
+  result.findings.filter(f => f.ruleId === "coverage/stale-exemption")
+
 const lintCapture = (project, extraArgv = []) =>
   inProject(project, () =>
     runMain(["--config", project.configPath, "lint", ...extraArgv]),
@@ -71,47 +84,35 @@ const TWO_VIOLATIONS_VOCABULARY = {
 
 describe("design-delta lint — exemptions (#181)", () => {
   it("stale-checks a rule that ran CLEAN, not just one that reported", async () => {
-    const project = createSyntheticProject({
+    const result = await lintJsonWith({
       lint: CLEAN_VOCABULARY,
       exemptions: { "lint/vocabulary-invalid": ["long.gone.token"] },
     })
-    try {
-      const result = await lintJson(project)
-      // Precondition: the rule really did report nothing.
-      expect(
-        result.findings.filter(f => f.ruleId === "lint/vocabulary-invalid"),
-      ).toEqual([])
+    // Precondition: the rule really did report nothing.
+    expect(
+      result.findings.filter(f => f.ruleId === "lint/vocabulary-invalid"),
+    ).toEqual([])
 
-      const stale = result.findings.filter(
-        f => f.ruleId === "coverage/stale-exemption",
-      )
-      expect(stale).toHaveLength(1)
-      expect(stale[0].entity).toBe("long.gone.token")
-    } finally {
-      project.cleanup()
-    }
+    const stale = result.findings.filter(
+      f => f.ruleId === "coverage/stale-exemption",
+    )
+    expect(stale).toHaveLength(1)
+    expect(stale[0].entity).toBe("long.gone.token")
   })
 
   it("filters a lint finding the exemption actually matches", async () => {
-    const project = createSyntheticProject({
+    const result = await lintJsonWith({
       lint: TWO_VIOLATIONS_VOCABULARY,
       exemptions: { "lint/vocabulary-invalid": ["acme.color.danger"] },
     })
-    try {
-      const result = await lintJson(project)
-      const invalid = result.findings.filter(
-        f => f.ruleId === "lint/vocabulary-invalid",
-      )
-      expect(invalid.map(f => f.entity)).not.toContain("acme.color.danger")
-      // The OTHER violation is untouched — an exemption waives one entity,
-      // not the rule.
-      expect(invalid.map(f => f.entity)).toContain("acme.color.bg")
-      expect(
-        result.findings.filter(f => f.ruleId === "coverage/stale-exemption"),
-      ).toEqual([])
-    } finally {
-      project.cleanup()
-    }
+    const invalid = result.findings.filter(
+      f => f.ruleId === "lint/vocabulary-invalid",
+    )
+    expect(invalid.map(f => f.entity)).not.toContain("acme.color.danger")
+    // The OTHER violation is untouched — an exemption waives one entity,
+    // not the rule.
+    expect(invalid.map(f => f.entity)).toContain("acme.color.bg")
+    expect(staleExemptions(result)).toEqual([])
   })
 
   it("does not report OTHER rules' exemptions stale when --rule narrows", async () => {
@@ -124,9 +125,7 @@ describe("design-delta lint — exemptions (#181)", () => {
     })
     try {
       const result = await lintJson(project, ["--rule", "core/valid-color"])
-      expect(
-        result.findings.filter(f => f.ruleId === "coverage/stale-exemption"),
-      ).toEqual([])
+      expect(staleExemptions(result)).toEqual([])
     } finally {
       project.cleanup()
     }
@@ -135,19 +134,12 @@ describe("design-delta lint — exemptions (#181)", () => {
   it("does not stale-check a rule turned off", async () => {
     // A disabled rule returns before producing anything, so it has reported
     // nothing for the same "no evidence" reason as a surface that never ran.
-    const project = createSyntheticProject({
+    const result = await lintJsonWith({
       lint: CLEAN_VOCABULARY,
       rules: { "lint/vocabulary-invalid": "off" },
       exemptions: { "lint/vocabulary-invalid": ["long.gone.token"] },
     })
-    try {
-      const result = await lintJson(project)
-      expect(
-        result.findings.filter(f => f.ruleId === "coverage/stale-exemption"),
-      ).toEqual([])
-    } finally {
-      project.cleanup()
-    }
+    expect(staleExemptions(result)).toEqual([])
   })
 
   it("does not stale-check lint/token-rule when no lint rules are configured", async () => {
@@ -155,47 +147,28 @@ describe("design-delta lint — exemptions (#181)", () => {
     // so `ok` alone cannot distinguish "ran and found nothing" from "never
     // ran". Only `delegated` can, and this is the case that tells them apart:
     // no `lint.rules` block at all.
-    const project = createSyntheticProject({
+    const result = await lintJsonWith({
       exemptions: { "lint/token-rule": ["some.token"] },
     })
-    try {
-      const result = await lintJson(project)
-      expect(
-        result.findings.filter(f => f.ruleId === "coverage/stale-exemption"),
-      ).toEqual([])
-    } finally {
-      project.cleanup()
-    }
+    expect(staleExemptions(result)).toEqual([])
   })
 
   it("reports how many findings the exemptions hid", async () => {
     // A waiver that silences findings without saying so turns "0 findings"
     // into a claim the run did not earn.
-    const project = createSyntheticProject({
+    const result = await lintJsonWith({
       lint: VIOLATING_VOCABULARY,
       exemptions: { "lint/vocabulary-invalid": ["acme.color.danger"] },
     })
-    try {
-      const result = await lintJson(project)
-      expect(result.counts.exempted).toBe(1)
-    } finally {
-      project.cleanup()
-    }
+    expect(result.counts.exempted).toBe(1)
   })
 
   it("never reports a glob stale", async () => {
-    const project = createSyntheticProject({
+    const result = await lintJsonWith({
       lint: CLEAN_VOCABULARY,
       exemptions: { "lint/vocabulary-invalid": ["acme.color.legacy-*"] },
     })
-    try {
-      const result = await lintJson(project)
-      expect(
-        result.findings.filter(f => f.ruleId === "coverage/stale-exemption"),
-      ).toEqual([])
-    } finally {
-      project.cleanup()
-    }
+    expect(staleExemptions(result)).toEqual([])
   })
 })
 
@@ -359,7 +332,7 @@ describe("design-delta lint — contract lint (#406)", () => {
   it("loads the contracts and reports an enum outside the configured vocabulary", async () => {
     // The synthetic badge declares size: sm|md|lg; governing `size` with only
     // sm|md makes "lg" the one finding.
-    const project = createSyntheticProject({
+    const result = await lintJsonWith({
       lint: {
         contracts: {
           nameCase: "camelCase",
@@ -367,38 +340,28 @@ describe("design-delta lint — contract lint (#406)", () => {
         },
       },
     })
-    try {
-      const result = await lintJson(project)
-      const enumFindings = result.findings.filter(
-        f => f.ruleId === "lint/contract-enum-invalid",
-      )
-      expect(enumFindings).toHaveLength(1)
-      expect(enumFindings[0].entity).toBe("badge")
-      expect(enumFindings[0].data.invalid).toEqual(["lg"])
-      // Every synthetic contract is camelCase — the case rule ran and found
-      // nothing, which is a run that happened, not one that never started.
-      expect(
-        result.findings.filter(f => f.ruleId === "lint/contract-name-case"),
-      ).toEqual([])
-    } finally {
-      project.cleanup()
-    }
+    const enumFindings = result.findings.filter(
+      f => f.ruleId === "lint/contract-enum-invalid",
+    )
+    expect(enumFindings).toHaveLength(1)
+    expect(enumFindings[0].entity).toBe("badge")
+    expect(enumFindings[0].data.invalid).toEqual(["lg"])
+    // Every synthetic contract is camelCase — the case rule ran and found
+    // nothing, which is a run that happened, not one that never started.
+    expect(
+      result.findings.filter(f => f.ruleId === "lint/contract-name-case"),
+    ).toEqual([])
   })
 
   it("stale-checks a contract-lint exemption only when the rule ran", async () => {
-    const project = createSyntheticProject({
+    const result = await lintJsonWith({
       lint: { contracts: { nameCase: "camelCase" } },
       exemptions: { "lint/contract-name-case": ["long-gone"] },
     })
-    try {
-      const result = await lintJson(project)
-      const stale = result.findings.filter(
-        f => f.ruleId === "coverage/stale-exemption",
-      )
-      expect(stale.map(f => f.entity)).toEqual(["long-gone"])
-    } finally {
-      project.cleanup()
-    }
+    const stale = result.findings.filter(
+      f => f.ruleId === "coverage/stale-exemption",
+    )
+    expect(stale.map(f => f.entity)).toEqual(["long-gone"])
   })
 })
 
@@ -413,7 +376,7 @@ describe("design-delta lint — design naming (#407)", () => {
     // Synthetic snapshots: variables fg/default + bg/default, components
     // Field + Badge. A variables pattern requiring an underscore fails both
     // variables; the component pattern accepts both.
-    const project = createSyntheticProject({
+    const result = await lintJsonWith({
       design: { provider: "figma" },
       lint: {
         designNames: {
@@ -422,37 +385,27 @@ describe("design-delta lint — design naming (#407)", () => {
         },
       },
     })
-    try {
-      const result = await lintJson(project)
-      const named = result.findings.filter(
-        f => f.ruleId === "lint/design-name-invalid",
-      )
-      expect(named.map(f => f.entity)).toEqual(["bg/default", "fg/default"])
-      expect(named.every(f => f.side === "design")).toBe(true)
-    } finally {
-      project.cleanup()
-    }
+    const named = result.findings.filter(
+      f => f.ruleId === "lint/design-name-invalid",
+    )
+    expect(named.map(f => f.entity)).toEqual(["bg/default", "fg/default"])
+    expect(named.every(f => f.side === "design")).toBe(true)
   })
 
   it("states an unreadable design side as a diagnostic instead of silently checking nothing", async () => {
-    const project = createSyntheticProject({
+    const result = await lintJsonWith({
       // No design.provider configured — the check cannot load a provider.
       lint: { designNames: { variablePattern: "^[a-z]+$" } },
     })
-    try {
-      const result = await lintJson(project)
-      expect(
-        result.findings.filter(f => f.ruleId === "lint/design-name-invalid"),
-      ).toEqual([])
-      expect(
-        result.diagnostics.some(
-          d =>
-            d.code === "design-side-unavailable" &&
-            d.message.includes("design naming lint skipped"),
-        ),
-      ).toBe(true)
-    } finally {
-      project.cleanup()
-    }
+    expect(
+      result.findings.filter(f => f.ruleId === "lint/design-name-invalid"),
+    ).toEqual([])
+    expect(
+      result.diagnostics.some(
+        d =>
+          d.code === "design-side-unavailable" &&
+          d.message.includes("design naming lint skipped"),
+      ),
+    ).toBe(true)
   })
 })

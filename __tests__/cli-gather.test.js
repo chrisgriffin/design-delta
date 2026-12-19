@@ -13,14 +13,49 @@ import {
   withSyntheticProject,
 } from "./helpers/cli-capture.mjs"
 
+const FIGMA = { design: { provider: "figma" } }
+
+// `argv` in a project with no design provider: exit 1, nothing on stdout,
+// and the reason on stderr.
+async function expectNoProviderRefusal(argv) {
+  await withSyntheticProject(async () => {
+    const { code, stderr, stdout } = await runCapture(argv)
+    expect(code).toBe(1)
+    expect(stdout).toBe("")
+    expect(stderr).toContain("no design.provider configured")
+  })
+}
+
+// `argv` in a figma project whose one contract addresses no design node:
+// exit 0 and a plan with no targets.
+async function expectEmptyPlan(argv) {
+  await withSyntheticProject(
+    async () => {
+      const { code, stdout } = await runCapture(argv)
+      expect(code).toBe(0)
+      const plan = JSON.parse(stdout)
+      expect(plan.targets).toEqual([])
+    },
+    {
+      ...FIGMA,
+      components: [
+        {
+          name: "plain",
+          tsx: "export function Plain() { return null }\n",
+          contract: {
+            id: "plain",
+            title: "Plain",
+            sources: { code: { path: "src/ui/plain/plain.tsx" } },
+          },
+        },
+      ],
+    },
+  )
+}
+
 describe("design-delta gather", () => {
   it("fails with a stated reason when design.provider is unconfigured", async () => {
-    await withSyntheticProject(async () => {
-      const { code, stderr, stdout } = await runCapture(["gather"])
-      expect(code).toBe(1)
-      expect(stdout).toBe("")
-      expect(stderr).toContain("no design.provider configured")
-    })
+    await expectNoProviderRefusal(["gather"])
   })
 
   it("fails with a stated reason for an unknown provider key", async () => {
@@ -38,199 +73,109 @@ describe("design-delta gather", () => {
     // The synthetic project's field/badge contracts both address
     // `fileKeys.components` (see synthetic-project.mjs) — one file key,
     // even with two contracts declaring it, since scope is the UNION.
-    await withSyntheticProject(
-      async () => {
-        // Progress from loading contracts DOES go to stderr (D8) — the
-        // invariant under test is stdout carrying ONLY the JSON plan.
-        const { code, stdout } = await runCapture(["gather"])
-        expect(code).toBe(0)
-        const plan = JSON.parse(stdout)
-        expect(plan.provider).toBe("figma")
-        expect(plan.tool).toBe("list_file_components_for_code_connect")
-        expect(plan.targets.map(t => t.fileKey)).toEqual([
-          SYNTHETIC_FILE_KEYS.components,
-        ])
-      },
-      { design: { provider: "figma" } },
-    )
+    await withSyntheticProject(async () => {
+      // Progress from loading contracts DOES go to stderr (D8) — the
+      // invariant under test is stdout carrying ONLY the JSON plan.
+      const { code, stdout } = await runCapture(["gather"])
+      expect(code).toBe(0)
+      const plan = JSON.parse(stdout)
+      expect(plan.provider).toBe("figma")
+      expect(plan.tool).toBe("list_file_components_for_code_connect")
+      expect(plan.targets.map(t => t.fileKey)).toEqual([
+        SYNTHETIC_FILE_KEYS.components,
+      ])
+    }, FIGMA)
   })
 
   it("output path for each target lands under snapshotDir/raw", async () => {
-    await withSyntheticProject(
-      async project => {
-        const { stdout } = await runCapture(["gather"])
-        const plan = JSON.parse(stdout)
-        expect(plan.targets.length).toBeGreaterThan(0)
-        for (const target of plan.targets) {
-          expect(target.outputPath).toBe(
-            `${project.config.paths.snapshotDir}/raw/${target.fileKey}.json`,
-          )
-        }
-      },
-      { design: { provider: "figma" } },
-    )
+    await withSyntheticProject(async project => {
+      const { stdout } = await runCapture(["gather"])
+      const plan = JSON.parse(stdout)
+      expect(plan.targets.length).toBeGreaterThan(0)
+      for (const target of plan.targets) {
+        expect(target.outputPath).toBe(
+          `${project.config.paths.snapshotDir}/raw/${target.fileKey}.json`,
+        )
+      }
+    }, FIGMA)
   })
 
   it("a project with no sources.design anywhere prints a vacuous (empty-targets) plan, not an error", async () => {
-    await withSyntheticProject(
-      async () => {
-        const { code, stdout } = await runCapture(["gather"])
-        expect(code).toBe(0)
-        const plan = JSON.parse(stdout)
-        expect(plan.targets).toEqual([])
-      },
-      {
-        design: { provider: "figma" },
-        components: [
-          {
-            name: "plain",
-            tsx: "export function Plain() { return null }\n",
-            contract: {
-              id: "plain",
-              title: "Plain",
-              sources: { code: { path: "src/ui/plain/plain.tsx" } },
-            },
-          },
-        ],
-      },
-    )
+    await expectEmptyPlan(["gather"])
   })
 })
 
 describe("design-delta gather --tokens (ADR-003 Phase 5.3)", () => {
   it("fails with a stated reason when design.provider is unconfigured", async () => {
-    await withSyntheticProject(async () => {
-      const { code, stderr, stdout } = await runCapture(["gather", "--tokens"])
-      expect(code).toBe(1)
-      expect(stdout).toBe("")
-      expect(stderr).toContain("no design.provider configured")
-    })
+    await expectNoProviderRefusal(["gather", "--tokens"])
   })
 
   it("prints the file-level plan (#380): variables + text styles per addressed FILE, never per node", async () => {
     // Field (10:20) and Badge (30:40) both address the same file key — ONE
     // file, TWO targets (the two structured tools), regardless of node count.
-    await withSyntheticProject(
-      async () => {
-        const { code, stdout } = await runCapture(["gather", "--tokens"])
-        expect(code).toBe(0)
-        const plan = JSON.parse(stdout)
-        expect(plan.provider).toBe("figma")
-        expect(plan.tool).toBe("figma_get_variables")
-        expect(plan.targets.map(t => t.tool)).toEqual([
-          "figma_get_variables",
-          "figma_get_text_styles",
-        ])
-        for (const target of plan.targets) {
-          expect(target.fileKey).toBe(SYNTHETIC_FILE_KEYS.components)
-          expect(target.nodeId).toBeUndefined()
-        }
-      },
-      { design: { provider: "figma" } },
-    )
+    await withSyntheticProject(async () => {
+      const { code, stdout } = await runCapture(["gather", "--tokens"])
+      expect(code).toBe(0)
+      const plan = JSON.parse(stdout)
+      expect(plan.provider).toBe("figma")
+      expect(plan.tool).toBe("figma_get_variables")
+      expect(plan.targets.map(t => t.tool)).toEqual([
+        "figma_get_variables",
+        "figma_get_text_styles",
+      ])
+      for (const target of plan.targets) {
+        expect(target.fileKey).toBe(SYNTHETIC_FILE_KEYS.components)
+        expect(target.nodeId).toBeUndefined()
+      }
+    }, FIGMA)
   })
 
   it("output paths land under snapshotDir/raw, keyed by fileKey and the tool's suffix", async () => {
-    await withSyntheticProject(
-      async project => {
-        const { stdout } = await runCapture(["gather", "--tokens"])
-        const plan = JSON.parse(stdout)
-        const rawDir = `${project.config.paths.snapshotDir}/raw`
-        expect(plan.targets.map(t => t.outputPath)).toEqual([
-          `${rawDir}/${SYNTHETIC_FILE_KEYS.components}-variables.json`,
-          `${rawDir}/${SYNTHETIC_FILE_KEYS.components}-text-styles.json`,
-        ])
-      },
-      { design: { provider: "figma" } },
-    )
+    await withSyntheticProject(async project => {
+      const { stdout } = await runCapture(["gather", "--tokens"])
+      const plan = JSON.parse(stdout)
+      const rawDir = `${project.config.paths.snapshotDir}/raw`
+      expect(plan.targets.map(t => t.outputPath)).toEqual([
+        `${rawDir}/${SYNTHETIC_FILE_KEYS.components}-variables.json`,
+        `${rawDir}/${SYNTHETIC_FILE_KEYS.components}-text-styles.json`,
+      ])
+    }, FIGMA)
   })
 
   it("a project with no sources.design anywhere prints a vacuous (empty-targets) plan, not an error", async () => {
-    await withSyntheticProject(
-      async () => {
-        const { code, stdout } = await runCapture(["gather"])
-        expect(code).toBe(0)
-        const plan = JSON.parse(stdout)
-        expect(plan.targets).toEqual([])
-      },
-      {
-        design: { provider: "figma" },
-        components: [
-          {
-            name: "plain",
-            tsx: "export function Plain() { return null }\n",
-            contract: {
-              id: "plain",
-              title: "Plain",
-              sources: { code: { path: "src/ui/plain/plain.tsx" } },
-            },
-          },
-        ],
-      },
-    )
+    await expectEmptyPlan(["gather"])
   })
-})
 
-describe("design-delta gather --tokens (ADR-003 Phase 5.3)", () => {
   it("fails with a stated reason when design.provider is unconfigured", async () => {
-    await withSyntheticProject(async () => {
-      const { code, stderr, stdout } = await runCapture(["gather", "--tokens"])
-      expect(code).toBe(1)
-      expect(stdout).toBe("")
-      expect(stderr).toContain("no design.provider configured")
-    })
+    await expectNoProviderRefusal(["gather", "--tokens"])
   })
 
   it("a project with no sources.design anywhere prints a vacuous (empty-targets) plan, not an error", async () => {
-    await withSyntheticProject(
-      async () => {
-        const { code, stdout } = await runCapture(["gather", "--tokens"])
-        expect(code).toBe(0)
-        const plan = JSON.parse(stdout)
-        expect(plan.targets).toEqual([])
-      },
-      {
-        design: { provider: "figma" },
-        components: [
-          {
-            name: "plain",
-            tsx: "export function Plain() { return null }\n",
-            contract: {
-              id: "plain",
-              title: "Plain",
-              sources: { code: { path: "src/ui/plain/plain.tsx" } },
-            },
-          },
-        ],
-      },
-    )
+    await expectEmptyPlan(["gather", "--tokens"])
   })
 })
 
 describe("design-delta gather --bindings (issue #401, retargeted in #417)", () => {
   it("prints one per-file bindings plan covering every addressed contract", async () => {
-    await withSyntheticProject(
-      async project => {
-        const { code, stdout } = await runCapture([
-          "--config",
-          project.configPath,
-          "gather",
-          "--bindings",
-        ])
-        expect(code).toBe(0)
-        const plan = JSON.parse(stdout)
-        expect(plan.tool).toBe("figma_execute")
-        // The synthetic project's two contracts both carry sources.design,
-        // and both address the SAME file — so they gather in one call.
-        expect(plan.targets).toHaveLength(1)
-        const [target] = plan.targets
-        expect(target.nodeIds).toHaveLength(2)
-        for (const nodeId of target.nodeIds) expect(nodeId).toMatch(/^\d+:\d+$/)
-        expect(target.args.code).toContain("getVariableByIdAsync")
-        expect(target.outputPath).toMatch(/-bindings\.json$/)
-      },
-      { design: { provider: "figma" } },
-    )
+    await withSyntheticProject(async project => {
+      const { code, stdout } = await runCapture([
+        "--config",
+        project.configPath,
+        "gather",
+        "--bindings",
+      ])
+      expect(code).toBe(0)
+      const plan = JSON.parse(stdout)
+      expect(plan.tool).toBe("figma_execute")
+      // The synthetic project's two contracts both carry sources.design,
+      // and both address the SAME file — so they gather in one call.
+      expect(plan.targets).toHaveLength(1)
+      const [target] = plan.targets
+      expect(target.nodeIds).toHaveLength(2)
+      for (const nodeId of target.nodeIds) expect(nodeId).toMatch(/^\d+:\d+$/)
+      expect(target.args.code).toContain("getVariableByIdAsync")
+      expect(target.outputPath).toMatch(/-bindings\.json$/)
+    }, FIGMA)
   })
 })
 

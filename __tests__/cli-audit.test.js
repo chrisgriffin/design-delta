@@ -36,6 +36,58 @@ import {
   runMain as runCapture,
   withSyntheticProject,
 } from "./helpers/cli-capture.mjs"
+import {
+  audit,
+  auditJson,
+  BADGE_SIZE_DRIFT,
+  orphanDesignComponent,
+  orphanDesignOverrides,
+  ghostLayerDesignOverrides,
+  ruleIds,
+} from "./helpers/cli-audit.mjs"
+
+// Rewrites the project's config through `edit`.
+function editConfig(project, edit) {
+  const config = JSON.parse(readFileSync(project.configPath, "utf8"))
+  edit(config)
+  writeFileSync(project.configPath, JSON.stringify(config))
+}
+
+// An unknown `design.provider` is reported as a diagnostic, never as silence.
+function expectUnknownProviderDiagnostic(payload) {
+  expect(payload.skipped?.design).toMatch(/not a known provider/)
+  expect(payload.diagnostics).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        code: "design-provider-invalid",
+        message: expect.stringMatching(/not a known provider/),
+      }),
+    ]),
+  )
+}
+
+// `audit --components` exits 0 with no design coverage finding; returns its
+// payload.
+async function expectNoDesignCoverage(project) {
+  const { code, payload } = await auditJson(project, "--components", "--json")
+  expect(code).toBe(0)
+  expect(ruleIds(payload)).not.toContain("coverage/design-only")
+  expect(ruleIds(payload)).not.toContain("coverage/design-missing")
+  return payload
+}
+
+// `audit --tokens` exits 0 with no untracked design value; returns its
+// payload.
+async function expectNoUntrackedDesignValues(project) {
+  const { code, payload } = await auditJson(project, "--tokens", "--json")
+  expect(code).toBe(0)
+  expect(ruleIds(payload)).not.toContain("tokens/design-value-untracked")
+  return payload
+}
+
+// The findings the design side reported.
+const designFindings = payload =>
+  payload.findings.filter(f => f.side === "design")
 
 // A single, self-contained component whose stylesheet DELIBERATELY binds a
 // different token than its contract declares — a generic, in-repo fixture
@@ -142,15 +194,12 @@ function dynamicImportComponents() {
 describe("design-delta audit — components surface, end to end", () => {
   it("finds exactly the badge size drift and nothing else", async () => {
     await withSyntheticProject(async project => {
-      const { code, stdout } = await runCapture([
-        "audit",
+      const { code, payload } = await auditJson(
+        project,
         "--components",
         "--json",
-        "--config",
-        project.configPath,
-      ])
+      )
       expect(code).toBe(0) // no --check: audit never fails on its own
-      const payload = JSON.parse(stdout)
       expect(payload.counts).toEqual({
         contracts: 2,
         components: 2,
@@ -160,28 +209,14 @@ describe("design-delta audit — components surface, end to end", () => {
       })
       expect(payload.findings).toHaveLength(1)
       expect(payload.findings[0]).toEqual(
-        expect.objectContaining({
-          ruleId: "components/enum-values-mismatch",
-          entity: "badge",
-          data: {
-            prop: "size",
-            added: [],
-            removed: ["lg"],
-            subject: { prop: "size" },
-          },
-        }),
+        expect.objectContaining(BADGE_SIZE_DRIFT),
       )
     })
   })
 
   it("--check exits 1 when an error-severity finding exists", async () => {
     await withSyntheticProject(async project => {
-      const { code } = await runCapture([
-        "audit",
-        "--check",
-        "--config",
-        project.configPath,
-      ])
+      const { code } = await audit(project, "--check")
       // enum-values-mismatch defaults to "error" severity.
       expect(code).toBe(1)
     })
@@ -189,32 +224,26 @@ describe("design-delta audit — components surface, end to end", () => {
 
   it("without --check, the same run exits 0 despite the error-severity finding", async () => {
     await withSyntheticProject(async project => {
-      const { code } = await runCapture([
-        "audit",
-        "--config",
-        project.configPath,
-      ])
+      const { code } = await audit(project)
       expect(code).toBe(0)
     })
   })
 
   it("--check exits 0 once the drift is silenced via config", async () => {
     await withSyntheticProject(async project => {
-      const config = JSON.parse(readFileSync(project.configPath, "utf8"))
-      config.rules = { "components/enum-values-mismatch": "off" }
-      writeFileSync(project.configPath, JSON.stringify(config))
+      editConfig(project, config => {
+        config.rules = { "components/enum-values-mismatch": "off" }
+      })
 
       // Scoped to --components: this test is about the components rule's
       // "off" honoring config, not about the tokens surface's own (separate,
       // deliberate) finding — see the file docblock.
-      const { code, stdout } = await runCapture([
-        "audit",
+      const { code, stdout } = await audit(
+        project,
         "--components",
         "--check",
         "--json",
-        "--config",
-        project.configPath,
-      ])
+      )
       expect(code).toBe(0)
       expect(JSON.parse(stdout).findings).toEqual([])
     })
@@ -222,12 +251,7 @@ describe("design-delta audit — components surface, end to end", () => {
 
   it("human output lists the finding under its component entity", async () => {
     await withSyntheticProject(async project => {
-      const { stdout } = await runCapture([
-        "audit",
-        "--components",
-        "--config",
-        project.configPath,
-      ])
+      const { stdout } = await audit(project, "--components")
       expect(stdout).toContain("badge")
       expect(stdout).toContain("components/enum-values-mismatch")
       expect(stdout).toContain("1 error(s), 0 warn(s), 0 review(s)")
@@ -237,15 +261,12 @@ describe("design-delta audit — components surface, end to end", () => {
   it("does not false-positive components/unused-component for a component reached only via dynamic import(...) (#254)", async () => {
     await withSyntheticProject(
       async project => {
-        const { code, stdout } = await runCapture([
-          "audit",
+        const { code, payload } = await auditJson(
+          project,
           "--components",
           "--json",
-          "--config",
-          project.configPath,
-        ])
+        )
         expect(code).toBe(0)
-        const payload = JSON.parse(stdout)
         // "panel" imports nothing and is imported by nothing itself, so it
         // LEGITIMATELY fires unused-component — the regression this guards
         // against is specifically "chart", which "panel" reaches only via a
@@ -265,15 +286,8 @@ describe("design-delta audit — components surface, end to end", () => {
 describe("design-delta audit — tokens surface, end to end (issue #102)", () => {
   it("finds exactly the unemitted 'danger' token and nothing else", async () => {
     await withSyntheticProject(async project => {
-      const { code, stdout } = await runCapture([
-        "audit",
-        "--tokens",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
+      const { code, payload } = await auditJson(project, "--tokens", "--json")
       expect(code).toBe(0) // no --check: audit never fails on its own
-      const payload = JSON.parse(stdout)
       expect(payload.counts).toEqual({
         tokens: 3,
         cssVars: 2,
@@ -299,13 +313,7 @@ describe("design-delta audit — tokens surface, end to end (issue #102)", () =>
 
   it("--check does not exit 1 on a warn-severity token finding", async () => {
     await withSyntheticProject(async project => {
-      const { code } = await runCapture([
-        "audit",
-        "--tokens",
-        "--check",
-        "--config",
-        project.configPath,
-      ])
+      const { code } = await audit(project, "--tokens", "--check")
       // token-unreferenced defaults to "review" — --check only gates on error.
       expect(code).toBe(0)
     })
@@ -313,18 +321,16 @@ describe("design-delta audit — tokens surface, end to end (issue #102)", () =>
 
   it("--check exits 0 once the finding is silenced via config", async () => {
     await withSyntheticProject(async project => {
-      const config = JSON.parse(readFileSync(project.configPath, "utf8"))
-      config.rules = { "tokens/token-unreferenced": "off" }
-      writeFileSync(project.configPath, JSON.stringify(config))
+      editConfig(project, config => {
+        config.rules = { "tokens/token-unreferenced": "off" }
+      })
 
-      const { code, stdout } = await runCapture([
-        "audit",
+      const { code, stdout } = await audit(
+        project,
         "--tokens",
         "--check",
         "--json",
-        "--config",
-        project.configPath,
-      ])
+      )
       expect(code).toBe(0)
       expect(JSON.parse(stdout).findings).toEqual([])
     })
@@ -334,15 +340,8 @@ describe("design-delta audit — tokens surface, end to end (issue #102)", () =>
 describe("design-delta audit — styles surface, end to end (issue #103)", () => {
   it("the default synthetic project's styles surface is clean", async () => {
     await withSyntheticProject(async project => {
-      const { code, stdout } = await runCapture([
-        "audit",
-        "--styles",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
+      const { code, payload } = await auditJson(project, "--styles", "--json")
       expect(code).toBe(0)
-      const payload = JSON.parse(stdout)
       // field's root binds "color"/"background" and badge's root binds
       // "color" — both exactly matching their SCSS (see
       // synthetic-project.mjs); "root" maps via the sole-top-level-selector
@@ -365,15 +364,8 @@ describe("design-delta audit — styles surface, end to end (issue #103)", () =>
     // the default fixture's unrelated components/tokens drift.
     await withSyntheticProject(
       async project => {
-        const { code, stdout } = await runCapture([
-          "audit",
-          "--styles",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
+        const { code, payload } = await auditJson(project, "--styles", "--json")
         expect(code).toBe(0) // no --check
-        const payload = JSON.parse(stdout)
         expect(payload.findings).toEqual([
           expect.objectContaining({
             ruleId: "styles/token-mismatch",
@@ -400,13 +392,7 @@ describe("design-delta audit — styles surface, end to end (issue #103)", () =>
   it("--check exits 1 on the mismatch (error severity)", async () => {
     await withSyntheticProject(
       async project => {
-        const { code } = await runCapture([
-          "audit",
-          "--styles",
-          "--check",
-          "--config",
-          project.configPath,
-        ])
+        const { code } = await audit(project, "--styles", "--check")
         expect(code).toBe(1)
       },
       { components: [renderMismatchedTag()] },
@@ -416,18 +402,16 @@ describe("design-delta audit — styles surface, end to end (issue #103)", () =>
   it("--check exits 0 once the mismatch is silenced via config", async () => {
     await withSyntheticProject(
       async project => {
-        const config = JSON.parse(readFileSync(project.configPath, "utf8"))
-        config.rules = { "styles/token-mismatch": "off" }
-        writeFileSync(project.configPath, JSON.stringify(config))
+        editConfig(project, config => {
+          config.rules = { "styles/token-mismatch": "off" }
+        })
 
-        const { code, stdout } = await runCapture([
-          "audit",
+        const { code, stdout } = await audit(
+          project,
           "--styles",
           "--check",
           "--json",
-          "--config",
-          project.configPath,
-        ])
+        )
         expect(code).toBe(0)
         expect(JSON.parse(stdout).findings).toEqual([])
       },
@@ -439,13 +423,7 @@ describe("design-delta audit — styles surface, end to end (issue #103)", () =>
 describe("design-delta audit — no scope flag runs every surface", () => {
   it("combines the components drift and the tokens finding in one findings list, and the styles/anatomy surfaces are clean", async () => {
     await withSyntheticProject(async project => {
-      const { stdout } = await runCapture([
-        "audit",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
-      const payload = JSON.parse(stdout)
+      const { payload } = await auditJson(project, "--json")
       expect(payload.counts).toEqual({
         contracts: 2,
         components: 2,
@@ -505,15 +483,12 @@ describe("design-delta audit — coverage/unfinished-contract (issue #350)", () 
   it("fires for a contract whose file still carries a _scaffold marker", async () => {
     await withSyntheticProject(
       async project => {
-        const { code, stdout } = await runCapture([
-          "audit",
+        const { code, payload } = await auditJson(
+          project,
           "--components",
           "--json",
-          "--config",
-          project.configPath,
-        ])
+        )
         expect(code).toBe(0)
-        const payload = JSON.parse(stdout)
         expect(
           payload.findings.filter(
             f => f.ruleId === "coverage/unfinished-contract",
@@ -531,13 +506,7 @@ describe("design-delta audit — coverage/unfinished-contract (issue #350)", () 
 
   it("stays silent for a contract with no marker", async () => {
     await withSyntheticProject(async project => {
-      const { stdout } = await runCapture([
-        "audit",
-        "--components",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
+      const { stdout } = await audit(project, "--components", "--json")
       expect(
         JSON.parse(stdout).findings.some(
           f => f.ruleId === "coverage/unfinished-contract",
@@ -550,15 +519,8 @@ describe("design-delta audit — coverage/unfinished-contract (issue #350)", () 
 describe("design-delta audit — anatomy surface, end to end (issue #104)", () => {
   it("the default synthetic project's anatomy surface is clean", async () => {
     await withSyntheticProject(async project => {
-      const { code, stdout } = await runCapture([
-        "audit",
-        "--anatomy",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
+      const { code, payload } = await auditJson(project, "--anatomy", "--json")
       expect(code).toBe(0)
-      const payload = JSON.parse(stdout)
       expect(payload.counts).toEqual({
         contracts: 2,
         anatomyComponents: 2,
@@ -573,15 +535,12 @@ describe("design-delta audit — anatomy surface, end to end (issue #104)", () =
   it("catches a deliberate element mismatch between the contract and the rendered JSX", async () => {
     await withSyntheticProject(
       async project => {
-        const { code, stdout } = await runCapture([
-          "audit",
+        const { code, payload } = await auditJson(
+          project,
           "--anatomy",
           "--json",
-          "--config",
-          project.configPath,
-        ])
+        )
         expect(code).toBe(0) // no --check
-        const payload = JSON.parse(stdout)
         expect(payload.findings).toEqual([
           expect.objectContaining({
             ruleId: "anatomy/element-mismatch",
@@ -603,13 +562,7 @@ describe("design-delta audit — anatomy surface, end to end (issue #104)", () =
   it("--check exits 1 on the mismatch (error severity)", async () => {
     await withSyntheticProject(
       async project => {
-        const { code } = await runCapture([
-          "audit",
-          "--anatomy",
-          "--check",
-          "--config",
-          project.configPath,
-        ])
+        const { code } = await audit(project, "--anatomy", "--check")
         expect(code).toBe(1)
       },
       { components: [renderMismatchedAnatomyTag()] },
@@ -619,18 +572,16 @@ describe("design-delta audit — anatomy surface, end to end (issue #104)", () =
   it("--check exits 0 once the mismatch is silenced via config", async () => {
     await withSyntheticProject(
       async project => {
-        const config = JSON.parse(readFileSync(project.configPath, "utf8"))
-        config.rules = { "anatomy/element-mismatch": "off" }
-        writeFileSync(project.configPath, JSON.stringify(config))
+        editConfig(project, config => {
+          config.rules = { "anatomy/element-mismatch": "off" }
+        })
 
-        const { code, stdout } = await runCapture([
-          "audit",
+        const { code, stdout } = await audit(
+          project,
           "--anatomy",
           "--check",
           "--json",
-          "--config",
-          project.configPath,
-        ])
+        )
         expect(code).toBe(0)
         expect(JSON.parse(stdout).findings).toEqual([])
       },
@@ -642,12 +593,7 @@ describe("design-delta audit — anatomy surface, end to end (issue #104)", () =
 describe("design-delta audit — stream/flag behavior (surface-agnostic)", () => {
   it("keeps stdout clean of progress under --json; progress goes only to stderr", async () => {
     await withSyntheticProject(async project => {
-      const { stdout, stderr } = await runCapture([
-        "audit",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
+      const { stdout, stderr } = await audit(project, "--json")
       expect(() => JSON.parse(stdout)).not.toThrow()
       expect(stdout).not.toContain("[design-delta]")
       expect(stderr).toContain("[design-delta]")
@@ -656,12 +602,7 @@ describe("design-delta audit — stream/flag behavior (surface-agnostic)", () =>
 
   it("--quiet silences progress without changing stdout", async () => {
     await withSyntheticProject(async project => {
-      const loud = await runCapture([
-        "audit",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
+      const loud = await audit(project, "--json")
       const quiet = await runCapture([
         "audit",
         "--json",
@@ -676,18 +617,8 @@ describe("design-delta audit — stream/flag behavior (surface-agnostic)", () =>
 
   it("is deterministic — the same project audits to byte-identical JSON twice", async () => {
     await withSyntheticProject(async project => {
-      const a = await runCapture([
-        "audit",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
-      const b = await runCapture([
-        "audit",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
+      const a = await audit(project, "--json")
+      const b = await audit(project, "--json")
       expect(a.stdout).toBe(b.stdout)
     })
   })
@@ -713,12 +644,7 @@ describe("design-delta audit — flags and config", () => {
 
   it("--code-only is accepted without error (a documented no-op through Phase 2)", async () => {
     await withSyntheticProject(async project => {
-      const { code } = await runCapture([
-        "audit",
-        "--code-only",
-        "--config",
-        project.configPath,
-      ])
+      const { code } = await audit(project, "--code-only")
       expect(code).toBe(0)
     })
   })
@@ -735,14 +661,8 @@ describe("design-delta audit — a components directory with nothing in it", () 
       rmSync(project.paths.componentsDir, { recursive: true, force: true })
       mkdirSync(project.paths.componentsDir, { recursive: true })
 
-      const { code, stdout } = await runCapture([
-        "audit",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
+      const { code, payload } = await auditJson(project, "--json")
       expect(code).toBe(0)
-      const payload = JSON.parse(stdout)
       expect(payload.counts.components).toBe(0)
       expect(
         payload.findings.filter(f => f.ruleId === "coverage/contract-only"),
@@ -995,16 +915,11 @@ describe("design-delta audit — exemptions are actually applied (#181)", () => 
 describe("design-delta audit — unknown rule ids fail loudly (#188)", () => {
   it("exits 1 on a typo'd id in `rules`, naming it on stderr", async () => {
     await withSyntheticProject(async project => {
-      const config = JSON.parse(readFileSync(project.configPath, "utf8"))
-      config.rules = { "components/enum-values-mismach": "off" }
-      writeFileSync(project.configPath, JSON.stringify(config))
+      editConfig(project, config => {
+        config.rules = { "components/enum-values-mismach": "off" }
+      })
 
-      const { code, stdout, stderr } = await runCapture([
-        "audit",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
+      const { code, stdout, stderr } = await audit(project, "--json")
       expect(code).toBe(1)
       expect(stdout).toBe("") // fails BEFORE any surface runs — no partial report
       expect(stderr).toMatch(
@@ -1016,18 +931,13 @@ describe("design-delta audit — unknown rule ids fail loudly (#188)", () => {
 
   it("exits 1 on a typo'd id in `exemptions`, naming it on stderr", async () => {
     await withSyntheticProject(async project => {
-      const config = JSON.parse(readFileSync(project.configPath, "utf8"))
-      config.exemptions = {
-        "tokens/token-unreferened": ["definitely.not.a.real.token"],
-      }
-      writeFileSync(project.configPath, JSON.stringify(config))
+      editConfig(project, config => {
+        config.exemptions = {
+          "tokens/token-unreferened": ["definitely.not.a.real.token"],
+        }
+      })
 
-      const { code, stdout, stderr } = await runCapture([
-        "audit",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
+      const { code, stdout, stderr } = await audit(project, "--json")
       expect(code).toBe(1)
       expect(stdout).toBe("")
       expect(stderr).toMatch(
@@ -1041,16 +951,11 @@ describe("design-delta audit — unknown rule ids fail loudly (#188)", () => {
     // config drives every command, so a rule id's validity cannot depend on
     // which surface flag happened to be passed this run.
     await withSyntheticProject(async project => {
-      const config = JSON.parse(readFileSync(project.configPath, "utf8"))
-      config.rules = { "lint/component-dir-cse": "warn" }
-      writeFileSync(project.configPath, JSON.stringify(config))
+      editConfig(project, config => {
+        config.rules = { "lint/component-dir-cse": "warn" }
+      })
 
-      const { code, stderr } = await runCapture([
-        "audit",
-        "--components",
-        "--config",
-        project.configPath,
-      ])
+      const { code, stderr } = await audit(project, "--components")
       expect(code).toBe(1)
       expect(stderr).toMatch(/unknown rule id 'lint\/component-dir-cse'/)
     })
@@ -1058,18 +963,14 @@ describe("design-delta audit — unknown rule ids fail loudly (#188)", () => {
 
   it("a valid rules/exemptions config is unaffected — no new output", async () => {
     await withSyntheticProject(async project => {
-      const config = JSON.parse(readFileSync(project.configPath, "utf8"))
-      config.rules = { "components/enum-values-mismatch": "warn" }
-      config.exemptions = {
-        "tokens/token-unreferenced": ["definitely.not.a.real.token"],
-      }
-      writeFileSync(project.configPath, JSON.stringify(config))
+      editConfig(project, config => {
+        config.rules = { "components/enum-values-mismatch": "warn" }
+        config.exemptions = {
+          "tokens/token-unreferenced": ["definitely.not.a.real.token"],
+        }
+      })
 
-      const { code, stderr } = await runCapture([
-        "audit",
-        "--config",
-        project.configPath,
-      ])
+      const { code, stderr } = await audit(project)
       expect(code).toBe(0)
       // Progress legitimately writes to stderr (D8) — the assertion that
       // matters is that none of it is a rule-id validation error.
@@ -1079,16 +980,12 @@ describe("design-delta audit — unknown rule ids fail loudly (#188)", () => {
 
   it("`_`-prefixed documentary keys in rules/exemptions are never reported as unknown ids", async () => {
     await withSyntheticProject(async project => {
-      const config = JSON.parse(readFileSync(project.configPath, "utf8"))
-      config.rules = { _doc: "why these are configured this way" }
-      config.exemptions = { _doc: "why these are exempted" }
-      writeFileSync(project.configPath, JSON.stringify(config))
+      editConfig(project, config => {
+        config.rules = { _doc: "why these are configured this way" }
+        config.exemptions = { _doc: "why these are exempted" }
+      })
 
-      const { code, stderr } = await runCapture([
-        "audit",
-        "--config",
-        project.configPath,
-      ])
+      const { code, stderr } = await audit(project)
       expect(code).toBe(0)
       expect(stderr).not.toMatch(/unknown rule id/)
     })
@@ -1106,46 +1003,16 @@ describe("design-delta audit — unknown rule ids fail loudly (#188)", () => {
 describe("design-delta audit — design-side coverage (ADR-003 Phase 5.1)", () => {
   it("no design.provider configured: design coverage stays silent even with a snapshot present", async () => {
     await withSyntheticProject(async project => {
-      const { code, stdout } = await runCapture([
-        "audit",
-        "--components",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
-      expect(code).toBe(0)
-      const payload = JSON.parse(stdout)
-      const ruleIds = payload.findings.map(f => f.ruleId)
-      expect(ruleIds).not.toContain("coverage/design-only")
-      expect(ruleIds).not.toContain("coverage/design-missing")
+      await expectNoDesignCoverage(project)
     })
   })
 
   it("design.provider naming an UNKNOWN provider is a diagnostic, not silence (unlike genuinely unconfigured)", async () => {
     await withSyntheticProject(
       async project => {
-        const { code, stdout } = await runCapture([
-          "audit",
-          "--components",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        expect(code).toBe(0)
-        const payload = JSON.parse(stdout)
-        expect(payload.skipped?.design).toMatch(/not a known provider/)
-        expect(payload.diagnostics).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              code: "design-provider-invalid",
-              message: expect.stringMatching(/not a known provider/),
-            }),
-          ]),
-        )
         // No design coverage rule can have run without a resolved provider.
-        const ruleIds = payload.findings.map(f => f.ruleId)
-        expect(ruleIds).not.toContain("coverage/design-only")
-        expect(ruleIds).not.toContain("coverage/design-missing")
+        const payload = await expectNoDesignCoverage(project)
+        expectUnknownProviderDiagnostic(payload)
       },
       { design: { provider: "acme-design-tool" } },
     )
@@ -1154,23 +1021,12 @@ describe("design-delta audit — design-side coverage (ADR-003 Phase 5.1)", () =
   it("provider configured, every contract's design address already resolves: zero design findings", async () => {
     await withSyntheticProject(
       async project => {
-        const { code, stdout } = await runCapture([
-          "audit",
-          "--components",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        expect(code).toBe(0)
-        const payload = JSON.parse(stdout)
-        const ruleIds = payload.findings.map(f => f.ruleId)
-        expect(ruleIds).not.toContain("coverage/design-only")
-        expect(ruleIds).not.toContain("coverage/design-missing")
+        const payload = await expectNoDesignCoverage(project)
         // ADR-003 Phase 5.2: the default fixture's Field/Badge design
         // components match their contracts' props exactly — zero
         // side:"design" prop-parity findings either, not just zero coverage
         // findings.
-        expect(payload.findings.filter(f => f.side === "design")).toEqual([])
+        expect(designFindings(payload)).toEqual([])
       },
       { design: { provider: "figma" } },
     )
@@ -1179,14 +1035,7 @@ describe("design-delta audit — design-side coverage (ADR-003 Phase 5.1)", () =
   it('ADR-003 Phase 5.2: a design component\'s props that disagree with its contract produce a side:"design" prop-parity finding', async () => {
     await withSyntheticProject(
       async project => {
-        const { stdout } = await runCapture([
-          "audit",
-          "--components",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        const payload = JSON.parse(stdout)
+        const { payload } = await auditJson(project, "--components", "--json")
         const finding = payload.findings.find(
           f =>
             f.ruleId === "components/enum-values-mismatch" &&
@@ -1230,44 +1079,21 @@ describe("design-delta audit — design-side coverage (ADR-003 Phase 5.1)", () =
   })
 
   it("coverage/design-only: a design component no contract addresses", async () => {
-    await withSyntheticProject(
-      async project => {
-        const { stdout } = await runCapture([
-          "audit",
-          "--components",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        const payload = JSON.parse(stdout)
-        const finding = payload.findings.find(
-          f => f.ruleId === "coverage/design-only",
-        )
-        expect(finding).toEqual(
-          expect.objectContaining({
-            ruleId: "coverage/design-only",
-            surface: "coverage",
-            side: "design",
-            entity: `${SYNTHETIC_FILE_KEYS.components}:99:99`,
-            data: { name: "Orphan" },
-          }),
-        )
-      },
-      {
-        design: { provider: "figma" },
-        designComponents: {
-          components: [
-            {
-              fileKey: SYNTHETIC_FILE_KEYS.components,
-              nodeId: "99:99",
-              name: "Orphan",
-              type: "COMPONENT",
-              treeHash: "orphan-v1",
-            },
-          ],
-        },
-      },
-    )
+    await withSyntheticProject(async project => {
+      const { payload } = await auditJson(project, "--components", "--json")
+      const finding = payload.findings.find(
+        f => f.ruleId === "coverage/design-only",
+      )
+      expect(finding).toEqual(
+        expect.objectContaining({
+          ruleId: "coverage/design-only",
+          surface: "coverage",
+          side: "design",
+          entity: `${SYNTHETIC_FILE_KEYS.components}:99:99`,
+          data: { name: "Orphan" },
+        }),
+      )
+    }, orphanDesignOverrides())
   })
 
   // Issue #460 — a private component (a `.`/`_`-prefixed name or path
@@ -1275,13 +1101,7 @@ describe("design-delta audit — design-side coverage (ADR-003 Phase 5.1)", () =
   it("coverage/design-only skips the provider's private components, reports the count once, and counts them on request", async () => {
     const privateAndPublic = {
       components: [
-        {
-          fileKey: SYNTHETIC_FILE_KEYS.components,
-          nodeId: "99:99",
-          name: "Orphan",
-          type: "COMPONENT",
-          treeHash: "orphan-v1",
-        },
+        orphanDesignComponent(),
         {
           fileKey: SYNTHETIC_FILE_KEYS.components,
           nodeId: "99:1",
@@ -1312,14 +1132,7 @@ describe("design-delta audit — design-side coverage (ADR-003 Phase 5.1)", () =
         .sort()
     await withSyntheticProject(
       async project => {
-        const { stdout } = await runCapture([
-          "audit",
-          "--components",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        const payload = JSON.parse(stdout)
+        const { payload } = await auditJson(project, "--components", "--json")
         expect(designOnly(payload)).toEqual(["Orphan"])
         expect(payload.diagnostics).toEqual(
           expect.arrayContaining([
@@ -1335,14 +1148,7 @@ describe("design-delta audit — design-side coverage (ADR-003 Phase 5.1)", () =
     )
     await withSyntheticProject(
       async project => {
-        const { stdout } = await runCapture([
-          "audit",
-          "--components",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        const payload = JSON.parse(stdout)
+        const { payload } = await auditJson(project, "--components", "--json")
         expect(designOnly(payload)).toEqual([
           ".Header",
           "Group / .Child",
@@ -1368,14 +1174,7 @@ describe("design-delta audit — design-side coverage (ADR-003 Phase 5.1)", () =
   it("coverage/design-missing: a contract's sources.design doesn't resolve against the census", async () => {
     await withSyntheticProject(
       async project => {
-        const { stdout } = await runCapture([
-          "audit",
-          "--components",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        const payload = JSON.parse(stdout)
+        const { payload } = await auditJson(project, "--components", "--json")
         const finding = payload.findings.find(
           f => f.ruleId === "coverage/design-missing",
         )
@@ -1409,49 +1208,23 @@ describe("design-delta audit — design-side coverage (ADR-003 Phase 5.1)", () =
   })
 
   it("--code-only suppresses design coverage even when the snapshot would otherwise flag something", async () => {
-    await withSyntheticProject(
-      async project => {
-        const { stdout } = await runCapture([
-          "audit",
-          "--components",
-          "--code-only",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        const payload = JSON.parse(stdout)
-        const ruleIds = payload.findings.map(f => f.ruleId)
-        expect(ruleIds).not.toContain("coverage/design-only")
-        expect(ruleIds).not.toContain("coverage/design-missing")
-      },
-      {
-        design: { provider: "figma" },
-        designComponents: {
-          components: [
-            {
-              fileKey: SYNTHETIC_FILE_KEYS.components,
-              nodeId: "99:99",
-              name: "Orphan",
-              type: "COMPONENT",
-              treeHash: "orphan-v1",
-            },
-          ],
-        },
-      },
-    )
+    await withSyntheticProject(async project => {
+      const { stdout } = await audit(
+        project,
+        "--components",
+        "--code-only",
+        "--json",
+      )
+      const payload = JSON.parse(stdout)
+      expect(ruleIds(payload)).not.toContain("coverage/design-only")
+      expect(ruleIds(payload)).not.toContain("coverage/design-missing")
+    }, orphanDesignOverrides())
   })
 
   it("a contract with no sources.design at all stays silent, even with a snapshot present", async () => {
     await withSyntheticProject(
       async project => {
-        const { stdout } = await runCapture([
-          "audit",
-          "--components",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        const payload = JSON.parse(stdout)
+        const { payload } = await auditJson(project, "--components", "--json")
         // This component genuinely has no importer, so
         // `components/unused-component` legitimately fires for it — the
         // claim under test is narrower: no DESIGN-side rule fires for a
@@ -1517,13 +1290,7 @@ describe("design-delta audit — components/variant-combinations-mismatch (#403)
   }
 
   async function auditFindings(project) {
-    const { code, stdout } = await runCapture([
-      "audit",
-      "--components",
-      "--json",
-      "--config",
-      project.configPath,
-    ])
+    const { code, stdout } = await audit(project, "--components", "--json")
     expect(code).toBe(0)
     return JSON.parse(stdout).findings.filter(
       f => f.ruleId === "components/variant-combinations-mismatch",
@@ -1580,43 +1347,15 @@ describe("design-delta audit — components/variant-combinations-mismatch (#403)
 describe("design-delta audit — design token value coverage (ADR-003 Phase 5.3)", () => {
   it("no design.provider configured: design token coverage stays silent even with a snapshot present", async () => {
     await withSyntheticProject(async project => {
-      const { code, stdout } = await runCapture([
-        "audit",
-        "--tokens",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
-      expect(code).toBe(0)
-      const payload = JSON.parse(stdout)
-      const ruleIds = payload.findings.map(f => f.ruleId)
-      expect(ruleIds).not.toContain("tokens/design-value-untracked")
+      await expectNoUntrackedDesignValues(project)
     })
   })
 
   it("design.provider naming an UNKNOWN provider is a diagnostic, not silence (unlike genuinely unconfigured)", async () => {
     await withSyntheticProject(
       async project => {
-        const { code, stdout } = await runCapture([
-          "audit",
-          "--tokens",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        expect(code).toBe(0)
-        const payload = JSON.parse(stdout)
-        expect(payload.skipped?.design).toMatch(/not a known provider/)
-        expect(payload.diagnostics).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              code: "design-provider-invalid",
-              message: expect.stringMatching(/not a known provider/),
-            }),
-          ]),
-        )
-        const ruleIds = payload.findings.map(f => f.ruleId)
-        expect(ruleIds).not.toContain("tokens/design-value-untracked")
+        const payload = await expectNoUntrackedDesignValues(project)
+        expectUnknownProviderDiagnostic(payload)
       },
       { design: { provider: "acme-design-tool" } },
     )
@@ -1625,17 +1364,7 @@ describe("design-delta audit — design token value coverage (ADR-003 Phase 5.3)
   it("provider configured, the default fixture's design values all match a code token: zero design-value-untracked findings", async () => {
     await withSyntheticProject(
       async project => {
-        const { code, stdout } = await runCapture([
-          "audit",
-          "--tokens",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        expect(code).toBe(0)
-        const payload = JSON.parse(stdout)
-        const ruleIds = payload.findings.map(f => f.ruleId)
-        expect(ruleIds).not.toContain("tokens/design-value-untracked")
+        await expectNoUntrackedDesignValues(project)
       },
       { design: { provider: "figma" } },
     )
@@ -1644,14 +1373,7 @@ describe("design-delta audit — design token value coverage (ADR-003 Phase 5.3)
   it("token parity (#566): one design-only and one code-only token, with counts.tokenParity", async () => {
     await withSyntheticProject(
       async project => {
-        const { stdout } = await runCapture([
-          "audit",
-          "--tokens",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        const payload = JSON.parse(stdout)
+        const { payload } = await auditJson(project, "--tokens", "--json")
         const parity = payload.findings
           .filter(f =>
             [
@@ -1688,14 +1410,7 @@ describe("design-delta audit — design token value coverage (ADR-003 Phase 5.3)
   it("tokenMapping (#569): a fold rule and collection prefix pair a vivid ramp", async () => {
     await withSyntheticProject(
       async project => {
-        const { stdout } = await runCapture([
-          "audit",
-          "--tokens",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        const payload = JSON.parse(stdout)
+        const { payload } = await auditJson(project, "--tokens", "--json")
         const touching = payload.findings
           .filter(f =>
             [
@@ -1762,14 +1477,7 @@ describe("design-delta audit — design token value coverage (ADR-003 Phase 5.3)
   it("tokens/design-value-untracked: a design token's value matches no code token anywhere", async () => {
     await withSyntheticProject(
       async project => {
-        const { stdout } = await runCapture([
-          "audit",
-          "--tokens",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        const payload = JSON.parse(stdout)
+        const { payload } = await auditJson(project, "--tokens", "--json")
         const finding = payload.findings.find(
           f => f.ruleId === "tokens/design-value-untracked",
         )
@@ -1793,17 +1501,14 @@ describe("design-delta audit — design token value coverage (ADR-003 Phase 5.3)
   it("--code-only suppresses design token coverage even when the snapshot would otherwise flag something", async () => {
     await withSyntheticProject(
       async project => {
-        const { stdout } = await runCapture([
-          "audit",
+        const { stdout } = await audit(
+          project,
           "--tokens",
           "--code-only",
           "--json",
-          "--config",
-          project.configPath,
-        ])
+        )
         const payload = JSON.parse(stdout)
-        const ruleIds = payload.findings.map(f => f.ruleId)
-        expect(ruleIds).not.toContain("tokens/design-value-untracked")
+        expect(ruleIds(payload)).not.toContain("tokens/design-value-untracked")
       },
       {
         design: { provider: "figma" },
@@ -1815,14 +1520,8 @@ describe("design-delta audit — design token value coverage (ADR-003 Phase 5.3)
   it("an invalid design.options block is a diagnostic, not a crash, and the tokens surface still runs as if it were absent (#280)", async () => {
     await withSyntheticProject(
       async project => {
-        const { code, stdout } = await runCapture([
-          "audit",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
+        const { code, payload } = await auditJson(project, "--json")
         expect(code).toBe(0)
-        const payload = JSON.parse(stdout)
         expect(payload.diagnostics).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
@@ -1833,8 +1532,7 @@ describe("design-delta audit — design token value coverage (ADR-003 Phase 5.3)
         )
         // The block was NOT applied: the orphan value is still reported,
         // which a working `ignoreVariables` would have suppressed.
-        const ruleIds = payload.findings.map(f => f.ruleId)
-        expect(ruleIds).toContain("tokens/design-value-untracked")
+        expect(ruleIds(payload)).toContain("tokens/design-value-untracked")
       },
       {
         design: {
@@ -1849,14 +1547,7 @@ describe("design-delta audit — design token value coverage (ADR-003 Phase 5.3)
   it("a structured text-style entry reaches the field-level compare end to end (#380 part 2)", async () => {
     await withSyntheticProject(
       async project => {
-        const { stdout } = await runCapture([
-          "audit",
-          "--tokens",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        const payload = JSON.parse(stdout)
+        const { payload } = await auditJson(project, "--tokens", "--json")
         const mismatch = payload.findings.find(
           f => f.ruleId === "tokens/design-token-mismatch",
         )
@@ -1909,13 +1600,7 @@ describe("design-delta audit — design token value coverage (ADR-003 Phase 5.3)
   it("audit --json carries each design snapshot's provenance; {} for one that predates it, null for one that is absent (#389)", async () => {
     await withSyntheticProject(
       async project => {
-        const { stdout } = await runCapture([
-          "audit",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        const payload = JSON.parse(stdout)
+        const { payload } = await auditJson(project, "--json")
         // The synthetic snapshots are written without provenance, and hold
         // nothing the provider's `staleShape` would call stale (issue #458).
         expect(payload.provenance).toEqual({
@@ -1926,12 +1611,7 @@ describe("design-delta audit — design token value coverage (ADR-003 Phase 5.3)
       { design: { provider: "figma" } },
     )
     await withSyntheticProject(async project => {
-      const { stdout } = await runCapture([
-        "audit",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
+      const { stdout } = await audit(project, "--json")
       expect(JSON.parse(stdout).provenance).toBeUndefined()
     }, {})
   })
@@ -1988,13 +1668,7 @@ describe("design-delta audit — design token value coverage (ADR-003 Phase 5.3)
         ),
         tokensWith(provenance, value),
       )
-      const { stdout } = await runCapture([
-        "audit",
-        "--json",
-        "--tokens",
-        "--config",
-        project.configPath,
-      ])
+      const { stdout } = await audit(project, "--json", "--tokens")
       return JSON.parse(stdout)
     }
     await withSyntheticProject(
@@ -2051,13 +1725,7 @@ describe("design-delta audit — design token value coverage (ADR-003 Phase 5.3)
           ),
           JSON.stringify({ tokens: [{ name: "no value at all" }] }),
         )
-        const { stdout } = await runCapture([
-          "audit",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        const payload = JSON.parse(stdout)
+        const { payload } = await auditJson(project, "--json")
         expect(payload.skipped?.designTokens).toMatch(
           /failed schema validation/,
         )
@@ -2074,8 +1742,7 @@ describe("design-delta audit — design token value coverage (ADR-003 Phase 5.3)
         // valid — the components surface is unaffected by the tokens
         // snapshot's own failure (the two D7 files are independent).
         expect(payload.skipped?.design).toBeUndefined()
-        const ruleIds = payload.findings.map(f => f.ruleId)
-        expect(ruleIds).not.toContain("coverage/design-only")
+        expect(ruleIds(payload)).not.toContain("coverage/design-only")
       },
       { design: { provider: "figma" } },
     )
@@ -2092,59 +1759,25 @@ describe("design-delta audit — design token value coverage (ADR-003 Phase 5.3)
 
 describe("audit --anatomy — the design side (issue #402)", () => {
   it("fires with side:\"design\" against the design component's layer tree, compared through a variant set's variant", async () => {
-    await withSyntheticProject(
-      async project => {
-        const { stdout } = await runCapture([
-          "audit",
-          "--anatomy",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        const payload = JSON.parse(stdout)
-        const design = payload.findings.filter(f => f.side === "design")
+    await withSyntheticProject(async project => {
+      const { payload } = await auditJson(project, "--anatomy", "--json")
+      const design = designFindings(payload)
 
-        // The component is a variant set, so `audit` carries `unit:
-        // "variant-set"` onto its census entry (issue #658) and `root` is
-        // compared against its variant, which carries a layer no anatomy
-        // node declares. Without that field the variant itself would be
-        // reported as the unexpected layer.
-        expect(design).toEqual([
-          expect.objectContaining({
-            ruleId: "anatomy/node-unexpected",
-            side: "design",
-            entity: "field.root",
-            data: { parent: "root", found: "Ghost" },
-          }),
-        ])
-        expect(payload.skipped?.designAnatomy).toBeUndefined()
-      },
-      {
-        design: { provider: "figma" },
-        designComponents: {
-          components: [
-            {
-              fileKey: SYNTHETIC_FILE_KEYS.components,
-              nodeId: "10:20",
-              name: "Field",
-              type: "COMPONENT_SET",
-              treeHash: "field-layers-v1",
-              layers: {
-                name: "Field",
-                type: "container",
-                children: [
-                  {
-                    name: "tone=neutral",
-                    type: "container",
-                    children: [{ name: "Ghost", type: "text" }],
-                  },
-                ],
-              },
-            },
-          ],
-        },
-      },
-    )
+      // The component is a variant set, so `audit` carries `unit:
+      // "variant-set"` onto its census entry (issue #658) and `root` is
+      // compared against its variant, which carries a layer no anatomy
+      // node declares. Without that field the variant itself would be
+      // reported as the unexpected layer.
+      expect(design).toEqual([
+        expect.objectContaining({
+          ruleId: "anatomy/node-unexpected",
+          side: "design",
+          entity: "field.root",
+          data: { parent: "root", found: "Ghost" },
+        }),
+      ])
+      expect(payload.skipped?.designAnatomy).toBeUndefined()
+    }, ghostLayerDesignOverrides())
   })
 
   it("a snapshot gathered before the layer census asserts nothing, and says so", async () => {
@@ -2154,15 +1787,8 @@ describe("audit --anatomy — the design side (issue #402)", () => {
     // is stated on the `skipped` channel instead.
     await withSyntheticProject(
       async project => {
-        const { stdout } = await runCapture([
-          "audit",
-          "--anatomy",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        const payload = JSON.parse(stdout)
-        expect(payload.findings.filter(f => f.side === "design")).toEqual([])
+        const { payload } = await auditJson(project, "--anatomy", "--json")
+        expect(designFindings(payload)).toEqual([])
         expect(payload.skipped.designAnatomy).toMatch(
           /no component in `design-components\.json` carries a layer tree/,
         )
@@ -2173,15 +1799,8 @@ describe("audit --anatomy — the design side (issue #402)", () => {
 
   it("no provider configured: the design half is silent, exactly as every other design-side check is", async () => {
     await withSyntheticProject(async project => {
-      const { stdout } = await runCapture([
-        "audit",
-        "--anatomy",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
-      const payload = JSON.parse(stdout)
-      expect(payload.findings.filter(f => f.side === "design")).toEqual([])
+      const { payload } = await auditJson(project, "--anatomy", "--json")
+      expect(designFindings(payload)).toEqual([])
       expect(payload.skipped?.designAnatomy).toBeUndefined()
     })
   })

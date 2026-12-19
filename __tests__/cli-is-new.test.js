@@ -25,6 +25,33 @@ function badgeFinding(payload) {
   )
 }
 
+const snapshot = project =>
+  runCapture(["snapshot", "--config", project.configPath])
+
+// `audit --json` with the given surface flags, parsed.
+async function auditJson(project, ...flags) {
+  const { stdout } = await runCapture([
+    "audit",
+    ...flags,
+    "--json",
+    "--config",
+    project.configPath,
+  ])
+  return JSON.parse(stdout)
+}
+
+// The `state-unreadable` diagnostic, which must name the state file by its
+// project-relative path, never the absolute one.
+function stateUnreadable(payload, project) {
+  const diagnostic = payload.diagnostics.find(
+    d => d.code === "state-unreadable",
+  )
+  expect(diagnostic).toBeDefined()
+  expect(diagnostic.message).not.toContain(project.root)
+  expect(diagnostic.file).toBe(SYNTHETIC_PATHS.stateFile)
+  return diagnostic
+}
+
 function stateAbsPath(project) {
   return join(project.root, SYNTHETIC_PATHS.stateFile)
 }
@@ -32,23 +59,16 @@ function stateAbsPath(project) {
 describe("design-delta audit/verify — isNew consumption (issue #243)", () => {
   it("a finding present in both runs with an unchanged hash is not new", async () => {
     await withSyntheticProject(async project => {
-      await runCapture(["snapshot", "--config", project.configPath])
+      await snapshot(project)
 
-      const { stdout } = await runCapture([
-        "audit",
-        "--components",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
-      const finding = badgeFinding(JSON.parse(stdout))
+      const finding = badgeFinding(await auditJson(project, "--components"))
       expect(finding.isNew).toBe(false)
     })
   })
 
   it("a finding whose entity's code hash changed since the snapshot is new", async () => {
     await withSyntheticProject(async project => {
-      await runCapture(["snapshot", "--config", project.configPath])
+      await snapshot(project)
 
       const tsxPath = join(
         project.root,
@@ -65,14 +85,7 @@ describe("design-delta audit/verify — isNew consumption (issue #243)", () => {
         ),
       )
 
-      const { stdout } = await runCapture([
-        "audit",
-        "--components",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
-      const finding = badgeFinding(JSON.parse(stdout))
+      const finding = badgeFinding(await auditJson(project, "--components"))
       expect(finding.isNew).toBe(true)
     })
   })
@@ -89,35 +102,21 @@ describe("design-delta audit/verify — isNew consumption (issue #243)", () => {
         }),
       )
 
-      const { stdout } = await runCapture([
-        "audit",
-        "--components",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
-      const finding = badgeFinding(JSON.parse(stdout))
+      const finding = badgeFinding(await auditJson(project, "--components"))
       expect(finding.isNew).toBe(true)
     })
   })
 
   it("a finding with no prior state file at all is unmarked, not new and not old", async () => {
     await withSyntheticProject(async project => {
-      const { stdout } = await runCapture([
-        "audit",
-        "--components",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
-      const finding = badgeFinding(JSON.parse(stdout))
+      const finding = badgeFinding(await auditJson(project, "--components"))
       expect(finding).not.toHaveProperty("isNew")
     })
   })
 
   it("never writes to state.json — mtime is unchanged after audit and verify runs", async () => {
     await withSyntheticProject(async project => {
-      await runCapture(["snapshot", "--config", project.configPath])
+      await snapshot(project)
       const before = readFileSync(stateAbsPath(project))
 
       await runCapture([
@@ -136,16 +135,9 @@ describe("design-delta audit/verify — isNew consumption (issue #243)", () => {
 
   it("a finding whose entity has no known contract id (a token finding) is unmarked", async () => {
     await withSyntheticProject(async project => {
-      await runCapture(["snapshot", "--config", project.configPath])
+      await snapshot(project)
 
-      const { stdout } = await runCapture([
-        "audit",
-        "--tokens",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
-      const payload = JSON.parse(stdout)
+      const payload = await auditJson(project, "--tokens")
       expect(payload.findings.length).toBeGreaterThan(0)
       for (const finding of payload.findings) {
         expect(finding).not.toHaveProperty("isNew")
@@ -162,15 +154,9 @@ describe("design-delta audit/verify — isNew consumption (issue #243)", () => {
     // component's isNew verdict it has nothing to do with.
     await withSyntheticProject(
       async project => {
-        await runCapture(["snapshot", "--config", project.configPath])
+        await snapshot(project)
 
-        const { stdout } = await runCapture([
-          "audit",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        const payload = JSON.parse(stdout)
+        const payload = await auditJson(project)
         const tokenFinding = payload.findings.find(
           f => f.surface === "tokens" && f.entity === "badge.color.bg",
         )
@@ -195,15 +181,9 @@ describe("design-delta audit/verify — isNew consumption (issue #243)", () => {
     // wrote, so the surface alone can't be the gate.
     await withSyntheticProject(
       async project => {
-        await runCapture(["snapshot", "--config", project.configPath])
+        await snapshot(project)
 
-        const { stdout } = await runCapture([
-          "audit",
-          "--json",
-          "--config",
-          project.configPath,
-        ])
-        const payload = JSON.parse(stdout)
+        const payload = await auditJson(project)
         const staleFinding = payload.findings.find(
           f => f.ruleId === "coverage/stale-exemption" && f.entity === "badge",
         )
@@ -220,24 +200,12 @@ describe("design-delta audit/verify — isNew consumption (issue #243)", () => {
 
   it("state.json unreadable due to invalid JSON reports a relative path, never the absolute one", async () => {
     await withSyntheticProject(async project => {
-      await runCapture(["snapshot", "--config", project.configPath])
+      await snapshot(project)
       writeFileSync(stateAbsPath(project), "{ not valid json")
 
-      const { stdout } = await runCapture([
-        "audit",
-        "--components",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
-      const payload = JSON.parse(stdout)
-      const diagnostic = payload.diagnostics.find(
-        d => d.code === "state-unreadable",
-      )
-      expect(diagnostic).toBeDefined()
+      const payload = await auditJson(project, "--components")
+      const diagnostic = stateUnreadable(payload, project)
       expect(diagnostic.message).toContain("could not be parsed")
-      expect(diagnostic.message).not.toContain(project.root)
-      expect(diagnostic.file).toBe(SYNTHETIC_PATHS.stateFile)
 
       // Unreadable state degrades to "no prior run" — findings are never
       // blocked or crashed by it, just left unmarked.
@@ -248,24 +216,12 @@ describe("design-delta audit/verify — isNew consumption (issue #243)", () => {
 
   it("state.json unreadable due to a schema-invalid document reports a relative path, never the absolute one", async () => {
     await withSyntheticProject(async project => {
-      await runCapture(["snapshot", "--config", project.configPath])
+      await snapshot(project)
       // Valid JSON, but missing the schema's required `lastRun`.
       writeFileSync(stateAbsPath(project), JSON.stringify({ entities: {} }))
 
-      const { stdout } = await runCapture([
-        "audit",
-        "--components",
-        "--json",
-        "--config",
-        project.configPath,
-      ])
-      const payload = JSON.parse(stdout)
-      const diagnostic = payload.diagnostics.find(
-        d => d.code === "state-unreadable",
-      )
-      expect(diagnostic).toBeDefined()
-      expect(diagnostic.message).not.toContain(project.root)
-      expect(diagnostic.file).toBe(SYNTHETIC_PATHS.stateFile)
+      const payload = await auditJson(project, "--components")
+      stateUnreadable(payload, project)
 
       const finding = badgeFinding(payload)
       expect(finding).not.toHaveProperty("isNew")

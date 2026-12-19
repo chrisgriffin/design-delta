@@ -19,6 +19,21 @@ import {
 } from "./helpers/cli-capture.mjs"
 
 const runCapture = (argv, opts) => runCommand(runImpact, argv, opts)
+// `impact` on `acme.color.danger`, which nothing in the project references.
+async function expectDangerUnreferenced(project) {
+  const { code, stdout } = await runCapture(["acme.color.danger", "--json"], {
+    config: project.configPath,
+  })
+  expect(code).toBe(0)
+  expect(JSON.parse(stdout)).toEqual({
+    command: "impact",
+    entity: "acme.color.danger",
+    kind: "token",
+    vars: [],
+    usedBy: [],
+  })
+}
+
 const withSyntheticProject = (overrides, fn) => withProject(fn, overrides)
 
 // A "Button" imported by a "Toolbar" — the component-usage half needs one
@@ -178,18 +193,7 @@ describe("design-delta impact — token entity", () => {
 
   it("reports no references for a token nothing declares or uses", async () => {
     await withSyntheticProject({}, async project => {
-      const { code, stdout } = await runCapture(
-        ["acme.color.danger", "--json"],
-        { config: project.configPath },
-      )
-      expect(code).toBe(0)
-      expect(JSON.parse(stdout)).toEqual({
-        command: "impact",
-        entity: "acme.color.danger",
-        kind: "token",
-        vars: [],
-        usedBy: [],
-      })
+      await expectDangerUnreferenced(project)
     })
   })
 
@@ -206,18 +210,7 @@ describe("design-delta impact — token entity", () => {
         ":root {\n  --acme-color-danger: #b00020;\n}\n",
       )
 
-      const { code, stdout } = await runCapture(
-        ["acme.color.danger", "--json"],
-        { config: project.configPath },
-      )
-      expect(code).toBe(0)
-      expect(JSON.parse(stdout)).toEqual({
-        command: "impact",
-        entity: "acme.color.danger",
-        kind: "token",
-        vars: [],
-        usedBy: [],
-      })
+      await expectDangerUnreferenced(project)
     })
   })
 

@@ -28,6 +28,21 @@ import {
 } from "./helpers/cli-capture.mjs"
 
 const runCapture = (argv, opts) => runCommand(runQuery, argv, opts)
+const rawValuesJson = project =>
+  runCapture(["raw-values", "--json"], { config: project.configPath })
+
+// A stylesheet the scan finds but cannot read: a symlink to nothing, named
+// `src/ui/field/ghost.styles.scss`.
+const addDanglingStylesheet = project =>
+  symlinkSync(
+    "./nowhere.scss",
+    join(
+      project.root,
+      "src/ui/field",
+      `ghost${SYNTHETIC_CONVENTIONS.stylesSuffix}`,
+    ),
+  )
+
 const withSyntheticProject = (overrides, fn) => withProject(fn, overrides)
 
 // `acme.color.bg` is `#fafafa` in the synthetic token file and censuses to
@@ -76,9 +91,7 @@ describe("design-delta query raw-values — the listing", () => {
     await withSyntheticProject(
       { components: literalComponents() },
       async project => {
-        const { code, stdout } = await runCapture(["raw-values", "--json"], {
-          config: project.configPath,
-        })
+        const { code, stdout } = await rawValuesJson(project)
         expect(code).toBe(0)
         expect(JSON.parse(stdout)).toEqual({
           command: "query",
@@ -109,9 +122,7 @@ describe("design-delta query raw-values — the listing", () => {
     await withSyntheticProject(
       { components: literalComponents() },
       async project => {
-        const { stdout } = await runCapture(["raw-values", "--json"], {
-          config: project.configPath,
-        })
+        const { stdout } = await rawValuesJson(project)
         const { literals } = JSON.parse(stdout)
         expect(literals.map(l => l.property)).not.toContain("background-color")
       },
@@ -133,9 +144,7 @@ describe("design-delta query raw-values — the listing", () => {
           ":root {\n  border-width: 2px;\n}\n",
         )
 
-        const { code, stdout } = await runCapture(["raw-values", "--json"], {
-          config: project.configPath,
-        })
+        const { code, stdout } = await rawValuesJson(project)
         expect(code).toBe(0)
         const payload = JSON.parse(stdout)
         expect(payload.files).toBe(2)
@@ -184,9 +193,7 @@ describe("design-delta query raw-values — a query, not a gate", () => {
     await withSyntheticProject(
       { components: tokenOnlyComponents() },
       async project => {
-        const { code, stdout } = await runCapture(["raw-values", "--json"], {
-          config: project.configPath,
-        })
+        const { code, stdout } = await rawValuesJson(project)
         expect(code).toBe(0)
         expect(JSON.parse(stdout).literals).toEqual([])
       },
@@ -200,9 +207,7 @@ describe("design-delta query raw-values — a query, not a gate", () => {
     await withSyntheticProject(
       { components: literalComponents(), conventions: { stylesSuffix: "" } },
       async project => {
-        const { code, stdout } = await runCapture(["raw-values", "--json"], {
-          config: project.configPath,
-        })
+        const { code, stdout } = await rawValuesJson(project)
         expect(code).toBe(0)
         const payload = JSON.parse(stdout)
         expect(payload.files).toBe(0)
@@ -222,18 +227,9 @@ describe("design-delta query raw-values — a query, not a gate", () => {
     await withSyntheticProject(
       { components: literalComponents() },
       async project => {
-        symlinkSync(
-          "./nowhere.scss",
-          join(
-            project.root,
-            "src/ui/field",
-            `ghost${SYNTHETIC_CONVENTIONS.stylesSuffix}`,
-          ),
-        )
+        addDanglingStylesheet(project)
 
-        const { code, stdout } = await runCapture(["raw-values", "--json"], {
-          config: project.configPath,
-        })
+        const { code, stdout } = await rawValuesJson(project)
         // Still an answer, so still 0 — it just says what it could not read.
         expect(code).toBe(0)
         const payload = JSON.parse(stdout)
@@ -256,14 +252,7 @@ describe("design-delta query raw-values — a query, not a gate", () => {
     await withSyntheticProject(
       { components: literalComponents() },
       async project => {
-        symlinkSync(
-          "./nowhere.scss",
-          join(
-            project.root,
-            "src/ui/field",
-            `ghost${SYNTHETIC_CONVENTIONS.stylesSuffix}`,
-          ),
-        )
+        addDanglingStylesheet(project)
 
         const { code, stdout } = await runCapture(["raw-values"], {
           config: project.configPath,
@@ -282,9 +271,7 @@ describe("design-delta query raw-values — a query, not a gate", () => {
     await withSyntheticProject(
       { components: literalComponents() },
       async project => {
-        const { stdout } = await runCapture(["raw-values", "--json"], {
-          config: project.configPath,
-        })
+        const { stdout } = await rawValuesJson(project)
         expect(JSON.parse(stdout)).not.toHaveProperty("diagnostics")
       },
     )
@@ -297,9 +284,7 @@ describe("design-delta query raw-values — a query, not a gate", () => {
     await withSyntheticProject(
       { components: literalComponents() },
       async project => {
-        const { stdout } = await runCapture(["raw-values", "--json"], {
-          config: project.configPath,
-        })
+        const { stdout } = await rawValuesJson(project)
         expect(stdout).not.toContain("ruleId")
         expect(stdout).not.toContain("severity")
         expect(stdout).not.toContain("findings")
