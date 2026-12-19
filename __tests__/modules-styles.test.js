@@ -19,6 +19,7 @@ import {
   buildAliasIndex,
   expandThroughAliases,
 } from "../src/modules/styles.mjs"
+import { expectOrderIndependent } from "./helpers/order-independent.mjs"
 
 const PREFIX = "--acme-"
 
@@ -56,6 +57,52 @@ function literalDecl(property, value) {
 
 function findingIds(findings) {
   return findings.map(f => f.ruleId).sort()
+}
+
+const CONTAINER_ROOT = { root: { type: "container" } }
+
+// The `widget` contract: `styles` bound over `anatomy`, from `code` (its
+// `sources.code`, widget.scss unless given).
+function widgetContract(
+  styles,
+  anatomy = CONTAINER_ROOT,
+  code = { styles: "widget.scss" },
+) {
+  return contract("widget", { sources: { code }, anatomy, styles })
+}
+
+// A nested selector under `parent` binding a token no contract names.
+function boundWrong(sel, parent) {
+  return selector(sel, {
+    parent,
+    declarations: [varDecl("color", "--acme-color-wrong")],
+  })
+}
+
+// The `widget` contract checked against widget.scss holding `selectors`.
+function checkWidget(styles, selectors, anatomy) {
+  return runStylesCheck(
+    [widgetContract(styles, anatomy)],
+    fileCensus("widget.scss", selectors),
+    config(),
+  )
+}
+
+// The root bound to the `acme.color.fg` token, and a selector that binds it.
+const FG_ROOT = { root: { base: { color: { token: "acme.color.fg" } } } }
+
+// FG_ROOT plus a `tone="danger"` variant bound to `acme.color.danger`.
+const FG_WITH_DANGER = {
+  root: {
+    base: { color: { token: "acme.color.fg" } },
+    variants: [
+      { when: { tone: "danger" }, color: { token: "acme.color.danger" } },
+    ],
+  },
+}
+
+function boundFg(sel) {
+  return selector(sel, { declarations: [varDecl("color", "--acme-color-fg")] })
 }
 
 // ---------------------------------------------------------------------------
@@ -421,15 +468,7 @@ describe("compareProperty — box-grammar precedence (individual > axis > all)",
 
 describe("runStylesCheck — each rule firing", () => {
   it("styles/binding-missing", () => {
-    const contracts = [
-      contract("widget", {
-        sources: { code: { styles: "widget.scss" } },
-        anatomy: { root: { type: "container" } },
-        styles: { root: { base: { color: { token: "acme.color.fg" } } } },
-      }),
-    ]
-    const census = fileCensus("widget.scss", [selector(".widget")])
-    const findings = runStylesCheck(contracts, census, config())
+    const findings = checkWidget(FG_ROOT, [selector(".widget")])
     expect(findingIds(findings)).toEqual(["styles/binding-missing"])
     expect(findings[0]).toEqual(
       expect.objectContaining({
@@ -443,68 +482,32 @@ describe("runStylesCheck — each rule firing", () => {
   })
 
   it("styles/binding-unexpected", () => {
-    const contracts = [
-      contract("widget", {
-        sources: { code: { styles: "widget.scss" } },
-        anatomy: { root: { type: "container" } },
-        styles: { root: { base: {} } },
-      }),
-    ]
-    const census = fileCensus("widget.scss", [
-      selector(".widget", {
-        declarations: [varDecl("color", "--acme-color-fg")],
-      }),
-    ])
-    const findings = runStylesCheck(contracts, census, config())
+    const findings = checkWidget({ root: { base: {} } }, [boundFg(".widget")])
     expect(findingIds(findings)).toEqual(["styles/binding-unexpected"])
   })
 
   it("styles/token-mismatch", () => {
-    const contracts = [
-      contract("widget", {
-        sources: { code: { styles: "widget.scss" } },
-        anatomy: { root: { type: "container" } },
-        styles: { root: { base: { color: { token: "acme.color.fg" } } } },
-      }),
-    ]
-    const census = fileCensus("widget.scss", [
+    const findings = checkWidget(FG_ROOT, [
       selector(".widget", {
         declarations: [varDecl("color", "--acme-color-danger")],
       }),
     ])
-    const findings = runStylesCheck(contracts, census, config())
     expect(findingIds(findings)).toEqual(["styles/token-mismatch"])
   })
 
   it("styles/raw-value", () => {
-    const contracts = [
-      contract("widget", {
-        sources: { code: { styles: "widget.scss" } },
-        anatomy: { root: { type: "container" } },
-        styles: { root: { base: { color: { token: "acme.color.fg" } } } },
-      }),
-    ]
-    const census = fileCensus("widget.scss", [
+    const findings = checkWidget(FG_ROOT, [
       selector(".widget", { declarations: [literalDecl("color", "#111111")] }),
     ])
-    const findings = runStylesCheck(contracts, census, config())
     expect(findingIds(findings)).toEqual(["styles/raw-value"])
   })
 
   it("styles/element-unmapped, and it silences every other rule for that element", () => {
-    const contracts = [
-      contract("widget", {
-        sources: { code: { styles: "widget.scss" } },
-        anatomy: { root: { type: "container" } },
-        styles: { root: { base: { color: { token: "acme.color.fg" } } } },
-      }),
-    ]
     // Two top-level selectors, neither named ".root" — root is unmappable.
-    const census = fileCensus("widget.scss", [
+    const findings = checkWidget(FG_ROOT, [
       selector(".a", { declarations: [literalDecl("color", "#fff")] }),
       selector(".b"),
     ])
-    const findings = runStylesCheck(contracts, census, config())
     expect(findingIds(findings)).toEqual(["styles/element-unmapped"])
     expect(findings[0].data).toEqual({
       element: "root",
@@ -516,155 +519,67 @@ describe("runStylesCheck — each rule firing", () => {
     // ADR-002's variant block lives IN the node map and survives loading, so
     // an element loop that reads every key would report it unmappable —
     // a finding about a selector that was never supposed to exist.
-    const contracts = [
-      contract("widget", {
-        sources: { code: { styles: "widget.scss" } },
-        anatomy: {
-          root: { type: "container" },
-          $variants: { asLink: { root: { type: "container", element: "a" } } },
-        },
-        styles: { root: { base: { color: { token: "acme.color.fg" } } } },
+    expect(
+      checkWidget(FG_ROOT, [boundFg(".root")], {
+        root: { type: "container" },
+        $variants: { asLink: { root: { type: "container", element: "a" } } },
       }),
-    ]
-    const census = fileCensus("widget.scss", [
-      selector(".root", {
-        declarations: [varDecl("color", "--acme-color-fg")],
-      }),
-    ])
-    expect(runStylesCheck(contracts, census, config())).toEqual([])
+    ).toEqual([])
   })
 })
 
 describe("runStylesCheck — clean parity and the escape hatches", () => {
   it("a token declared and bound identically produces no findings", () => {
-    const contracts = [
-      contract("widget", {
-        sources: { code: { styles: "widget.scss" } },
-        anatomy: { root: { type: "container" } },
-        styles: { root: { base: { color: { token: "acme.color.fg" } } } },
-      }),
-    ]
-    const census = fileCensus("widget.scss", [
-      selector(".widget", {
-        declarations: [varDecl("color", "--acme-color-fg")],
-      }),
-    ])
-    expect(runStylesCheck(contracts, census, config())).toEqual([])
+    expect(checkWidget(FG_ROOT, [boundFg(".widget")])).toEqual([])
   })
 
   it("a contract raw(...) value stays silent even against a mismatched literal", () => {
-    const contracts = [
-      contract("widget", {
-        sources: { code: { styles: "widget.scss" } },
-        anatomy: { root: { type: "container" } },
-        styles: { root: { base: { color: "raw(currentcolor)" } } },
-      }),
-    ]
-    const census = fileCensus("widget.scss", [
-      selector(".widget", { declarations: [literalDecl("color", "#fff")] }),
-    ])
-    expect(runStylesCheck(contracts, census, config())).toEqual([])
+    expect(
+      checkWidget({ root: { base: { color: "raw(currentcolor)" } } }, [
+        selector(".widget", { declarations: [literalDecl("color", "#fff")] }),
+      ]),
+    ).toEqual([])
   })
 
   it("a contract with no sources.code.styles is skipped entirely, silently", () => {
-    const contracts = [
-      contract("widget", {
-        sources: { code: {} },
-        anatomy: { root: { type: "container" } },
-        styles: { root: { base: { color: { token: "acme.color.fg" } } } },
-      }),
-    ]
+    const contracts = [widgetContract(FG_ROOT, CONTAINER_ROOT, {})]
     expect(runStylesCheck(contracts, { files: [] }, config())).toEqual([])
   })
 
   it("a declared style file the census could not read is skipped, silently", () => {
     const contracts = [
-      contract("widget", {
-        sources: { code: { styles: "missing.scss" } },
-        anatomy: { root: { type: "container" } },
-        styles: { root: { base: { color: { token: "acme.color.fg" } } } },
-      }),
+      widgetContract(FG_ROOT, CONTAINER_ROOT, { styles: "missing.scss" }),
     ]
     expect(runStylesCheck(contracts, { files: [] }, config())).toEqual([])
   })
 
   it("an anatomy node of type instance is never mapped nor reported", () => {
-    const contracts = [
-      contract("widget", {
-        sources: { code: { styles: "widget.scss" } },
-        anatomy: {
-          root: { type: "container" },
-          child: { type: "instance", instanceOf: "OtherComponent" },
-        },
-        styles: { root: { base: { color: { token: "acme.color.fg" } } } },
+    expect(
+      checkWidget(FG_ROOT, [boundFg(".widget")], {
+        root: { type: "container" },
+        child: { type: "instance", instanceOf: "OtherComponent" },
       }),
-    ]
-    const census = fileCensus("widget.scss", [
-      selector(".widget", {
-        declarations: [varDecl("color", "--acme-color-fg")],
-      }),
-    ])
-    expect(runStylesCheck(contracts, census, config())).toEqual([])
+    ).toEqual([])
   })
 
   it("a mapped variant compares cleanly when its own selector matches", () => {
-    const contracts = [
-      contract("widget", {
-        sources: { code: { styles: "widget.scss" } },
-        anatomy: { root: { type: "container" } },
-        styles: {
-          root: {
-            base: { color: { token: "acme.color.fg" } },
-            variants: [
-              {
-                when: { tone: "danger" },
-                color: { token: "acme.color.danger" },
-              },
-            ],
-          },
-        },
-      }),
-    ]
-    const census = fileCensus("widget.scss", [
-      selector(".widget", {
-        declarations: [varDecl("color", "--acme-color-fg")],
-      }),
-      selector('.widget[data-tone="danger"]', {
-        parent: ".widget",
-        declarations: [varDecl("color", "--acme-color-danger")],
-      }),
-    ])
-    expect(runStylesCheck(contracts, census, config())).toEqual([])
+    expect(
+      checkWidget(FG_WITH_DANGER, [
+        boundFg(".widget"),
+        selector('.widget[data-tone="danger"]', {
+          parent: ".widget",
+          declarations: [varDecl("color", "--acme-color-danger")],
+        }),
+      ]),
+    ).toEqual([])
   })
 
   it("an unlocatable variant reports ONE variant-unmapped note and checks none of its bindings (#363)", () => {
     // It used to stay silent — which on a real project hid 28 of 78 declared
     // variants behind a clean result. A coverage note, never a
     // `binding-missing` sweep for the bindings it could not locate.
-    const contracts = [
-      contract("widget", {
-        sources: { code: { styles: "widget.scss" } },
-        anatomy: { root: { type: "container" } },
-        styles: {
-          root: {
-            base: { color: { token: "acme.color.fg" } },
-            variants: [
-              {
-                when: { tone: "danger" },
-                color: { token: "acme.color.danger" },
-              },
-            ],
-          },
-        },
-      }),
-    ]
     // No nested attribute selector for tone=danger anywhere.
-    const census = fileCensus("widget.scss", [
-      selector(".widget", {
-        declarations: [varDecl("color", "--acme-color-fg")],
-      }),
-    ])
-    const findings = runStylesCheck(contracts, census, config())
+    const findings = checkWidget(FG_WITH_DANGER, [boundFg(".widget")])
     expect(findingIds(findings)).toEqual(["styles/variant-unmapped"])
     expect(findings[0]).toEqual(
       expect.objectContaining({
@@ -696,11 +611,7 @@ describe("runStylesCheck — clean parity and the escape hatches", () => {
       files: [
         {
           file: "alpha.scss",
-          selectors: [
-            selector(".alpha", {
-              declarations: [varDecl("color", "--acme-color-fg")],
-            }),
-          ],
+          selectors: [boundFg(".alpha")],
         },
         {
           file: "beta.scss",
@@ -718,13 +629,7 @@ describe("runStylesCheck — clean parity and the escape hatches", () => {
 
 describe("runStylesCheck — config-driven severity", () => {
   it("honors a rules override, including 'off'", () => {
-    const contracts = [
-      contract("widget", {
-        sources: { code: { styles: "widget.scss" } },
-        anatomy: { root: { type: "container" } },
-        styles: { root: { base: { color: { token: "acme.color.fg" } } } },
-      }),
-    ]
+    const contracts = [widgetContract(FG_ROOT)]
     const census = fileCensus("widget.scss", [selector(".widget")])
 
     const errored = runStylesCheck(contracts, census, {
@@ -760,17 +665,11 @@ describe("runStylesCheck — determinism", () => {
       ],
     }
 
-    const a = JSON.stringify(
-      runStylesCheck([widgetA, widgetB], styleCensus, config()),
+    expectOrderIndependent(
+      contracts => runStylesCheck(contracts, styleCensus, config()),
+      [widgetA, widgetB],
+      ["alpha.root", "beta.root"],
     )
-    const b = JSON.stringify(
-      runStylesCheck([widgetB, widgetA], styleCensus, config()),
-    )
-    expect(a).toBe(b)
-    expect(JSON.parse(a).map(f => f.entity)).toEqual([
-      "alpha.root",
-      "beta.root",
-    ])
   })
 })
 
@@ -1290,13 +1189,8 @@ describe("locateVariantSelector — states, booleans, top-level classes, chains 
       }),
     ]
     const census = fileCensus("button.scss", [
-      selector(".button", {
-        declarations: [varDecl("color", "--acme-color-fg")],
-      }),
-      selector(".button:hover", {
-        parent: ".button",
-        declarations: [varDecl("color", "--acme-color-wrong")],
-      }),
+      boundFg(".button"),
+      boundWrong(".button:hover", ".button"),
     ])
     const findings = runStylesCheck(contracts, census, config())
     expect(findingIds(findings)).toEqual(["styles/token-mismatch"])
@@ -1489,14 +1383,9 @@ describe("descendant selectors — element and variant mapping (#378)", () => {
     ]
     const census = fileCensus("display.scss", [
       selector(".display"),
-      selector(".text", {
-        declarations: [varDecl("color", "--acme-color-fg")],
-      }),
+      boundFg(".text"),
       selector(".sm", { declarations: [] }),
-      selector(".sm .text", {
-        parent: ".sm",
-        declarations: [varDecl("color", "--acme-color-wrong")],
-      }),
+      boundWrong(".sm .text", ".sm"),
     ])
     const findings = runStylesCheck(contracts, census, config())
     expect(findingIds(findings)).toEqual(["styles/token-mismatch"])
@@ -1506,33 +1395,24 @@ describe("descendant selectors — element and variant mapping (#378)", () => {
 
 describe("runStylesCheck — one CSS property, two contract spellings (#363)", () => {
   it("a longhand satisfying `border.width` is not also unexpected under `borderWidth`", () => {
-    const contracts = [
-      contract("widget", {
-        sources: { code: { styles: "widget.scss" } },
-        anatomy: { root: { type: "container" } },
-        styles: {
+    expect(
+      checkWidget(
+        {
           root: { base: { border: { width: { token: "acme.border.thin" } } } },
         },
-      }),
-    ]
-    const census = fileCensus("widget.scss", [
-      selector(".widget", {
-        declarations: [varDecl("border-width", "--acme-border-thin")],
-      }),
-    ])
-    expect(runStylesCheck(contracts, census, config())).toEqual([])
+        [
+          selector(".widget", {
+            declarations: [varDecl("border-width", "--acme-border-thin")],
+          }),
+        ],
+      ),
+    ).toEqual([])
   })
 
   it("an undeclared property with no declared sibling is still unexpected — once", () => {
     // Both spellings undeclared used to report the same `border-width`
     // twice; the first spelling in registry order claims it.
-    const contracts = [
-      contract("widget", {
-        sources: { code: { styles: "widget.scss" } },
-        anatomy: { root: { type: "container" } },
-        styles: { root: { base: { color: { token: "acme.color.fg" } } } },
-      }),
-    ]
+    const contracts = [widgetContract(FG_ROOT)]
     const census = fileCensus("widget.scss", [
       selector(".widget", {
         declarations: [

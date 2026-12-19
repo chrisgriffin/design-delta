@@ -396,6 +396,15 @@ describe("token-unreferenced counts alias references (issue #123 follow-up)", ()
 // ---------------------------------------------------------------------------
 
 describe("token-unreferenced counts partial alias references (issue #192)", () => {
+  // The token-unreferenced findings when the one CSS var `name` is used but
+  // never declared, under the `--system-` prefix.
+  const unreferencedWhenUsed = (tokenCensus, name) =>
+    runTokensCheck(
+      tokenCensus,
+      { vars: [{ name, declarations: [], usages: [{ file: "a.scss" }] }] },
+      { conventions: { cssVarPrefix: "--system-" } },
+    ).filter(f => f.ruleId === "tokens/token-unreferenced")
+
   it("a primitive consumed only by a composite's aliased sub-property is not unreferenced", () => {
     const tokenCensus = {
       ok: true,
@@ -463,18 +472,10 @@ describe("token-unreferenced counts partial alias references (issue #192)", () =
         },
       ],
     }
-    const cssVarCensus = {
-      vars: [
-        {
-          name: "--system-typography-body-md-font-weight",
-          declarations: [],
-          usages: [{ file: "a.scss" }],
-        },
-      ],
-    }
-    const findings = runTokensCheck(tokenCensus, cssVarCensus, {
-      conventions: { cssVarPrefix: "--system-" },
-    }).filter(f => f.ruleId === "tokens/token-unreferenced")
+    const findings = unreferencedWhenUsed(
+      tokenCensus,
+      "--system-typography-body-md-font-weight",
+    )
     expect(findings.map(f => f.entity)).toEqual(["system.fontWeight.light"])
   })
 
@@ -491,18 +492,7 @@ describe("token-unreferenced counts partial alias references (issue #192)", () =
         },
       ],
     }
-    const cssVarCensus = {
-      vars: [
-        {
-          name: "--system-shadow-raised",
-          declarations: [],
-          usages: [{ file: "a.scss" }],
-        },
-      ],
-    }
-    const findings = runTokensCheck(tokenCensus, cssVarCensus, {
-      conventions: { cssVarPrefix: "--system-" },
-    }).filter(f => f.ruleId === "tokens/token-unreferenced")
+    const findings = unreferencedWhenUsed(tokenCensus, "--system-shadow-raised")
     expect(findings).toEqual([])
   })
 })
@@ -2607,6 +2597,13 @@ describe("#43 a token-unreferenced exemption covers token-unemitted", () => {
   const stale = result =>
     result.findings.filter(f => f.ruleId === "coverage/stale-exemption")
 
+  // `--acme-color-gone` declared in the built tokens and used: neither rule
+  // reports the token, so its exemption is stale.
+  const USED_GONE = cssVar("--acme-color-gone", {
+    declarations: [{ file: "tokens/css/t.css", line: 1 }],
+    usages: [{ file: "a.css", line: 2 }],
+  })
+
   it("#43 exempts the unused token with and without the style roots, and reports no stale exemption", () => {
     const without = run([], {})
     const withRoots = run([], { styleRoots: ["tokens/css"] })
@@ -2625,12 +2622,8 @@ describe("#43 a token-unreferenced exemption covers token-unemitted", () => {
   })
 
   it("#43 reports the exemption stale only when neither rule reports the token", () => {
-    const used = cssVar("--acme-color-gone", {
-      declarations: [{ file: "tokens/css/t.css", line: 1 }],
-      usages: [{ file: "a.css", line: 2 }],
-    })
     for (const paths of [{}, { styleRoots: ["tokens/css"] }]) {
-      const result = run([used], paths)
+      const result = run([USED_GONE], paths)
       expect(result.exempted).toBe(0)
       expect(stale(result).map(f => [f.entity, f.data.ruleId])).toEqual([
         ["acme.color.gone", "tokens/token-unreferenced"],
@@ -2683,12 +2676,8 @@ describe("#43 a token-unreferenced exemption covers token-unemitted", () => {
   it.each(forms)(
     "#43 reports an entry %s stale only when neither rule reports the token",
     (_, exemptionsUnderTest) => {
-      const used = cssVar("--acme-color-gone", {
-        declarations: [{ file: "tokens/css/t.css", line: 1 }],
-        usages: [{ file: "a.css", line: 2 }],
-      })
       for (const paths of [{}, { styleRoots: ["tokens/css"] }]) {
-        const result = runWith(exemptionsUnderTest, [used], paths)
+        const result = runWith(exemptionsUnderTest, [USED_GONE], paths)
         expect(result.exempted).toBe(0)
         expect(
           stale(result)
@@ -2715,32 +2704,49 @@ describe("#43 a token-unreferenced exemption covers token-unemitted", () => {
 // cannot pair the modes. The entry pairs each mode with its own token.
 // ---------------------------------------------------------------------------
 
-describe("runTokensCheck — per-mode tokenMap entries", () => {
-  const tiers = tokenCensus([
-    tokenWithCssValue("acme.layout.sm.gutter", "16px"),
-    tokenWithCssValue("acme.layout.lg.gutter", "32px"),
-  ])
-  const gutter = values => ({
+// Shared by the tokenMap suites below: a code token per gutter tier, the
+// design variable carrying its per-mode `values`, a config whose tokenMap
+// pairs `layout/gutter` with `map`, and the parity findings as
+// [ruleId, mode, token] triples.
+const tiers = tokenCensus([
+  tokenWithCssValue("acme.layout.sm.gutter", "16px"),
+  tokenWithCssValue("acme.layout.lg.gutter", "32px"),
+])
+const gutter = values => ({
+  name: "layout/gutter",
+  kind: "variable",
+  resolvedType: "FLOAT",
+  value: values.lg ?? "32",
+  values,
+})
+const withGutterMap = map => ({
+  ...config(),
+  design: { options: { tokenMap: { "layout/gutter": map } } },
+})
+const parity = findings =>
+  findings
+    .filter(f => f.ruleId !== "tokens/token-unreferenced")
+    .map(f => [
+      f.ruleId,
+      f.data?.mode ?? null,
+      f.data && "token" in f.data ? f.data.token : f.entity,
+    ])
+
+// The one finding for the misspelt `layout/gutter` id, still naming the code
+// token that holds its value (#659).
+function expectGutterTypo(unknown) {
+  expect(unknown).toHaveLength(1)
+  expect(unknown[0].data).toEqual({
     name: "layout/gutter",
-    kind: "variable",
-    resolvedType: "FLOAT",
-    value: values.lg ?? "32",
-    values,
+    token: "acme.layout.gutterr",
+    sameValue: ["acme.layout.lg.gutter"],
   })
+}
+
+describe("runTokensCheck — per-mode tokenMap entries", () => {
   const withMap = (
     map = { sm: "acme.layout.sm.gutter", lg: "acme.layout.lg.gutter" },
-  ) => ({
-    ...config(),
-    design: { options: { tokenMap: { "layout/gutter": map } } },
-  })
-  const parity = findings =>
-    findings
-      .filter(f => f.ruleId !== "tokens/token-unreferenced")
-      .map(f => [
-        f.ruleId,
-        f.data?.mode ?? null,
-        f.data && "token" in f.data ? f.data.token : f.entity,
-      ])
+  ) => withGutterMap(map)
 
   it("pairs every mode with its token: silence, and no tier is code-only", () => {
     const report = {}
@@ -2860,36 +2866,12 @@ describe("runTokensCheck — per-mode tokenMap entries", () => {
 // ---------------------------------------------------------------------------
 
 describe("runTokensCheck — tokenMap ids not in the census", () => {
-  const tiers = tokenCensus([
-    tokenWithCssValue("acme.layout.sm.gutter", "16px"),
-    tokenWithCssValue("acme.layout.lg.gutter", "32px"),
-  ])
-  const gutter = values => ({
-    name: "layout/gutter",
-    kind: "variable",
-    resolvedType: "FLOAT",
-    value: values.lg ?? "32",
-    values,
-  })
-  const withMap = map => ({
-    ...config(),
-    design: { options: { tokenMap: { "layout/gutter": map } } },
-  })
-  const parity = findings =>
-    findings
-      .filter(f => f.ruleId !== "tokens/token-unreferenced")
-      .map(f => [
-        f.ruleId,
-        f.data?.mode ?? null,
-        f.data && "token" in f.data ? f.data.token : f.entity,
-      ])
-
   it("a single-id entry naming an unknown token is reported and design-only", () => {
     const report = {}
     const findings = runTokensCheck(
       tiers,
       varCensus([]),
-      withMap("acme.layout.gutterr"),
+      withGutterMap("acme.layout.gutterr"),
       designTokenCensus([
         { name: "layout/gutter", kind: "variable", value: "32" },
       ]),
@@ -2898,13 +2880,8 @@ describe("runTokensCheck — tokenMap ids not in the census", () => {
     const unknown = findings.filter(
       f => f.ruleId === "tokens/design-token-map-unknown",
     )
-    expect(unknown).toHaveLength(1)
     // The value hint survives the unknown id (#659).
-    expect(unknown[0].data).toEqual({
-      name: "layout/gutter",
-      token: "acme.layout.gutterr",
-      sameValue: ["acme.layout.lg.gutter"],
-    })
+    expectGutterTypo(unknown)
     expect(unknown[0].message).toContain('"layout/gutter"')
     expect(unknown[0].message).toContain('"acme.layout.gutterr"')
     expect(report.tokenParity).toMatchObject({ matched: 0, designOnly: 1 })
@@ -2919,7 +2896,10 @@ describe("runTokensCheck — tokenMap ids not in the census", () => {
     const findings = runTokensCheck(
       tiers,
       varCensus([]),
-      withMap({ sm: "acme.layout.xs.gutter", lg: "acme.layout.xl.gutter" }),
+      withGutterMap({
+        sm: "acme.layout.xs.gutter",
+        lg: "acme.layout.xl.gutter",
+      }),
       designTokenCensus([gutter({ sm: "16", lg: "32" })]),
       report,
     )
@@ -2939,7 +2919,10 @@ describe("runTokensCheck — tokenMap ids not in the census", () => {
     const findings = runTokensCheck(
       tiers,
       varCensus([]),
-      withMap({ sm: "acme.layout.xs.gutter", lg: "acme.layout.lg.gutter" }),
+      withGutterMap({
+        sm: "acme.layout.xs.gutter",
+        lg: "acme.layout.lg.gutter",
+      }),
       designTokenCensus([gutter({ sm: "16", lg: "30" })]),
       report,
     )
@@ -2955,7 +2938,7 @@ describe("runTokensCheck — tokenMap ids not in the census", () => {
     const findings = runTokensCheck(
       tiers,
       varCensus([]),
-      withMap({
+      withGutterMap({
         sm: ["acme.layout.sm.gutter", "acme.layout.gutterr"],
         lg: "acme.layout.lg.gutter",
       }),
@@ -3015,12 +2998,7 @@ describe("runTokensCheck — tokenMap unknown id names its cause", () => {
       report,
     )
     const unknown = unknownOf(findings)
-    expect(unknown).toHaveLength(1)
-    expect(unknown[0].data).toEqual({
-      name: "layout/gutter",
-      token: "acme.layout.gutterr",
-      sameValue: ["acme.layout.lg.gutter"],
-    })
+    expectGutterTypo(unknown)
     expect(unknown[0].message).toContain('"acme.layout.lg.gutter"')
     expect(report.tokenParity).toMatchObject({ matched: 0, designOnly: 1 })
   })
