@@ -15,6 +15,7 @@ import {
   runTokensCheck,
 } from "../src/modules/tokens.mjs"
 import { applyExemptions } from "../src/core/exemptions.mjs"
+import { deepFreeze } from "./helpers/frozen.mjs"
 
 const PREFIX = "--acme-"
 
@@ -2708,10 +2709,12 @@ describe("#43 a token-unreferenced exemption covers token-unemitted", () => {
 // design variable carrying its per-mode `values`, a config whose tokenMap
 // pairs `layout/gutter` with `map`, and the parity findings as
 // [ruleId, mode, token] triples.
-const tiers = tokenCensus([
-  tokenWithCssValue("acme.layout.sm.gutter", "16px"),
-  tokenWithCssValue("acme.layout.lg.gutter", "32px"),
-])
+const tiers = deepFreeze(
+  tokenCensus([
+    tokenWithCssValue("acme.layout.sm.gutter", "16px"),
+    tokenWithCssValue("acme.layout.lg.gutter", "32px"),
+  ]),
+)
 const gutter = values => ({
   name: "layout/gutter",
   kind: "variable",

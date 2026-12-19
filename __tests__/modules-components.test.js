@@ -14,6 +14,7 @@ import {
   runBindingFilesCheck,
 } from "../src/modules/components.mjs"
 import { hashJson } from "../src/core/state.mjs"
+import { deepFreeze } from "./helpers/frozen.mjs"
 
 function contract(
   id,
@@ -40,7 +41,9 @@ function findingIds(findings) {
 }
 
 // The prop most cases declare: a required string `label`.
-const LABEL_REQUIRED = { label: { type: "string", required: true } }
+const LABEL_REQUIRED = deepFreeze({
+  label: { type: "string", required: true },
+})
 
 // ---------------------------------------------------------------------------
 // Every rule, firing.
@@ -1064,7 +1067,7 @@ describe("runComponentsCheck — coverage/unfinished-contract", () => {
   it("a _scaffold key left on the contract object itself is NOT read (#350)", () => {
     const entry = contract("field", {
       path: "field.tsx",
-      props: LABEL_REQUIRED,
+      props: { label: { type: "string", required: true } },
     })
     entry.contract.props.label._scaffold = { todo: "guess the type" }
     const findings = runComponentsCheck([entry], census([]), {})

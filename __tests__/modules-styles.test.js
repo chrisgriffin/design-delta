@@ -20,6 +20,7 @@ import {
   expandThroughAliases,
 } from "../src/modules/styles.mjs"
 import { expectOrderIndependent } from "./helpers/order-independent.mjs"
+import { deepFreeze } from "./helpers/frozen.mjs"
 
 const PREFIX = "--acme-"
 
@@ -59,7 +60,7 @@ function findingIds(findings) {
   return findings.map(f => f.ruleId).sort()
 }
 
-const CONTAINER_ROOT = { root: { type: "container" } }
+const CONTAINER_ROOT = deepFreeze({ root: { type: "container" } })
 
 // The `widget` contract: `styles` bound over `anatomy`, from `code` (its
 // `sources.code`, widget.scss unless given).
@@ -89,17 +90,19 @@ function checkWidget(styles, selectors, anatomy) {
 }
 
 // The root bound to the `acme.color.fg` token, and a selector that binds it.
-const FG_ROOT = { root: { base: { color: { token: "acme.color.fg" } } } }
+const FG_ROOT = deepFreeze({
+  root: { base: { color: { token: "acme.color.fg" } } },
+})
 
 // FG_ROOT plus a `tone="danger"` variant bound to `acme.color.danger`.
-const FG_WITH_DANGER = {
+const FG_WITH_DANGER = deepFreeze({
   root: {
     base: { color: { token: "acme.color.fg" } },
     variants: [
       { when: { tone: "danger" }, color: { token: "acme.color.danger" } },
     ],
   },
-}
+})
 
 function boundFg(sel) {
   return selector(sel, { declarations: [varDecl("color", "--acme-color-fg")] })

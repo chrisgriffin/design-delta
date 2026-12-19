@@ -15,6 +15,7 @@ import {
 } from "../src/modules/anatomy.mjs"
 import { DECLINE_REASONS } from "../src/sources/react/jsx.mjs"
 import { expectOrderIndependent } from "./helpers/order-independent.mjs"
+import { deepFreeze } from "./helpers/frozen.mjs"
 
 function config(overrides = {}) {
   return { ...overrides }
@@ -93,10 +94,9 @@ function check(contracts, ...entries) {
 
 // A text node bound to the `label` prop, and code rendering it in a span
 // inside a div.
-const LABEL_TEXT = { type: "text", content: { $prop: "label" } }
-const DIV_SPAN_LABEL = resolved(
-  CODE_PATH,
-  el("div", [el("span", [expr("label")])]),
+const LABEL_TEXT = deepFreeze({ type: "text", content: { $prop: "label" } })
+const DIV_SPAN_LABEL = deepFreeze(
+  resolved(CODE_PATH, el("div", [el("span", [expr("label")])])),
 )
 
 // The widget contract with `anatomy`, checked against a census of `entries`.
@@ -1041,10 +1041,10 @@ function checkDesign(anatomy, root, cfg = config()) {
 }
 
 // A root container whose one declared child is a text node named `label`.
-const LABELLED = {
+const LABELLED = deepFreeze({
   root: { type: "container", children: ["label"] },
   label: { type: "text" },
-}
+})
 
 function layer(name, type, children) {
   return {
