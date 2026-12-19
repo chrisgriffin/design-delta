@@ -14,6 +14,7 @@ import {
   runBindingFilesCheck,
 } from "../src/modules/components.mjs"
 import { hashJson } from "../src/core/state.mjs"
+import { deepFreeze } from "./helpers/frozen.mjs"
 
 function contract(
   id,
@@ -39,6 +40,11 @@ function findingIds(findings) {
   return findings.map(f => f.ruleId).sort()
 }
 
+// The prop most cases declare: a required string `label`.
+const LABEL_REQUIRED = deepFreeze({
+  label: { type: "string", required: true },
+})
+
 // ---------------------------------------------------------------------------
 // Every rule, firing.
 // ---------------------------------------------------------------------------
@@ -47,7 +53,7 @@ describe("runComponentsCheck — each rule firing", () => {
   it("components/prop-missing: contract declares it, code lacks it", () => {
     const contracts = [
       contract("field", {
-        props: { label: { type: "string", required: true } },
+        props: LABEL_REQUIRED,
       }),
     ]
     const codeCensus = census([{ file: "field.tsx", props: [] }])
@@ -86,7 +92,7 @@ describe("runComponentsCheck — each rule firing", () => {
   it("components/prop-type-mismatch", () => {
     const contracts = [
       contract("field", {
-        props: { label: { type: "string", required: true } },
+        props: LABEL_REQUIRED,
       }),
     ]
     const codeCensus = census([
@@ -211,7 +217,7 @@ describe("runComponentsCheck — each rule firing", () => {
   it("components/prop-optionality-mismatch", () => {
     const contracts = [
       contract("field", {
-        props: { label: { type: "string", required: true } },
+        props: LABEL_REQUIRED,
       }),
     ]
     const codeCensus = census([
@@ -311,18 +317,26 @@ function contractWithDesign(id, { designMatchKey, ...overrides } = {}) {
   }
 }
 
+// `contracts` checked against a code census holding a prop-less `field.tsx`
+// and a design census of `designEntries`.
+function checkWithDesign(contracts, designEntries) {
+  return runComponentsCheck(
+    contracts,
+    census([{ file: "field.tsx", props: [] }]),
+    {},
+    undefined,
+    designCensus(designEntries),
+  )
+}
+
 describe("runComponentsCheck — coverage/design-only / coverage/design-missing", () => {
   it("coverage/design-missing: sources.design declared but the match key doesn't resolve", () => {
     const contracts = [
       contractWithDesign("field", { designMatchKey: "acme:1:1" }),
     ]
-    const findings = runComponentsCheck(
-      contracts,
-      census([{ file: "field.tsx", props: [] }]),
-      {},
-      undefined,
-      designCensus([{ matchKey: "acme:2:2", name: "OtherField" }]),
-    )
+    const findings = checkWithDesign(contracts, [
+      { matchKey: "acme:2:2", name: "OtherField" },
+    ])
     expect(
       findings.filter(f => f.ruleId === "coverage/design-missing"),
     ).toEqual([
@@ -337,13 +351,7 @@ describe("runComponentsCheck — coverage/design-only / coverage/design-missing"
 
   it("coverage/design-missing: fires the same way when designMatchKey is null (malformed address)", () => {
     const contracts = [contractWithDesign("field", { designMatchKey: null })]
-    const findings = runComponentsCheck(
-      contracts,
-      census([{ file: "field.tsx", props: [] }]),
-      {},
-      undefined,
-      designCensus([]),
-    )
+    const findings = checkWithDesign(contracts, [])
     expect(findingIds(findings)).toContain("coverage/design-missing")
   })
 
@@ -382,26 +390,18 @@ describe("runComponentsCheck — coverage/design-only / coverage/design-missing"
     const contracts = [
       contractWithDesign("field", { designMatchKey: "acme:1:1" }),
     ]
-    const findings = runComponentsCheck(
-      contracts,
-      census([{ file: "field.tsx", props: [] }]),
-      {},
-      undefined,
-      designCensus([{ matchKey: "acme:1:1", name: "Field" }]),
-    )
+    const findings = checkWithDesign(contracts, [
+      { matchKey: "acme:1:1", name: "Field" },
+    ])
     expect(findingIds(findings)).not.toContain("coverage/design-only")
     expect(findingIds(findings)).not.toContain("coverage/design-missing")
   })
 
   it("neither rule fires when sources.design is absent, even with a designCensus given", () => {
     const contracts = [contract("field")]
-    const findings = runComponentsCheck(
-      contracts,
-      census([{ file: "field.tsx", props: [] }]),
-      {},
-      undefined,
-      designCensus([{ matchKey: "acme:1:1", name: "Field" }]),
-    )
+    const findings = checkWithDesign(contracts, [
+      { matchKey: "acme:1:1", name: "Field" },
+    ])
     expect(findingIds(findings)).not.toContain("coverage/design-missing")
     // The census entry itself is still unmatched, so design-only still fires
     // for IT — absence of a contract's design block doesn't hide an
@@ -422,21 +422,29 @@ function matchedDesignCensus(props) {
   return designCensus([{ matchKey: "acme:1:1", name: "Field", props }])
 }
 
-describe("runComponentsCheck — design-side prop parity (ADR-003 Phase 5.2)", () => {
-  it("components/prop-missing: contract declares it, design lacks it", () => {
-    const contracts = [
+// A design-only `field` contract declaring `props`, checked against the
+// matched design component carrying `designProps`.
+function checkDesignProps(props, designProps) {
+  return runComponentsCheck(
+    [
       contractWithDesign("field", {
         designMatchKey: "acme:1:1",
         hasSource: false,
-        props: { label: { type: "string", required: true } },
+        props,
       }),
-    ]
-    const findings = runComponentsCheck(
-      contracts,
-      census([]),
-      {},
-      undefined,
-      matchedDesignCensus([]),
+    ],
+    census([]),
+    {},
+    undefined,
+    matchedDesignCensus(designProps),
+  )
+}
+
+describe("runComponentsCheck — design-side prop parity (ADR-003 Phase 5.2)", () => {
+  it("components/prop-missing: contract declares it, design lacks it", () => {
+    const findings = checkDesignProps(
+      { label: { type: "string", required: true } },
+      [],
     )
     expect(findings).toEqual([
       expect.objectContaining({
@@ -449,19 +457,7 @@ describe("runComponentsCheck — design-side prop parity (ADR-003 Phase 5.2)", (
   })
 
   it("components/prop-unexpected: design has it, contract does not declare it", () => {
-    const contracts = [
-      contractWithDesign("field", {
-        designMatchKey: "acme:1:1",
-        hasSource: false,
-      }),
-    ]
-    const findings = runComponentsCheck(
-      contracts,
-      census([]),
-      {},
-      undefined,
-      matchedDesignCensus([{ name: "label", type: "string" }]),
-    )
+    const findings = checkDesignProps({}, [{ name: "label", type: "string" }])
     expect(findings).toEqual([
       expect.objectContaining({
         ruleId: "components/prop-unexpected",
@@ -473,19 +469,9 @@ describe("runComponentsCheck — design-side prop parity (ADR-003 Phase 5.2)", (
   })
 
   it("components/prop-type-mismatch", () => {
-    const contracts = [
-      contractWithDesign("field", {
-        designMatchKey: "acme:1:1",
-        hasSource: false,
-        props: { label: { type: "string", required: true } },
-      }),
-    ]
-    const findings = runComponentsCheck(
-      contracts,
-      census([]),
-      {},
-      undefined,
-      matchedDesignCensus([{ name: "label", type: "boolean" }]),
+    const findings = checkDesignProps(
+      { label: { type: "string", required: true } },
+      [{ name: "label", type: "boolean" }],
     )
     expect(findings).toEqual([
       expect.objectContaining({
@@ -704,19 +690,9 @@ describe("runComponentsCheck — design-side prop parity (ADR-003 Phase 5.2)", (
 
   describe("deviation markers", () => {
     it('design: "none" — presence in design IS a finding', () => {
-      const contracts = [
-        contractWithDesign("field", {
-          designMatchKey: "acme:1:1",
-          hasSource: false,
-          props: { internalOnly: { type: "string", design: "none" } },
-        }),
-      ]
-      const findings = runComponentsCheck(
-        contracts,
-        census([]),
-        {},
-        undefined,
-        matchedDesignCensus([{ name: "internalOnly", type: "string" }]),
+      const findings = checkDesignProps(
+        { internalOnly: { type: "string", design: "none" } },
+        [{ name: "internalOnly", type: "string" }],
       )
       expect(findings).toEqual([
         expect.objectContaining({
@@ -733,19 +709,9 @@ describe("runComponentsCheck — design-side prop parity (ADR-003 Phase 5.2)", (
     })
 
     it('design: "none" — absence in design is correct and SILENT', () => {
-      const contracts = [
-        contractWithDesign("field", {
-          designMatchKey: "acme:1:1",
-          hasSource: false,
-          props: { internalOnly: { type: "string", design: "none" } },
-        }),
-      ]
-      const findings = runComponentsCheck(
-        contracts,
-        census([]),
-        {},
-        undefined,
-        matchedDesignCensus([]),
+      const findings = checkDesignProps(
+        { internalOnly: { type: "string", design: "none" } },
+        [],
       )
       expect(findings).toEqual([])
     })
@@ -1073,7 +1039,7 @@ describe("runComponentsCheck — coverage/unfinished-contract", () => {
     // here would be invisible to the check, which is issue #350 exactly.
     const entry = contract("field", {
       path: "field.tsx",
-      props: { label: { type: "string", required: true } },
+      props: LABEL_REQUIRED,
     })
     entry.scaffoldMarkers = [
       "/anatomy/root/_scaffold",
@@ -1114,7 +1080,7 @@ describe("runComponentsCheck — coverage/unfinished-contract", () => {
     const contracts = [
       contract("field", {
         path: "field.tsx",
-        props: { label: { type: "string", required: true } },
+        props: LABEL_REQUIRED,
       }),
     ]
     const findings = runComponentsCheck(
@@ -1327,7 +1293,7 @@ describe("runComponentsCheck — config-driven severity", () => {
   it("honors a rules override, including 'off'", () => {
     const contracts = [
       contract("field", {
-        props: { label: { type: "string", required: true } },
+        props: LABEL_REQUIRED,
       }),
     ]
     const codeCensus = census([{ file: "field.tsx", props: [] }])
@@ -1352,10 +1318,10 @@ describe("runComponentsCheck — determinism", () => {
   it("the same inputs produce byte-identical findings JSON twice, regardless of input order", () => {
     const contracts = [
       contract("zebra", {
-        props: { label: { type: "string", required: true } },
+        props: LABEL_REQUIRED,
       }),
       contract("alpha", {
-        props: { label: { type: "string", required: true } },
+        props: LABEL_REQUIRED,
       }),
     ]
     const codeCensus = census([
@@ -1453,11 +1419,10 @@ describe("runComponentsCheck — sanity check against a hand-built badge/field p
 // ---------------------------------------------------------------------------
 
 describe("runComponentsCheck — codegen-declared props", () => {
-  it("does not report className as unexpected when codegen.className is true", () => {
-    // `codegen.className: true` IS the contract declaring a className
-    // passthrough, in the place the schema provides for it. Reporting it as
-    // undeclared makes the contract contradict itself — and it fired on the
-    // very first real contract authored against a real component.
+  // A widget whose contract declares `label` and a className passthrough
+  // (`codegen.className: true`), checked against code rendering `label` plus
+  // the optional prop `extra`.
+  function checkWithExtraProp(extra) {
     const contracts = [
       {
         id: "widget",
@@ -1475,47 +1440,35 @@ describe("runComponentsCheck — codegen-declared props", () => {
       components: [
         {
           file: "widget.tsx",
-          props: [
-            { name: "label", type: "string", required: true },
-            { name: "className", type: "string", required: false },
-          ],
+          props: [{ name: "label", type: "string", required: true }, extra],
         },
       ],
       diagnostics: [],
     }
-    const findings = runComponentsCheck(contracts, census, {})
+    return runComponentsCheck(contracts, census, {})
+  }
+
+  it("does not report className as unexpected when codegen.className is true", () => {
+    // `codegen.className: true` IS the contract declaring a className
+    // passthrough, in the place the schema provides for it. Reporting it as
+    // undeclared makes the contract contradict itself — and it fired on the
+    // very first real contract authored against a real component.
+    const findings = checkWithExtraProp({
+      name: "className",
+      type: "string",
+      required: false,
+    })
     expect(
       findings.filter(f => f.ruleId === "components/prop-unexpected"),
     ).toEqual([])
   })
 
   it("still reports a genuinely undeclared prop as unexpected", () => {
-    const contracts = [
-      {
-        id: "widget",
-        file: "widget.contract.json",
-        contract: {
-          id: "widget",
-          title: "Widget",
-          sources: { code: { path: "widget.tsx" } },
-          codegen: { className: true },
-          props: { label: { type: "string" } },
-        },
-      },
-    ]
-    const census = {
-      components: [
-        {
-          file: "widget.tsx",
-          props: [
-            { name: "label", type: "string", required: true },
-            { name: "mystery", type: "string", required: false },
-          ],
-        },
-      ],
-      diagnostics: [],
-    }
-    const findings = runComponentsCheck(contracts, census, {})
+    const findings = checkWithExtraProp({
+      name: "mystery",
+      type: "string",
+      required: false,
+    })
     expect(
       findings
         .filter(f => f.ruleId === "components/prop-unexpected")
