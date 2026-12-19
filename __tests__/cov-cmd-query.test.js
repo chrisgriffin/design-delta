@@ -7,41 +7,14 @@
 import { rmSync } from "node:fs"
 
 import { runQuery } from "../src/cli/commands/query.mjs"
+import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
 import {
-  createSyntheticProject,
-  SYNTHETIC_PATHS,
-} from "./helpers/synthetic-project.mjs"
+  runCommand,
+  withSyntheticProjectOutside as withProject,
+} from "./helpers/cli-capture.mjs"
 
-function capture() {
-  const out = []
-  const err = []
-  return {
-    io: {
-      stdout: { write: chunk => out.push(String(chunk)) },
-      stderr: { write: chunk => err.push(String(chunk)) },
-    },
-    out: () => out.join(""),
-    err: () => err.join(""),
-  }
-}
-
-async function query(project, argv) {
-  const c = capture()
-  const code = await runQuery(argv, {
-    io: c.io,
-    globalOpts: { config: project.configPath },
-  })
-  return { code, stdout: c.out(), stderr: c.err() }
-}
-
-async function withProject(fn) {
-  const project = createSyntheticProject()
-  try {
-    return await fn(project)
-  } finally {
-    project.cleanup()
-  }
-}
+const query = (project, argv) =>
+  runCommand(runQuery, argv, { config: project.configPath })
 
 describe("query raw-values", () => {
   it("exits 1 with the census's reason when the tokens file is missing", async () => {

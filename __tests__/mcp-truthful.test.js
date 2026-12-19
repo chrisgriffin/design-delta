@@ -20,19 +20,8 @@ import { Readable } from "node:stream"
 
 import { run } from "../src/cli/main.mjs"
 import { createMcpServer } from "../src/cli/mcp-server.mjs"
-import { createSyntheticProject } from "./helpers/synthetic-project.mjs"
-
-async function inProject(fn) {
-  const project = createSyntheticProject()
-  const originalCwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn(project)
-  } finally {
-    process.chdir(originalCwd)
-    project.cleanup()
-  }
-}
+import { withSyntheticProject as inProject } from "./helpers/cli-capture.mjs"
+import { callTool as call } from "./helpers/mcp-call.mjs"
 
 // A server built the way `design-delta mcp` builds it: no config handed in,
 // only the `--config` flag to resolve on each call.
@@ -41,20 +30,6 @@ function liveServer(configPath) {
     packageVersion: "0.0.0-test",
     globalOpts: configPath === undefined ? {} : { config: configPath },
   })
-}
-
-async function call(srv, name, args = {}) {
-  const response = await srv.handle({
-    jsonrpc: "2.0",
-    id: 1,
-    method: "tools/call",
-    params: { name, arguments: args },
-  })
-  if (response.error) return { rpcError: response.error }
-  return {
-    ...JSON.parse(response.result.content[0].text),
-    isError: response.result.isError,
-  }
 }
 
 describe("MCP server is truthful (issue #140)", () => {

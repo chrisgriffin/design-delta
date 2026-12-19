@@ -11,41 +11,17 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { runScaffold } from "../src/cli/commands/scaffold.mjs"
+import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
 import {
-  createSyntheticProject,
-  SYNTHETIC_PATHS,
-} from "./helpers/synthetic-project.mjs"
+  runCommand,
+  withSyntheticProjectOutside,
+} from "./helpers/cli-capture.mjs"
 
-function capture() {
-  const out = []
-  const err = []
-  return {
-    io: {
-      stdout: { write: chunk => out.push(String(chunk)) },
-      stderr: { write: chunk => err.push(String(chunk)) },
-    },
-    out: () => out.join(""),
-    err: () => err.join(""),
-  }
-}
+const scaffold = (project, argv) =>
+  runCommand(runScaffold, argv, { config: project.configPath })
 
-async function scaffold(project, argv) {
-  const c = capture()
-  const code = await runScaffold(argv, {
-    io: c.io,
-    globalOpts: { config: project.configPath },
-  })
-  return { code, stdout: c.out(), stderr: c.err() }
-}
-
-async function withProject(overrides, fn) {
-  const project = createSyntheticProject(overrides)
-  try {
-    return await fn(project)
-  } finally {
-    project.cleanup()
-  }
-}
+const withProject = (overrides, fn) =>
+  withSyntheticProjectOutside(fn, overrides)
 
 const NAMED_TSX = `export type SampleCardProps = { label: string }
 export function SampleCard({ label }: SampleCardProps) {

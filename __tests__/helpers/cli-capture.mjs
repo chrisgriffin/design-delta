@@ -78,12 +78,22 @@ export async function inProject(project, fn) {
 }
 
 // A fresh synthetic project (`overrides` as `createSyntheticProject` takes
-// them), with `fn` run inside it, removed afterward.
-export async function withSyntheticProject(fn, overrides) {
+// them), handed to `fn` with the working directory left where it is, removed
+// afterward. A suite that checks a command finds the project through its
+// `--config` alone uses this, so a fallback to the cwd fails it.
+export async function withSyntheticProjectOutside(fn, overrides) {
   const project = createSyntheticProject(overrides)
   try {
-    return await inProject(project, fn)
+    return await fn(project)
   } finally {
     project.cleanup()
   }
+}
+
+// The same, with `fn` run inside the project (`inProject`).
+export function withSyntheticProject(fn, overrides) {
+  return withSyntheticProjectOutside(
+    project => inProject(project, fn),
+    overrides,
+  )
 }

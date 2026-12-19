@@ -10,50 +10,19 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { run } from "../src/cli/main.mjs"
-import {
-  createSyntheticProject,
-  SYNTHETIC_PATHS,
-} from "./helpers/synthetic-project.mjs"
+import { runMain, withSyntheticProject } from "./helpers/cli-capture.mjs"
+import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
 import { listProviders } from "../src/providers/index.mjs"
 
 // The one provider the engine ships, by its own registry key — so no
 // design tool is named here.
 const PROVIDER = listProviders()[0]
 
-function capture() {
-  const out = []
-  const err = []
-  return {
-    io: {
-      stdout: { write: chunk => out.push(String(chunk)) },
-      stderr: { write: chunk => err.push(String(chunk)) },
-    },
-    out: () => out.join(""),
-    err: () => err.join(""),
-  }
-}
+const ingest = (project, argv) =>
+  runMain(["--config", project.configPath, "ingest", ...argv])
 
-async function ingest(project, argv) {
-  const c = capture()
-  const code = await run(
-    ["--config", project.configPath, "ingest", ...argv],
-    c.io,
-  )
-  return { code, stdout: c.out(), stderr: c.err() }
-}
-
-async function withProject(fn) {
-  const project = createSyntheticProject({ design: { provider: PROVIDER } })
-  const originalCwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn(project)
-  } finally {
-    process.chdir(originalCwd)
-    project.cleanup()
-  }
-}
+const withProject = fn =>
+  withSyntheticProject(fn, { design: { provider: PROVIDER } })
 
 function writeRaw(project, name, content) {
   writeFileSync(join(project.root, name), JSON.stringify(content))
@@ -83,6 +52,30 @@ function envelope(fileKey, payload) {
 
 function readSnapshot(project) {
   return JSON.parse(readFileSync(project.paths.designComponentsFile, "utf8"))
+}
+
+// A components pass for one "Field" over a previous snapshot holding
+// `previous`, which carries no bindings forward and drops none.
+async function ingestFieldOver(project, previous) {
+  writeFileSync(project.paths.designComponentsFile, previous)
+  const raw = writeRaw(
+    project,
+    "raw.json",
+    envelope("ACME123", [componentEntry("10:20", "Field")]),
+  )
+  const { code, stdout } = await ingest(project, ["--json", raw])
+  expect(code).toBe(0)
+  const result = JSON.parse(stdout)
+  expect(result.counts.bindingsCarriedForward).toBe(0)
+  expect(result.counts.bindingsDropped).toBe(0)
+  return result
+}
+
+// A bindings pass over `raw` that succeeds and skips only it, for `reason`.
+async function expectBindingsSkipsOnly(project, raw, reason) {
+  const { code, stdout } = await ingest(project, ["--bindings", "--json", raw])
+  expect(code).toBe(0)
+  expect(JSON.parse(stdout).skipped).toEqual([{ file: raw, reason }])
 }
 
 describe("ingest — raw files it cannot use", () => {
@@ -173,17 +166,7 @@ describe("ingest — components pass", () => {
 
   it("says the previous snapshot could not be read, and still writes the new one", async () => {
     await withProject(async project => {
-      writeFileSync(project.paths.designComponentsFile, "{ not json")
-      const raw = writeRaw(
-        project,
-        "raw.json",
-        envelope("ACME123", [componentEntry("10:20", "Field")]),
-      )
-      const { code, stdout } = await ingest(project, ["--json", raw])
-      expect(code).toBe(0)
-      const result = JSON.parse(stdout)
-      expect(result.counts.bindingsCarriedForward).toBe(0)
-      expect(result.counts.bindingsDropped).toBe(0)
+      const result = await ingestFieldOver(project, "{ not json")
       const skip = result.skipped.find(s => s.file === "design-components.json")
       expect(skip.reason).toMatch(
         /^the previous snapshot could not be read \(.+\) — no bindings-pass fields from an earlier `ingest --bindings` could be carried forward$/,
@@ -196,17 +179,7 @@ describe("ingest — components pass", () => {
 
   it("reads a previous snapshot with no components list as nothing to carry", async () => {
     await withProject(async project => {
-      writeFileSync(project.paths.designComponentsFile, "{}\n")
-      const raw = writeRaw(
-        project,
-        "raw.json",
-        envelope("ACME123", [componentEntry("10:20", "Field")]),
-      )
-      const { code, stdout } = await ingest(project, ["--json", raw])
-      expect(code).toBe(0)
-      const result = JSON.parse(stdout)
-      expect(result.counts.bindingsCarriedForward).toBe(0)
-      expect(result.counts.bindingsDropped).toBe(0)
+      const result = await ingestFieldOver(project, "{}\n")
       expect(result.skipped).toEqual([])
     })
   })
@@ -244,19 +217,11 @@ describe("ingest --bindings", () => {
       const raw = writeRaw(project, "raw-empty.json", {
         ...envelope("ACME123", {}),
       })
-      const { code, stdout } = await ingest(project, [
-        "--bindings",
-        "--json",
+      await expectBindingsSkipsOnly(
+        project,
         raw,
-      ])
-      expect(code).toBe(0)
-      expect(JSON.parse(stdout).skipped).toEqual([
-        {
-          file: raw,
-          reason:
-            "carries no node results — the gather ran but covered no addressed node",
-        },
-      ])
+        "carries no node results — the gather ran but covered no addressed node",
+      )
     })
   })
 
@@ -273,19 +238,11 @@ describe("ingest --bindings", () => {
           },
         }),
       })
-      const { code, stdout } = await ingest(project, [
-        "--bindings",
-        "--json",
+      await expectBindingsSkipsOnly(
+        project,
         raw,
-      ])
-      expect(code).toBe(0)
-      expect(JSON.parse(stdout).skipped).toEqual([
-        {
-          file: raw,
-          reason:
-            "no design-components.json entry matches :10:20 — component census and bindings gather disagree on scope",
-        },
-      ])
+        "no design-components.json entry matches :10:20 — component census and bindings gather disagree on scope",
+      )
     })
   })
 

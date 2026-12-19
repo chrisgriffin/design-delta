@@ -8,10 +8,11 @@
  * exemption entry may narrow by it, and `decide` writes the narrow form.
  */
 
-import { applyAnswers, buildDecisions } from "../src/core/decisions.mjs"
+import { buildDecisions } from "../src/core/decisions.mjs"
 import { applyExemptions, subjectKey } from "../src/core/exemptions.mjs"
 import { withSubject } from "../src/core/findings.mjs"
 import { runComponentsCheck } from "../src/modules/components.mjs"
+import { applyOneAnswer } from "./helpers/apply-answer.mjs"
 
 const RULE = "components/prop-type-mismatch"
 const STALE = "coverage/stale-exemption"
@@ -138,14 +139,10 @@ describe("#137 decide writes the narrow form", () => {
       findings: [propFinding("label")],
     })
     const decision = decisions.find(d => d.ruleId === RULE)
-    const { config: next } = applyAnswers({
-      config,
-      decisionsFile: { version: 1, entries: [] },
-      decisions,
-      answers: {
-        version: 1,
-        answers: [{ id: decision.id, answer: "accept", reason: "by design" }],
-      },
+    const { config: next } = applyOneAnswer(config, decisions, {
+      id: decision.id,
+      answer: "accept",
+      reason: "by design",
     })
     expect(next.exemptions[RULE]).toEqual([
       {
@@ -172,14 +169,10 @@ describe("#137 decide writes the narrow form", () => {
         [RULE]: [{ entity: "field", subject: { prop: "label" } }],
       },
     }
-    const { config: next } = applyAnswers({
-      config: existing,
-      decisionsFile: { version: 1, entries: [] },
-      decisions,
-      answers: {
-        version: 1,
-        answers: [{ id: decision.id, answer: "waive", reason: "later" }],
-      },
+    const { config: next } = applyOneAnswer(existing, decisions, {
+      id: decision.id,
+      answer: "waive",
+      reason: "later",
     })
     expect(next.exemptions[RULE]).toHaveLength(1)
   })
@@ -193,21 +186,11 @@ describe("#137 decide writes the narrow form", () => {
       'field {"prop":"label"}',
       'field {"prop":"tone"}',
     ])
-    const { config: next } = applyAnswers({
-      config,
-      decisionsFile: { version: 1, entries: [] },
-      decisions,
-      answers: {
-        version: 1,
-        answers: [
-          {
-            id: decision.id,
-            answer: "accept",
-            reason: "by design",
-            entities: ['field {"prop":"label"}'],
-          },
-        ],
-      },
+    const { config: next } = applyOneAnswer(config, decisions, {
+      id: decision.id,
+      answer: "accept",
+      reason: "by design",
+      entities: ['field {"prop":"label"}'],
     })
     expect(next.exemptions[RULE]).toEqual([
       {
@@ -230,14 +213,9 @@ describe("#137 decide writes the narrow form", () => {
     const { decisions } = buildDecisions({ findings: result.findings })
     const decision = decisions.find(d => d.ruleId === STALE)
     expect(decision.entities).toEqual([`${RULE} field {"prop":"label"}`])
-    const { config: next } = applyAnswers({
-      config: { exemptions },
-      decisionsFile: { version: 1, entries: [] },
-      decisions,
-      answers: {
-        version: 1,
-        answers: [{ id: decision.id, answer: "remove-exemption" }],
-      },
+    const { config: next } = applyOneAnswer({ exemptions }, decisions, {
+      id: decision.id,
+      answer: "remove-exemption",
     })
     expect(next.exemptions[RULE]).toEqual([
       { entity: "field", subject: { prop: "tone" } },
@@ -275,14 +253,9 @@ describe("#137 subjects never collide", () => {
     const result = applyExemptions([finding(one)], exemptions)
     const { decisions } = buildDecisions({ findings: result.findings })
     const decision = decisions.find(d => d.ruleId === STALE)
-    const { config: next } = applyAnswers({
-      config: { exemptions },
-      decisionsFile: { version: 1, entries: [] },
-      decisions,
-      answers: {
-        version: 1,
-        answers: [{ id: decision.id, answer: "remove-exemption" }],
-      },
+    const { config: next } = applyOneAnswer({ exemptions }, decisions, {
+      id: decision.id,
+      answer: "remove-exemption",
     })
     expect(next.exemptions[RULE]).toEqual([{ entity: "field", subject: one }])
   })

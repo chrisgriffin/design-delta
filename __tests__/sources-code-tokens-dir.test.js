@@ -8,33 +8,15 @@
  * design system.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { mkdirSync } from "node:fs"
+import { join } from "node:path"
 
 import { censusTokenLint, censusTokens } from "../src/sources/code.mjs"
+import { useTempRoot, writeJsonUnder } from "./helpers/temp-dir.mjs"
+import { BLUE, RED } from "./helpers/srgb-colors.mjs"
 
-let root
-
-beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "design-delta-tokens-dir-"))
-})
-
-afterEach(() => {
-  rmSync(root, { recursive: true, force: true })
-})
-
-function write(relPath, value) {
-  const abs = join(root, relPath)
-  mkdirSync(dirname(abs), { recursive: true })
-  writeFileSync(
-    abs,
-    typeof value === "string" ? value : JSON.stringify(value, null, 2),
-  )
-}
-
-const RED = { colorSpace: "srgb", components: [1, 0, 0] }
-const BLUE = { colorSpace: "srgb", components: [0, 0, 1] }
+const temp = useTempRoot("design-delta-tokens-dir-")
+const write = (relPath, value) => writeJsonUnder(temp.root, relPath, value)
 
 // One document, and the same document split across a nested directory: the
 // group `$type` lives in one file, its tokens in two others, and an alias
@@ -69,10 +51,10 @@ describe("censusTokens — tokensFile as a directory", () => {
     writeSplit()
     write("whole.json", WHOLE)
 
-    const fromDir = await censusTokens(dirConfig(), { root })
+    const fromDir = await censusTokens(dirConfig(), { root: temp.root })
     const fromFile = await censusTokens(
       { paths: { tokensFile: "whole.json" } },
-      { root },
+      { root: temp.root },
     )
 
     expect(fromDir.ok).toBe(true)
@@ -88,8 +70,8 @@ describe("censusTokens — tokensFile as a directory", () => {
 
   it("is deterministic across runs and accepts a trailing slash", async () => {
     writeSplit()
-    const first = await censusTokens(dirConfig(), { root })
-    const second = await censusTokens(dirConfig("tokens/"), { root })
+    const first = await censusTokens(dirConfig(), { root: temp.root })
+    const second = await censusTokens(dirConfig("tokens/"), { root: temp.root })
     expect(second).toEqual(first)
   })
 
@@ -97,7 +79,7 @@ describe("censusTokens — tokensFile as a directory", () => {
     writeSplit()
     write("tokens/README.md", "# not tokens")
     write("tokens/notes.txt", "{ not json")
-    const result = await censusTokens(dirConfig(), { root })
+    const result = await censusTokens(dirConfig(), { root: temp.root })
     expect(result.ok).toBe(true)
     expect(result.tokens).toHaveLength(4)
   })
@@ -106,7 +88,7 @@ describe("censusTokens — tokensFile as a directory", () => {
     write("tokens/a.json", { color: { $type: "color", red: { $value: RED } } })
     write("tokens/b.json", { color: { red: { $value: BLUE } } })
 
-    const result = await censusTokens(dirConfig(), { root })
+    const result = await censusTokens(dirConfig(), { root: temp.root })
 
     expect(result.ok).toBe(true)
     const dupes = result.diagnostics.filter(d => d.code === "duplicate-token")
@@ -125,7 +107,7 @@ describe("censusTokens — tokensFile as a directory", () => {
     write("tokens/b.json", { color: { $type: "color", x: { $value: BLUE } } })
     write("tokens/a/z.json", { color: { $type: "color", x: { $value: RED } } })
 
-    const result = await censusTokens(dirConfig(), { root })
+    const result = await censusTokens(dirConfig(), { root: temp.root })
     const dupe = result.diagnostics.find(d => d.code === "duplicate-token")
     expect(dupe.file).toBe("tokens/b.json")
     expect(result.tokens[0].value).toMatchObject({ components: [1, 0, 0] })
@@ -137,7 +119,7 @@ describe("censusTokens — tokensFile as a directory", () => {
       color: { red: { dark: { $type: "color", $value: BLUE } } },
     })
 
-    const result = await censusTokens(dirConfig(), { root })
+    const result = await censusTokens(dirConfig(), { root: temp.root })
     const dupe = result.diagnostics.find(d => d.code === "duplicate-token")
     expect(dupe.message).toContain("a token in tokens/a.json")
     expect(dupe.message).toContain("a group in tokens/b.json")
@@ -150,7 +132,7 @@ describe("censusTokens — tokensFile as a directory", () => {
       color: { $type: "color", blue: { $value: BLUE } },
     })
 
-    const result = await censusTokens(dirConfig(), { root })
+    const result = await censusTokens(dirConfig(), { root: temp.root })
     expect(result.diagnostics).toEqual([])
     expect(result.tokens.map(t => [t.id, t.$type])).toEqual([
       ["color.blue", "color"],
@@ -169,7 +151,7 @@ describe("censusTokens — tokensFile as a directory", () => {
       },
     })
 
-    const result = await censusTokens(dirConfig(), { root })
+    const result = await censusTokens(dirConfig(), { root: temp.root })
     expect(result.ok).toBe(true)
     const conflicts = result.diagnostics.filter(
       d => d.code === "group-key-conflict",
@@ -187,7 +169,7 @@ describe("censusTokens — tokensFile as a directory", () => {
     writeSplit()
     write("tokens/color/broken.json", "{ not valid json")
 
-    const result = await censusTokens(dirConfig(), { root })
+    const result = await censusTokens(dirConfig(), { root: temp.root })
     expect(result.ok).toBe(false)
     expect(result.tokens).toEqual([])
     expect(result.diagnostics).toHaveLength(1)
@@ -201,7 +183,7 @@ describe("censusTokens — tokensFile as a directory", () => {
   it("a non-object file fails the census naming that file", async () => {
     writeSplit()
     write("tokens/list.json", [1, 2])
-    const result = await censusTokens(dirConfig(), { root })
+    const result = await censusTokens(dirConfig(), { root: temp.root })
     expect(result.ok).toBe(false)
     expect(result.diagnostics[0]).toMatchObject({
       code: "invalid-tokens-shape",
@@ -210,16 +192,16 @@ describe("censusTokens — tokensFile as a directory", () => {
   })
 
   it("an empty directory is empty-tokens-dir, never a silent zero-token census", async () => {
-    mkdirSync(join(root, "tokens/nested"), { recursive: true })
+    mkdirSync(join(temp.root, "tokens/nested"), { recursive: true })
     write("tokens/README.md", "nothing here")
-    const result = await censusTokens(dirConfig(), { root })
+    const result = await censusTokens(dirConfig(), { root: temp.root })
     expect(result).toMatchObject({ ok: false, tokens: [] })
     expect(result.diagnostics[0].code).toBe("empty-tokens-dir")
     expect(result.diagnostics[0].message).toContain("tokens")
   })
 
   it("a missing directory is missing-tokens-file, as for a file", async () => {
-    const result = await censusTokens(dirConfig("nowhere"), { root })
+    const result = await censusTokens(dirConfig("nowhere"), { root: temp.root })
     expect(result.diagnostics[0].code).toBe("missing-tokens-file")
   })
 })
@@ -234,7 +216,10 @@ describe("censusTokenLint — tokensFile as a directory", () => {
       color: { bad: { $type: "color", $value: "#f00" } },
     })
 
-    const result = await censusTokenLint(dirConfig(), { root, rules })
+    const result = await censusTokenLint(dirConfig(), {
+      root: temp.root,
+      rules,
+    })
     expect(result.ok).toBe(true)
     expect(result.violations).toHaveLength(1)
     expect(result.violations[0]).toMatchObject({
@@ -257,7 +242,10 @@ describe("censusTokenLint — tokensFile as a directory", () => {
     // c.json is untouched: its line stays real.
     write("tokens/c.json", { other: { $type: "color", $value: "#0f0" } })
 
-    const result = await censusTokenLint(dirConfig(), { root, rules })
+    const result = await censusTokenLint(dirConfig(), {
+      root: temp.root,
+      rules,
+    })
     const byFile = Object.fromEntries(
       result.violations.map(v => [v.file, v.line]),
     )
@@ -267,14 +255,20 @@ describe("censusTokenLint — tokensFile as a directory", () => {
   it("reports the directory's merge conflicts too", async () => {
     write("tokens/a.json", { color: { $type: "color", red: { $value: RED } } })
     write("tokens/b.json", { color: { red: { $value: BLUE } } })
-    const result = await censusTokenLint(dirConfig(), { root, rules })
+    const result = await censusTokenLint(dirConfig(), {
+      root: temp.root,
+      rules,
+    })
     expect(result.diagnostics.map(d => d.code)).toEqual(["duplicate-token"])
   })
 
   it("degrades on bad JSON in one file, naming it", async () => {
     write("tokens/a.json", { color: { $type: "color", red: { $value: RED } } })
     write("tokens/b.json", "{ nope")
-    const result = await censusTokenLint(dirConfig(), { root, rules })
+    const result = await censusTokenLint(dirConfig(), {
+      root: temp.root,
+      rules,
+    })
     expect(result).toMatchObject({ ok: false, delegated: false })
     expect(result.diagnostics[0]).toMatchObject({
       code: "invalid-json",
@@ -290,7 +284,7 @@ describe("single-file tokensFile is unchanged", () => {
     })
     const result = await censusTokenLint(
       { paths: { tokensFile: "tokens.json" } },
-      { root, rules: { "core/valid-color": "error" } },
+      { root: temp.root, rules: { "core/valid-color": "error" } },
     )
     expect(result.violations[0]).toMatchObject({ file: "tokens.json", line: 5 })
   })
@@ -299,7 +293,7 @@ describe("single-file tokensFile is unchanged", () => {
     write("tokens.json", "{ nope")
     const result = await censusTokens(
       { paths: { tokensFile: "tokens.json" } },
-      { root },
+      { root: temp.root },
     )
     expect(result.diagnostics).toEqual([
       expect.objectContaining({ code: "invalid-json" }),

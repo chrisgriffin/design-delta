@@ -396,21 +396,29 @@ const LINTED = {
   lint: { rules: { "core/valid-duration": "error" } },
 }
 
+// The log has results, `onFile(uri)` holds for each one's location, and
+// they are returned.
+function expectResultsOnFiles(log, onFile) {
+  const { results } = log.runs[0]
+  expect(results.length).toBeGreaterThan(0)
+  for (const result of results) {
+    const { uri } = result.locations[0].physicalLocation.artifactLocation
+    expect({ ruleId: result.ruleId, uri, exists: onFile(uri) }).toEqual({
+      ruleId: result.ruleId,
+      uri,
+      exists: true,
+    })
+  }
+  return results
+}
+
 describe("design-delta report --format sarif (#153)", () => {
   it("places every result on a file in the project", async () => {
     const project = createSyntheticProject(LINTED)
     try {
-      const log = await reportSarif(project)
-      const { results } = log.runs[0]
-      expect(results.length).toBeGreaterThan(0)
-      for (const result of results) {
-        const { uri } = result.locations[0].physicalLocation.artifactLocation
-        expect({
-          ruleId: result.ruleId,
-          uri,
-          exists: existsSync(join(project.root, uri)),
-        }).toEqual({ ruleId: result.ruleId, uri, exists: true })
-      }
+      expectResultsOnFiles(await reportSarif(project), uri =>
+        existsSync(join(project.root, uri)),
+      )
     } finally {
       project.cleanup()
     }
@@ -560,19 +568,11 @@ describe("design-delta report --format sarif — a project in a repository subfo
         join(project.root, componentsDir, "badge", "badge-group.tsx"),
         "export function BadgeGroup() {\n  return <div />\n}\n",
       )
-      const log = await reportSarif(project)
-      const { results } = log.runs[0]
-      expect(results.length).toBeGreaterThan(0)
-      for (const result of results) {
-        const { uri } = result.locations[0].physicalLocation.artifactLocation
-        expect({
-          ruleId: result.ruleId,
-          uri,
-          exists:
-            uri.startsWith("packages/ds/") &&
-            existsSync(join(project.repo, uri)),
-        }).toEqual({ ruleId: result.ruleId, uri, exists: true })
-      }
+      const results = expectResultsOnFiles(
+        await reportSarif(project),
+        uri =>
+          uri.startsWith("packages/ds/") && existsSync(join(project.repo, uri)),
+      )
       expect(
         results
           .filter(r => r.ruleId === "coverage/uncontracted-component")

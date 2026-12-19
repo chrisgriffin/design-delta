@@ -12,46 +12,22 @@ import {
   computeComponentEntities,
   runSnapshot,
 } from "../src/cli/commands/snapshot.mjs"
+import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
 import {
-  createSyntheticProject,
-  SYNTHETIC_PATHS,
-} from "./helpers/synthetic-project.mjs"
+  runCommand,
+  withSyntheticProjectOutside,
+} from "./helpers/cli-capture.mjs"
 import { listProviders } from "../src/providers/index.mjs"
 
 // The one provider the engine ships, by its own registry key — so no
 // design tool is named here.
 const PROVIDER = listProviders()[0]
 
-function capture() {
-  const out = []
-  const err = []
-  return {
-    io: {
-      stdout: { write: chunk => out.push(String(chunk)) },
-      stderr: { write: chunk => err.push(String(chunk)) },
-    },
-    out: () => out.join(""),
-    err: () => err.join(""),
-  }
-}
+const snapshot = (project, argv = []) =>
+  runCommand(runSnapshot, argv, { config: project.configPath })
 
-async function snapshot(project, argv = []) {
-  const c = capture()
-  const code = await runSnapshot(argv, {
-    io: c.io,
-    globalOpts: { config: project.configPath },
-  })
-  return { code, stdout: c.out(), stderr: c.err() }
-}
-
-async function withProject(overrides, fn) {
-  const project = createSyntheticProject(overrides)
-  try {
-    return await fn(project)
-  } finally {
-    project.cleanup()
-  }
-}
+const withProject = (overrides, fn) =>
+  withSyntheticProjectOutside(fn, overrides)
 
 function readState(project) {
   return JSON.parse(readFileSync(project.paths.stateFile, "utf8"))

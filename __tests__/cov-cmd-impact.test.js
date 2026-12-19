@@ -9,41 +9,17 @@ import { rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { runImpact } from "../src/cli/commands/impact.mjs"
+import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
 import {
-  createSyntheticProject,
-  SYNTHETIC_PATHS,
-} from "./helpers/synthetic-project.mjs"
+  runCommand,
+  withSyntheticProjectOutside,
+} from "./helpers/cli-capture.mjs"
 
-function capture() {
-  const out = []
-  const err = []
-  return {
-    io: {
-      stdout: { write: chunk => out.push(String(chunk)) },
-      stderr: { write: chunk => err.push(String(chunk)) },
-    },
-    out: () => out.join(""),
-    err: () => err.join(""),
-  }
-}
+const impact = (project, argv) =>
+  runCommand(runImpact, argv, { config: project.configPath })
 
-async function impact(project, argv) {
-  const c = capture()
-  const code = await runImpact(argv, {
-    io: c.io,
-    globalOpts: { config: project.configPath },
-  })
-  return { code, stdout: c.out(), stderr: c.err() }
-}
-
-async function withProject(overrides, fn) {
-  const project = createSyntheticProject(overrides)
-  try {
-    return await fn(project)
-  } finally {
-    project.cleanup()
-  }
-}
+const withProject = (overrides, fn) =>
+  withSyntheticProjectOutside(fn, overrides)
 
 describe("impact — component entity", () => {
   it("refuses to guess when two component files share the name", async () => {

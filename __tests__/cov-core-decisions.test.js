@@ -13,6 +13,7 @@ import {
   validateDecisionsFile,
 } from "../src/core/decisions.mjs"
 import { renderDecisionsPage } from "../src/core/decisions-page.mjs"
+import { applyOneAnswer } from "./helpers/apply-answer.mjs"
 
 const specFinding = over => ({
   ruleId: "spec/thing-wrong",
@@ -83,6 +84,14 @@ describe("validateDecisionsFile", () => {
   })
 })
 
+// `applyAnswers` with the first decision answered "remove-exemption".
+function removeFirstExemption(config, decisions) {
+  return applyOneAnswer(config, decisions, {
+    id: decisions[0].id,
+    answer: "remove-exemption",
+  })
+}
+
 describe("applyAnswers — edge paths", () => {
   const stale = {
     ruleId: "coverage/stale-exemption",
@@ -150,15 +159,7 @@ describe("applyAnswers — edge paths", () => {
     const config = {
       exemptions: { "spec/thing-wrong": ["Widget", "Keep"] },
     }
-    const result = applyAnswers({
-      config,
-      decisionsFile: { version: 1, entries: [] },
-      decisions,
-      answers: {
-        version: 1,
-        answers: [{ id: decisions[0].id, answer: "remove-exemption" }],
-      },
-    })
+    const result = removeFirstExemption(config, decisions)
     expect(result.config.exemptions).toEqual({ "spec/thing-wrong": ["Keep"] })
     expect(result.written).toEqual([
       {
@@ -189,15 +190,10 @@ describe("applyAnswers — removing a rule's last exemption", () => {
         },
       ],
     })
-    const result = applyAnswers({
-      config: { exemptions: { "spec/thing-wrong": ["Widget"] } },
-      decisionsFile: { version: 1, entries: [] },
+    const result = removeFirstExemption(
+      { exemptions: { "spec/thing-wrong": ["Widget"] } },
       decisions,
-      answers: {
-        version: 1,
-        answers: [{ id: decisions[0].id, answer: "remove-exemption" }],
-      },
-    })
+    )
     expect(result.config).toEqual({ exemptions: {} })
   })
 })

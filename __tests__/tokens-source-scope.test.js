@@ -8,31 +8,16 @@
  * Real temp trees through the real census, generic token names.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { mkdirSync } from "node:fs"
+import { join } from "node:path"
 
 import { runTokensCheck } from "../src/modules/tokens.mjs"
 import { censusTokens } from "../src/sources/code.mjs"
+import { useTempRoot, writeJsonUnder } from "./helpers/temp-dir.mjs"
+import { BLUE, RED } from "./helpers/srgb-colors.mjs"
 
-let root
-
-beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "design-delta-source-scope-"))
-})
-
-afterEach(() => {
-  rmSync(root, { recursive: true, force: true })
-})
-
-function write(relPath, value) {
-  const abs = join(root, relPath)
-  mkdirSync(dirname(abs), { recursive: true })
-  writeFileSync(abs, JSON.stringify(value, null, 2))
-}
-
-const RED = { colorSpace: "srgb", components: [1, 0, 0] }
-const BLUE = { colorSpace: "srgb", components: [0, 0, 1] }
+const temp = useTempRoot("design-delta-source-scope-")
+const write = (relPath, value) => writeJsonUnder(temp.root, relPath, value)
 
 // `color.blue` and `color.red` are primitives; `color.red` is aliased by a
 // semantic token and so is referenced. `color.fg.default` and `color.fg.muted`
@@ -71,7 +56,7 @@ const entities = (findings, ruleId) =>
     .sort()
 
 async function check(config, vars = noVars) {
-  const census = await censusTokens(config, { root })
+  const census = await censusTokens(config, { root: temp.root })
   expect(census.ok).toBe(true)
   return runTokensCheck(census, vars, config)
 }
@@ -108,7 +93,7 @@ describe("ignoreSources — tokensFile as a directory (#640)", () => {
     write("tokens/primitives/color-extra.json", {
       color: { green: { $type: "color", $value: RED } },
     })
-    mkdirSync(join(root, "styles"), { recursive: true })
+    mkdirSync(join(temp.root, "styles"), { recursive: true })
     const findings = await check(
       scoped(["tokens/primitives/**"], {
         paths: { tokensFile: "tokens", styleRoots: ["styles"] },

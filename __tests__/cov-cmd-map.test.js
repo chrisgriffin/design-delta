@@ -5,61 +5,18 @@
  * for findings hidden by `exemptions`.
  */
 
-import { mkdirSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
-
 import { runMap } from "../src/cli/commands/map.mjs"
-import { createSyntheticProject } from "./helpers/synthetic-project.mjs"
+import { runCommand, withSyntheticProject } from "./helpers/cli-capture.mjs"
+import { installProjectTypeScript } from "./helpers/project-typescript.mjs"
 
-function capture() {
-  const out = []
-  const err = []
-  return {
-    io: {
-      stdout: { write: chunk => out.push(String(chunk)) },
-      stderr: { write: chunk => err.push(String(chunk)) },
-    },
-    out: () => out.join(""),
-    err: () => err.join(""),
-  }
-}
+const map = (project, argv = []) =>
+  runCommand(runMap, argv, { config: project.configPath })
 
-async function map(project, argv = []) {
-  const c = capture()
-  const code = await runMap(argv, {
-    io: c.io,
-    globalOpts: { config: project.configPath },
-  })
-  return { code, stdout: c.out(), stderr: c.err() }
-}
+const withProject = (overrides, fn) => withSyntheticProject(fn, overrides)
 
-async function withProject(overrides, fn) {
-  const project = createSyntheticProject(overrides)
-  const cwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn(project)
-  } finally {
-    process.chdir(cwd)
-    project.cleanup()
-  }
-}
-
-// A `typescript` in the project's own node_modules whose major is outside
-// the engine's peer range: the components census declines it with a stated
-// reason rather than reading types with it.
-function installUnsupportedTypeScript(root) {
-  const dir = join(root, "node_modules", "typescript")
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(
-    join(dir, "package.json"),
-    JSON.stringify({ name: "typescript", version: "99.0.0", main: "index.js" }),
-  )
-  writeFileSync(
-    join(dir, "index.js"),
-    'module.exports = { version: "99.0.0" }\n',
-  )
-}
+// The project's own `typescript` at a major outside the engine's peer range.
+const installUnsupportedTypeScript = root =>
+  installProjectTypeScript(root, "99.0.0")
 
 describe("map — a skipped components surface", () => {
   it("reports components: null with the reason, and says so in the human output", async () => {
@@ -126,14 +83,12 @@ describe("map — human output for a draft contract", () => {
 
 describe("map — a config it cannot load", () => {
   it("exits 1 with the config error and prints nothing", async () => {
-    const c = capture()
     const missing = "/nonexistent-design-delta-config/design-delta.json"
-    const code = await runMap([], {
-      io: c.io,
-      globalOpts: { config: missing },
+    const { code, stdout, stderr } = await runCommand(runMap, [], {
+      config: missing,
     })
     expect(code).toBe(1)
-    expect(c.out()).toBe("")
-    expect(c.err()).toBe(`design-delta map: no config at ${missing}\n`)
+    expect(stdout).toBe("")
+    expect(stderr).toBe(`design-delta map: no config at ${missing}\n`)
   })
 })

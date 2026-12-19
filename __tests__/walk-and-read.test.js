@@ -70,6 +70,14 @@ function editJson(path, edit) {
   writeFileSync(path, JSON.stringify(doc, null, 2))
 }
 
+/** The `field` contract as `loadContracts` hands it back for `project`. */
+function loadedField(project) {
+  const loaded = loadContracts(loadConfig(project.configPath), {
+    root: project.root,
+  })
+  return loaded.contracts.find(c => c.id === "field")
+}
+
 function prependBom(path) {
   writeFileSync(path, BOM + readFileSync(path, "utf8"))
 }
@@ -334,10 +342,7 @@ describe("issue #135: contract paths are normalized at load, and a declared styl
       editJson(join(project.root, "specs/field.spec.json"), contract => {
         contract.sources.code.styles = "./src/ui/field/field.styles.scss"
       })
-      const loaded = loadContracts(loadConfig(project.configPath), {
-        root: project.root,
-      })
-      const field = loaded.contracts.find(c => c.id === "field")
+      const field = loadedField(project)
       expect(field.contract.sources.code.styles).toBe(
         "src/ui/field/field.styles.scss",
       )
@@ -355,10 +360,7 @@ describe("issue #135: contract paths are normalized at load, and a declared styl
           contract.sources.code.path = written
           contract.sources.code.styles = written
         })
-        const loaded = loadContracts(loadConfig(project.configPath), {
-          root: project.root,
-        })
-        const field = loaded.contracts.find(c => c.id === "field")
+        const field = loadedField(project)
         expect(field.contract.sources.code.path).toBe(".")
         expect(field.contract.sources.code.styles).toBe(".")
         const { result } = await audit(project)

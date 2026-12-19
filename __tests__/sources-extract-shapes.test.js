@@ -28,6 +28,31 @@ function propsOf(result) {
   )
 }
 
+/** One contract for `component`'s file, in the list `runComponentsCheck` takes. */
+function contractsFor(component, { id, title, props }) {
+  return [
+    {
+      id,
+      file: `${id}.contract.json`,
+      contract: {
+        id,
+        title,
+        sources: { code: { path: component.file } },
+        props,
+      },
+    },
+  ]
+}
+
+/** The rule id of every finding `contracts` raise against `component` alone. */
+function ruleIdsOf(contracts, component) {
+  return runComponentsCheck(
+    contracts,
+    { ok: true, components: [component] },
+    {},
+  ).map(f => f.ruleId)
+}
+
 function rootTag(file, title) {
   const { ok, component } = extractJsxComponent(file, { title })
   expect(ok).toBe(true)
@@ -208,37 +233,22 @@ describe("issue #131 — props from type arguments, helper types and method sign
 
   it("never raises prop-missing for a prop only an unreadable arm could declare", () => {
     const { component } = extractComponent(HELPERS, { title: "NativeAction" })
-    const contracts = [
-      {
-        id: "native-action",
-        file: "native-action.contract.json",
-        contract: {
-          id: "native-action",
-          title: "NativeAction",
-          sources: { code: { path: component.file } },
-          props: {
-            label: { type: "string", required: true },
-            tone: { type: "enum", values: ["info", "warn"] },
-            disabled: { type: "boolean" },
-          },
-        },
+    const contracts = contractsFor(component, {
+      id: "native-action",
+      title: "NativeAction",
+      props: {
+        label: { type: "string", required: true },
+        tone: { type: "enum", values: ["info", "warn"] },
+        disabled: { type: "boolean" },
       },
-    ]
-    const findings = runComponentsCheck(
-      contracts,
-      { ok: true, components: [component] },
-      {},
+    })
+    expect(ruleIdsOf(contracts, component)).not.toContain(
+      "components/prop-missing",
     )
-    expect(findings.map(f => f.ruleId)).not.toContain("components/prop-missing")
 
     // The same census with every arm read still reports it.
     const complete = { ...component, partialProps: undefined }
-    const strict = runComponentsCheck(
-      contracts,
-      { ok: true, components: [complete] },
-      {},
-    )
-    expect(strict.map(f => f.ruleId)).toContain("components/prop-missing")
+    expect(ruleIdsOf(contracts, complete)).toContain("components/prop-missing")
   })
 })
 
@@ -495,27 +505,15 @@ describe("round-4 findings on #156 — numeric cva keys and per-export props typ
 
   it("raises no enum-values-mismatch on the cva form for a contract declaring numbers", () => {
     const { component } = extractComponent(GRID, { title: "Grid" })
-    const contracts = [
-      {
-        id: "grid",
-        file: "grid.contract.json",
-        contract: {
-          id: "grid",
-          title: "Grid",
-          sources: { code: { path: component.file } },
-          props: {
-            cols: { type: "enum", values: [1, 2] },
-            gap: { type: "enum", values: ["1", "2"] },
-          },
-        },
+    const contracts = contractsFor(component, {
+      id: "grid",
+      title: "Grid",
+      props: {
+        cols: { type: "enum", values: [1, 2] },
+        gap: { type: "enum", values: ["1", "2"] },
       },
-    ]
-    const findings = runComponentsCheck(
-      contracts,
-      { ok: true, components: [component] },
-      {},
-    )
-    expect(findings.map(f => f.ruleId)).not.toContain(
+    })
+    expect(ruleIdsOf(contracts, component)).not.toContain(
       "components/enum-values-mismatch",
     )
   })

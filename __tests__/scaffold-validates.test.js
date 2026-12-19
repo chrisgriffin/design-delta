@@ -17,38 +17,22 @@ import { join } from "node:path"
 import { runScaffold } from "../src/cli/commands/scaffold.mjs"
 import { loadContract, validateContract } from "../src/spec/contracts.mjs"
 import { CONTRACT_SCHEMA_VERSION } from "../src/spec/contracts.mjs"
-import {
-  createSyntheticProject,
-  SYNTHETIC_PATHS,
-} from "./helpers/synthetic-project.mjs"
+import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
+import { runCommand, withSyntheticProject } from "./helpers/cli-capture.mjs"
 
-function fakeStream() {
-  const writes = []
-  return { stream: { write: chunk => writes.push(chunk) }, writes }
-}
+const runCapture = (cmdArgv, opts) => runCommand(runScaffold, cmdArgv, opts)
 
-async function runCapture(cmdArgv, { config }) {
-  const { stream: stdout, writes: stdoutWrites } = fakeStream()
-  const { stream: stderr, writes: stderrWrites } = fakeStream()
-  const code = await runScaffold(cmdArgv, {
-    globalOpts: { config },
-    io: { stdout, stderr },
-    bus: undefined,
-  })
-  return { code, stdout: stdoutWrites.join(""), stderr: stderrWrites.join("") }
-}
+const withProject = (components, fn) => withSyntheticProject(fn, { components })
 
-// Awaiting `fn` inside `try` keeps the temp project alive until it settles.
-async function withProject(components, fn) {
-  const project = createSyntheticProject({ components })
-  const originalCwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn(project)
-  } finally {
-    process.chdir(originalCwd)
-    project.cleanup()
-  }
+// `scaffold Button` in `project`.
+const scaffoldButton = project =>
+  runCapture(["Button"], { config: project.configPath })
+
+// A `button` contract in a `nested` subfolder of the contracts dir.
+function writeNestedButton(project, contract) {
+  const nested = join(contractsDir(project), "nested")
+  mkdirSync(nested, { recursive: true })
+  writeFileSync(join(nested, "button.spec.json"), JSON.stringify(contract))
 }
 
 const contractsDir = project => join(project.root, SYNTHETIC_PATHS.contractsDir)
@@ -149,9 +133,7 @@ describe("contract schema — names real code uses (#136)", () => {
 describe("scaffold — writes only contracts that validate (#136)", () => {
   it("drafts aria-label, data-testid and UNSAFE_className props into a contract the loader accepts", async () => {
     await withProject([button], async project => {
-      const { code, stderr } = await runCapture(["Button"], {
-        config: project.configPath,
-      })
+      const { code, stderr } = await scaffoldButton(project)
       expect(stderr).toBe("")
       expect(code).toBe(0)
       const file = join(contractsDir(project), "button.spec.json")
@@ -195,15 +177,8 @@ describe("scaffold — writes only contracts that validate (#136)", () => {
 describe("scaffold — refuses an id or code path another contract holds (#136)", () => {
   it("refuses a title whose id a contract in a subfolder already declares", async () => {
     await withProject([button], async project => {
-      const nested = join(contractsDir(project), "nested")
-      mkdirSync(nested, { recursive: true })
-      writeFileSync(
-        join(nested, "button.spec.json"),
-        JSON.stringify(minimalContract()),
-      )
-      const { code, stderr } = await runCapture(["Button"], {
-        config: project.configPath,
-      })
+      writeNestedButton(project, minimalContract())
+      const { code, stderr } = await scaffoldButton(project)
       expect(code).toBe(1)
       expect(stderr).toMatch(/id "button" is already declared by .*nested/)
       expect(contractFiles(project)).toEqual([
@@ -225,9 +200,7 @@ describe("scaffold — refuses an id or code path another contract holds (#136)"
           }),
         ),
       )
-      const { code, stderr } = await runCapture(["Button"], {
-        config: project.configPath,
-      })
+      const { code, stderr } = await scaffoldButton(project)
       expect(code).toBe(1)
       expect(stderr).toMatch(
         /src\/ui\/button\/button\.tsx is already claimed by .*primary-button\.spec\.json/,
@@ -238,16 +211,9 @@ describe("scaffold — refuses an id or code path another contract holds (#136)"
 
   it("refuses an id a contract that fails to load still declares", async () => {
     await withProject([button], async project => {
-      const nested = join(contractsDir(project), "nested")
-      mkdirSync(nested, { recursive: true })
       // Valid id, invalid otherwise: the id is still taken.
-      writeFileSync(
-        join(nested, "button.spec.json"),
-        JSON.stringify(minimalContract({ status: "not-a-status" })),
-      )
-      const { code, stderr } = await runCapture(["Button"], {
-        config: project.configPath,
-      })
+      writeNestedButton(project, minimalContract({ status: "not-a-status" }))
+      const { code, stderr } = await scaffoldButton(project)
       expect(code).toBe(1)
       expect(stderr).toMatch(/id "button" is already declared/)
     })

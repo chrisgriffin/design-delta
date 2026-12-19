@@ -10,47 +10,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { runReport } from "../src/cli/commands/report.mjs"
-import {
-  createSyntheticProject,
-  SYNTHETIC_PATHS,
-} from "./helpers/synthetic-project.mjs"
+import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
+import { runCommand, withSyntheticProject } from "./helpers/cli-capture.mjs"
 
-function capture() {
-  const out = []
-  const err = []
-  return {
-    io: {
-      stdout: { write: chunk => out.push(String(chunk)) },
-      stderr: { write: chunk => err.push(String(chunk)) },
-    },
-    out: () => out.join(""),
-    err: () => err.join(""),
-  }
-}
+const report = (project, argv) =>
+  runCommand(runReport, argv, { config: project.configPath })
 
-async function report(project, argv) {
-  const c = capture()
-  const cwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    const code = await runReport(argv, {
-      io: c.io,
-      globalOpts: { config: project.configPath },
-    })
-    return { code, stdout: c.out(), stderr: c.err() }
-  } finally {
-    process.chdir(cwd)
-  }
-}
-
-async function withProject(overrides, fn) {
-  const project = createSyntheticProject(overrides)
-  try {
-    return await fn(project)
-  } finally {
-    project.cleanup()
-  }
-}
+const withProject = (overrides, fn) => withSyntheticProject(fn, overrides)
 
 describe("report --format terminal", () => {
   it("lists exempted findings under their decisions", async () => {

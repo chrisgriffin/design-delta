@@ -27,9 +27,11 @@
  * refusing, now for stray paths rather than legacy ones.
  */
 
-import { readdirSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+
+import { walkModules } from "./helpers/walk-files.mjs"
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "..", "src")
 
@@ -45,21 +47,8 @@ const ALLOWED = {
   cli: ["core", "sources", "spec", "providers", "modules"],
 }
 
-function walk(dir) {
-  let out = []
-  let entries
-  try {
-    entries = readdirSync(dir)
-  } catch {
-    return out // layer dir not created yet — vacuously fine
-  }
-  for (const name of entries) {
-    const full = join(dir, name)
-    if (statSync(full).isDirectory()) out = out.concat(walk(full))
-    else if (name.endsWith(".mjs")) out.push(full)
-  }
-  return out
-}
+// A layer dir not created yet has no modules — vacuously fine.
+const walk = dir => (existsSync(dir) ? walkModules(dir) : [])
 
 // Every static `import ... from "x"` / `export ... from "x"` specifier, plus
 // dynamic `import("x")` with a literal argument. Deliberately regex-based: the

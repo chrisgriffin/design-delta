@@ -3,7 +3,6 @@
  * rule reference. Driven with synthetic rules so ordering and empty-surface
  * handling are pinned, plus the real CLI's `--check` against the committed doc.
  */
-import { jest } from "@jest/globals"
 import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -14,7 +13,7 @@ import {
   SURFACE_DESCRIPTIONS,
 } from "../src/core/findings.mjs"
 import { renderRulesReference } from "../scripts/generate-rules-reference.mjs"
-import { runAsMain } from "./helpers/cov-scripts-run-as-main.mjs"
+import { expectCheckPasses } from "./helpers/cov-scripts-run-as-main.mjs"
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
 const SCRIPT = join(ROOT, "scripts", "generate-rules-reference.mjs")
@@ -81,12 +80,6 @@ describe("renderRulesReference", () => {
 
 describe("CLI", () => {
   it("--check passes against the committed docs/rules.md", async () => {
-    const log = jest.spyOn(console, "log").mockImplementation(() => {})
-    try {
-      expect(await runAsMain(SCRIPT, ["--check"])).toBe(0)
-      expect(log).toHaveBeenCalledWith("OK    docs/rules.md is current")
-    } finally {
-      log.mockRestore()
-    }
+    await expectCheckPasses(SCRIPT, "OK    docs/rules.md is current")
   })
 })

@@ -29,19 +29,7 @@ import { runReport } from "../src/cli/commands/report.mjs"
 import { runScaffold } from "../src/cli/commands/scaffold.mjs"
 import { runSnapshot } from "../src/cli/commands/snapshot.mjs"
 import { runVerify } from "../src/cli/commands/verify.mjs"
-
-function capture() {
-  const out = []
-  const err = []
-  return {
-    io: {
-      stdout: { write: chunk => out.push(String(chunk)) },
-      stderr: { write: chunk => err.push(String(chunk)) },
-    },
-    out: () => out.join(""),
-    err: () => err.join(""),
-  }
-}
+import { captureIo } from "./helpers/cli-capture.mjs"
 
 let dir
 let originalCwd
@@ -79,11 +67,11 @@ describe("an unknown flag, with no globalOpts in ctx", () => {
   it.each(HANDLERS)(
     "%s exits 1 naming the flag, writes nothing to stdout or disk",
     async (name, handler) => {
-      const c = capture()
+      const c = captureIo()
       const code = await handler(["--no-such-flag"], { io: c.io })
       expect(code).toBe(1)
-      expect(c.out()).toBe("")
-      expect(c.err()).toBe(
+      expect(c.stdout()).toBe("")
+      expect(c.stderr()).toBe(
         `design-delta ${name}: Unknown argument "--no-such-flag".\n`,
       )
       expect(readdirSync(dir)).toEqual([])
@@ -101,30 +89,30 @@ describe("a --config that names no file", () => {
     ["report", runReport, []],
     ["snapshot", runSnapshot, []],
   ])("%s exits 1 and says there is no config", async (name, handler, argv) => {
-    const c = capture()
+    const c = captureIo()
     const code = await handler(argv, {
       io: c.io,
       globalOpts: { config: missing() },
     })
     expect(code).toBe(1)
-    expect(c.out()).toBe("")
-    expect(c.err()).toBe(`design-delta ${name}: no config at ${missing()}\n`)
+    expect(c.stdout()).toBe("")
+    expect(c.stderr()).toBe(`design-delta ${name}: no config at ${missing()}\n`)
   })
 
   it("map's computeMap returns the error instead of running audit", async () => {
-    const c = capture()
+    const c = captureIo()
     const result = await computeMap({
       globalOpts: { config: missing() },
       stderr: c.io.stderr,
     })
     expect(result).toEqual({ error: `no config at ${missing()}` })
-    expect(c.err()).toBe("")
+    expect(c.stderr()).toBe("")
   })
 })
 
 describe("computeMap with no globalOpts", () => {
   it("reads the working directory's (absent) config and answers for an empty project", async () => {
-    const c = capture()
+    const c = captureIo()
     const computed = await computeMap({ stderr: c.io.stderr })
     expect(computed.error).toBeUndefined()
     expect(computed.result.command).toBe("map")
@@ -146,10 +134,10 @@ describe("impact's argument count", () => {
     [[], 0],
     [["One", "Two"], 2],
   ])("argv %j exits 1 naming the count", async (argv, count) => {
-    const c = capture()
+    const c = captureIo()
     const code = await runImpact(argv, { io: c.io })
     expect(code).toBe(1)
-    expect(c.err()).toBe(
+    expect(c.stderr()).toBe(
       `design-delta impact: expected exactly one <entity> argument, got ${count}\n`,
     )
   })
@@ -157,10 +145,10 @@ describe("impact's argument count", () => {
 
 describe("init with no root in ctx", () => {
   it("resolves the config path against the working directory", async () => {
-    const c = capture()
+    const c = captureIo()
     const code = await runInit(["--yes"], { io: c.io })
     expect(code).toBe(0)
     expect(existsSync(join(dir, "design-delta.json"))).toBe(true)
-    expect(c.out()).toContain(`wrote ${join(dir, "design-delta.json")}`)
+    expect(c.stdout()).toContain(`wrote ${join(dir, "design-delta.json")}`)
   })
 })

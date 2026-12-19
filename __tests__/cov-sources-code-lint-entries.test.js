@@ -5,12 +5,10 @@
  * replaced with one that reports entries lacking each, around a real parse.
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { jest } from "@jest/globals"
 import * as parser from "@terrazzo/parser"
+
+import { makeTempRoot, removeTempRoot } from "./helpers/temp-dir.mjs"
 
 jest.unstable_mockModule("@terrazzo/parser", () => ({
   ...parser,
@@ -37,15 +35,13 @@ jest.unstable_mockModule("@terrazzo/parser", () => ({
 
 const { censusTokenLint } = await import("../src/sources/code.mjs")
 
+const ONE_COLOR = JSON.stringify({ a: { $type: "color", $value: "#ffffff" } })
+
 let root
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), "dd-cov-lint-entries-"))
-  writeFileSync(
-    join(root, "tokens.json"),
-    JSON.stringify({ a: { $type: "color", $value: "#ffffff" } }),
-  )
+  root = makeTempRoot("dd-cov-lint-entries-", { "tokens.json": ONE_COLOR })
 })
-afterAll(() => rmSync(root, { recursive: true, force: true }))
+afterAll(() => removeTempRoot(root))
 
 it("normalizes partial entries and traces only the provably contained one", async () => {
   const result = await censusTokenLint(

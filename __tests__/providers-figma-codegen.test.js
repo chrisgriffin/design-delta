@@ -29,6 +29,7 @@ import {
   bindingStatus,
 } from "../src/providers/figma/codegen.mjs"
 import { contractApiView } from "../src/spec/contracts.mjs"
+import { deepFreeze } from "./helpers/frozen.mjs"
 
 // A render must be valid TSX — TypeScript's own parser is the judge, with
 // syntax errors reported and the JSX left as-is (issue #453).
@@ -918,15 +919,18 @@ describe("renderCodeConnect — children rendering", () => {
 // command, and import a named export as a named export.
 // ---------------------------------------------------------------------------
 
+// One `codegen` per example form the renderer emits, read by every suite
+// that holds each form to parsing as TSX.
+const EXAMPLE_FORMS = deepFreeze({
+  selfClose: { example: { selfClose: true } },
+  comment: { example: { comment: "note" } },
+  text: { exampleContent: "Hi" },
+  authored: { example: "authored" },
+  gap: {},
+})
+
 describe("renderCodeConnect — every example form parses as TSX (#453)", () => {
-  const forms = {
-    selfClose: { example: { selfClose: true } },
-    comment: { example: { comment: "note" } },
-    text: { exampleContent: "Hi" },
-    authored: { example: "authored" },
-    gap: {},
-  }
-  for (const [kind, codegen] of Object.entries(forms)) {
+  for (const [kind, codegen] of Object.entries(EXAMPLE_FORMS)) {
     it(`the ${kind} form is syntactically valid`, () => {
       const source = renderCodeConnect(buildModel(baseContract({ codegen })))
       expect(tsxSyntaxErrors(source)).toEqual([])
@@ -1000,15 +1004,7 @@ describe("renderCodeConnect — prop keys that are not binding names", () => {
     UNSAFE_className: { type: "string" },
     label: { type: "string" },
   }
-  const forms = {
-    selfClose: { example: { selfClose: true } },
-    comment: { example: { comment: "note" } },
-    text: { exampleContent: "Hi" },
-    authored: { example: "authored" },
-    gap: {},
-  }
-
-  for (const [kind, codegen] of Object.entries(forms)) {
+  for (const [kind, codegen] of Object.entries(EXAMPLE_FORMS)) {
     it(`every such key parses in the ${kind} form`, () => {
       const source = renderCodeConnect(
         buildModel(baseContract({ props: keys, codegen })),

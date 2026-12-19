@@ -10,32 +10,20 @@
  * here: only a provider's own tests may name one.
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { createMcpServer, words } from "../src/cli/mcp-server.mjs"
 import { listProviders } from "../src/providers/index.mjs"
 import { CONTRACT_SCHEMA_VERSION } from "../src/spec/contracts.mjs"
-import {
-  createSyntheticProject,
-  SYNTHETIC_PATHS,
-} from "./helpers/synthetic-project.mjs"
+import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
+import { withSyntheticProject as withProject } from "./helpers/cli-capture.mjs"
+import { callTool as call } from "./helpers/mcp-call.mjs"
+import { installProjectTypeScript } from "./helpers/project-typescript.mjs"
 
 const PACKAGE_VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 ).version
-
-async function withProject(fn, overrides) {
-  const project = createSyntheticProject(overrides)
-  const cwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn(project)
-  } finally {
-    process.chdir(cwd)
-    project.cleanup()
-  }
-}
 
 function server(project) {
   return createMcpServer({
@@ -44,19 +32,6 @@ function server(project) {
     packageVersion: PACKAGE_VERSION,
     globalOpts: { config: project.configPath },
   })
-}
-
-async function call(srv, name, args = {}) {
-  const response = await srv.handle({
-    jsonrpc: "2.0",
-    id: 1,
-    method: "tools/call",
-    params: { name, arguments: args },
-  })
-  return {
-    ...JSON.parse(response.result.content[0].text),
-    isError: response.result.isError,
-  }
 }
 
 const contractFile = (project, name) =>
@@ -236,20 +211,7 @@ describe("get_coverage", () => {
       async project => {
         // A project-local `typescript` outside the supported range: the
         // components census is skipped rather than run.
-        const ts = join(project.root, "node_modules", "typescript")
-        mkdirSync(ts, { recursive: true })
-        writeFileSync(
-          join(ts, "package.json"),
-          JSON.stringify({
-            name: "typescript",
-            version: "1.0.0",
-            main: "index.js",
-          }),
-        )
-        writeFileSync(
-          join(ts, "index.js"),
-          'module.exports = { version: "1.0.0" }\n',
-        )
+        installProjectTypeScript(project.root, "1.0.0")
 
         const result = await call(server(project), "get_coverage")
         expect(result.isError).toBe(false)

@@ -3,21 +3,18 @@
  * failure path, through real files and the real parser.
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join, sep } from "node:path"
+import { sep } from "node:path"
 
 import { censusTokenLint } from "../src/sources/code.mjs"
+import { makeTempRoot, removeTempRoot } from "./helpers/temp-dir.mjs"
+
+const ONE_COLOR = JSON.stringify({ a: { $type: "color", $value: "#ffffff" } })
 
 let root
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), "dd-cov-lint-"))
-  writeFileSync(
-    join(root, "tokens.json"),
-    JSON.stringify({ a: { $type: "color", $value: "#ffffff" } }),
-  )
+  root = makeTempRoot("dd-cov-lint-", { "tokens.json": ONE_COLOR })
 })
-afterAll(() => rmSync(root, { recursive: true, force: true }))
+afterAll(() => removeTempRoot(root))
 
 const config = { paths: { tokensFile: "tokens.json" } }
 
