@@ -13,7 +13,10 @@ import {
   runSnapshot,
 } from "../src/cli/commands/snapshot.mjs"
 import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
-import { runCommand, withSyntheticProject } from "./helpers/cli-capture.mjs"
+import {
+  runCommand,
+  withSyntheticProjectOutside,
+} from "./helpers/cli-capture.mjs"
 import { listProviders } from "../src/providers/index.mjs"
 
 // The one provider the engine ships, by its own registry key — so no
@@ -23,7 +26,8 @@ const PROVIDER = listProviders()[0]
 const snapshot = (project, argv = []) =>
   runCommand(runSnapshot, argv, { config: project.configPath })
 
-const withProject = (overrides, fn) => withSyntheticProject(fn, overrides)
+const withProject = (overrides, fn) =>
+  withSyntheticProjectOutside(fn, overrides)
 
 function readState(project) {
   return JSON.parse(readFileSync(project.paths.stateFile, "utf8"))

@@ -10,12 +10,16 @@ import { join } from "node:path"
 
 import { runImpact } from "../src/cli/commands/impact.mjs"
 import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
-import { runCommand, withSyntheticProject } from "./helpers/cli-capture.mjs"
+import {
+  runCommand,
+  withSyntheticProjectOutside,
+} from "./helpers/cli-capture.mjs"
 
 const impact = (project, argv) =>
   runCommand(runImpact, argv, { config: project.configPath })
 
-const withProject = (overrides, fn) => withSyntheticProject(fn, overrides)
+const withProject = (overrides, fn) =>
+  withSyntheticProjectOutside(fn, overrides)
 
 describe("impact — component entity", () => {
   it("refuses to guess when two component files share the name", async () => {

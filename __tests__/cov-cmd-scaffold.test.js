@@ -12,12 +12,16 @@ import { join } from "node:path"
 
 import { runScaffold } from "../src/cli/commands/scaffold.mjs"
 import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
-import { runCommand, withSyntheticProject } from "./helpers/cli-capture.mjs"
+import {
+  runCommand,
+  withSyntheticProjectOutside,
+} from "./helpers/cli-capture.mjs"
 
 const scaffold = (project, argv) =>
   runCommand(runScaffold, argv, { config: project.configPath })
 
-const withProject = (overrides, fn) => withSyntheticProject(fn, overrides)
+const withProject = (overrides, fn) =>
+  withSyntheticProjectOutside(fn, overrides)
 
 const NAMED_TSX = `export type SampleCardProps = { label: string }
 export function SampleCard({ label }: SampleCardProps) {

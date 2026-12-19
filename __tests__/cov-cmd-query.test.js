@@ -10,7 +10,7 @@ import { runQuery } from "../src/cli/commands/query.mjs"
 import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
 import {
   runCommand,
-  withSyntheticProject as withProject,
+  withSyntheticProjectOutside as withProject,
 } from "./helpers/cli-capture.mjs"
 
 const query = (project, argv) =>

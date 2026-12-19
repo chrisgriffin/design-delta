@@ -10,12 +10,16 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 
 import { runMovers } from "../src/cli/commands/movers.mjs"
-import { runCommand, withSyntheticProject } from "./helpers/cli-capture.mjs"
+import {
+  runCommand,
+  withSyntheticProjectOutside,
+} from "./helpers/cli-capture.mjs"
 
 const movers = (project, argv = []) =>
   runCommand(runMovers, argv, { config: project.configPath })
 
-const withProject = (overrides, fn) => withSyntheticProject(fn, overrides)
+const withProject = (overrides, fn) =>
+  withSyntheticProjectOutside(fn, overrides)
 
 function writeState(project, state) {
   mkdirSync(dirname(project.paths.stateFile), { recursive: true })
