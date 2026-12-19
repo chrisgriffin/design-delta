@@ -1,0 +1,21 @@
+/**
+ * Loads a script under `scripts/` as if `node <script> ...args` had invoked
+ * it: a fresh module instance with `process.argv[1]` naming the script, so
+ * its `isMain` guard runs in-process. Restores `process.argv` and
+ * `process.exitCode` and returns the exit code the guard set.
+ */
+import { jest } from "@jest/globals"
+import { pathToFileURL } from "node:url"
+
+export async function runAsMain(scriptPath, args = []) {
+  const { argv, exitCode } = process
+  process.argv = [argv[0], scriptPath, ...args]
+  jest.resetModules()
+  try {
+    await import(pathToFileURL(scriptPath).href)
+    return process.exitCode
+  } finally {
+    process.argv = argv
+    process.exitCode = exitCode
+  }
+}

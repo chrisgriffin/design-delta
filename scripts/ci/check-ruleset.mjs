@@ -13,7 +13,7 @@
  * each disagreement: a context some ruleset requires that the record does not
  * pin, and a pinned context no ruleset requires any more. Exits 1 on any,
  * 0 when they agree. Needs `GH_TOKEN` or `GITHUB_TOKEN`; deliberately not a
- * `checks` job command — see docs/ci.md.
+ * `build` job command — see docs/ci.md.
  */
 
 import { spawnSync } from "child_process"
@@ -21,6 +21,7 @@ import { readFileSync } from "fs"
 import { dirname, join } from "path"
 import { fileURLToPath } from "url"
 
+import { isMain } from "../../src/cli/flags.mjs"
 import { OTHER_REQUIRED_CHECKS, REQUIRED_CHECKS } from "./required-checks.mjs"
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..")
@@ -70,16 +71,16 @@ function explain({ context, direction, rulesets }) {
     : `pinned but no longer required: "${context}" — not required by ${names}`
 }
 
-function repoSlug() {
-  const pkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"))
+function repoSlug(repoRoot) {
+  const pkg = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"))
   const match = /github\.com[/:]([^/]+\/[^/.]+)/.exec(pkg.repository?.url ?? "")
   if (!match)
     throw new Error("package.json repository.url names no GitHub repo")
   return match[1]
 }
 
-async function api(path, token) {
-  const res = await fetch(`https://api.github.com${path}`, {
+async function api(path, token, fetchImpl) {
+  const res = await fetchImpl(`https://api.github.com${path}`, {
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: "application/vnd.github+json",
@@ -92,20 +93,33 @@ async function api(path, token) {
   return res.json()
 }
 
-async function main() {
-  const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN
+/**
+ * Reads the live rulesets and compares them; returns the exit code. `env`,
+ * `fetchImpl` and `repoRoot` default to the real ones and are injected only
+ * by tests, which never reach the network.
+ */
+export async function main({
+  env = process.env,
+  fetchImpl = fetch,
+  repoRoot = REPO_ROOT,
+} = {}) {
+  const token = env.GH_TOKEN || env.GITHUB_TOKEN
   if (!token) {
     console.error(
       "check-ruleset: set GH_TOKEN or GITHUB_TOKEN to a token that can read this repo's rulesets (docs/ci.md)",
     )
     return 2
   }
-  const slug = repoSlug()
-  const list = await api(`/repos/${slug}/rulesets?per_page=100`, token)
+  const slug = repoSlug(repoRoot)
+  const list = await api(
+    `/repos/${slug}/rulesets?per_page=100`,
+    token,
+    fetchImpl,
+  )
   const rulesets = []
   for (const { id, name, enforcement } of list) {
     if (enforcement !== "active") continue
-    const detail = await api(`/repos/${slug}/rulesets/${id}`, token)
+    const detail = await api(`/repos/${slug}/rulesets/${id}`, token, fetchImpl)
     rulesets.push({ id, name, contexts: requiredContexts(detail) })
   }
   const pinned = [...REQUIRED_CHECKS, ...Object.keys(OTHER_REQUIRED_CHECKS)]
@@ -123,24 +137,33 @@ async function main() {
   return 1
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const proxy = process.env.HTTPS_PROXY || process.env.https_proxy
-  if (proxy && !process.env.NODE_USE_ENV_PROXY) {
+/**
+ * The CLI: `main`, behind a proxy re-run and an error-to-exit-2 catch.
+ * Returns the exit code.
+ */
+export async function cli({
+  env = process.env,
+  argv = process.argv,
+  ...deps
+} = {}) {
+  const proxy = env.HTTPS_PROXY || env.https_proxy
+  if (proxy && !env.NODE_USE_ENV_PROXY) {
     // Node 22's fetch ignores HTTPS_PROXY unless NODE_USE_ENV_PROXY is set at
     // startup, so re-run once with it — a proxied sandbox reaches nothing
     // otherwise.
     const child = spawnSync(
       process.execPath,
-      ["--disable-warning=UNDICI-EHPA", ...process.argv.slice(1)],
-      { stdio: "inherit", env: { ...process.env, NODE_USE_ENV_PROXY: "1" } },
+      ["--disable-warning=UNDICI-EHPA", ...argv.slice(1)],
+      { stdio: "inherit", env: { ...env, NODE_USE_ENV_PROXY: "1" } },
     )
-    process.exit(child.status ?? 1)
+    return child.status ?? 1
   }
-  main().then(
-    code => process.exit(code),
-    err => {
-      console.error(`check-ruleset: ${err.message}`)
-      process.exit(2)
-    },
-  )
+  try {
+    return await main({ env, ...deps })
+  } catch (err) {
+    console.error(`check-ruleset: ${err.message}`)
+    return 2
+  }
 }
+
+if (isMain(import.meta.url)) process.exit(await cli())

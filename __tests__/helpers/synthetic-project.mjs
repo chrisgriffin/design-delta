@@ -56,6 +56,9 @@ export const SYNTHETIC_PATHS = {
   resolvedTokensFile: "design/generated/parsed.tokens.json",
   componentsDir: "src/ui",
   styleRoots: ["src/theme"],
+  // Non-empty for the same reason: the harness has to prove the walk reads
+  // `paths.ignore` from the config rather than from the engine default.
+  ignore: ["src/ui/vendored"],
   contractsDir: "specs",
   reportDir: "reports",
   decisionsFile: "snap/owner-decisions.json",

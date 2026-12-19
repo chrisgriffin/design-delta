@@ -19,11 +19,14 @@ export const DEFAULT_TIERS = Object.freeze([
 
 const COMPONENT_TIER = "component"
 
-// An exact name wins over a plural one, so a project listing both `brand` and
-// `brands` keeps them apart.
+// A name matches a tier with or without one trailing `s`, so `component` and
+// `components` name the same tier whichever form `lint.tiers` lists; no other
+// plural form matches (`alias` does not name `aliases`). An exact
+// name wins, so a project listing both `brand` and `brands` keeps them apart.
 function tierNamed(name, tiers) {
   const exact = tiers.indexOf(name)
-  return exact === -1 ? tiers.findIndex(tier => `${tier}s` === name) : exact
+  if (exact !== -1) return exact
+  return tiers.findIndex(tier => `${tier}s` === name || tier === `${name}s`)
 }
 
 // The folders between `tokensFile` and the file. Folders above it say where

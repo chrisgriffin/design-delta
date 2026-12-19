@@ -307,7 +307,7 @@ Two independent tracks, both prerequisites, neither blocking the other:
   modeled on the existing D16 guard including its negative control (this
   suite has shipped a regex that matched nothing once already), shipping
   green with the one dated `spec/codegen.mjs` exemption Amendment 1 names.
-- **The gather-determinism spike** (issue #88): gather the same unchanged
+- **The gather-determinism spike**: gather the same unchanged
   Figma file five times through the MCP path, diff the raw responses,
   derive the normalization allowlist from _observed_ variance — not a
   guess — cross-checked structurally against `baseline.json`'s 47

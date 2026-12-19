@@ -26,6 +26,8 @@
  *     be piped straight into `jq` regardless of how noisy the run was.
  */
 
+import { resolve } from "node:path"
+
 import { resolvePaths, resolveRunConfig } from "../../core/config.mjs"
 import { loadContracts } from "../../spec/contracts.mjs"
 import { parseFlags } from "../flags.mjs"
@@ -137,7 +139,7 @@ export function runContracts(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta contracts: ${error}\n`)
     return 1
@@ -145,15 +147,20 @@ export function runContracts(cmdArgv, ctx) {
 
   // `--dir` overrides only `paths.contractsDir`, leaving every other path and
   // convention (notably `conventions.contractSuffix`, which decides what a
-  // contract file is even called) exactly as the config declares it.
+  // contract file is even called) exactly as the config declares it. Like
+  // every path typed on the command line it resolves against the working
+  // directory; the configured one resolves against `root`, the config's folder.
   const runConfig = opts.dir
-    ? { ...config, paths: { ...(config.paths || {}), contractsDir: opts.dir } }
+    ? {
+        ...config,
+        paths: { ...(config.paths || {}), contractsDir: resolve(opts.dir) },
+      }
     : config
 
-  const result = loadContracts(runConfig, { onProgress: bus })
-  // The CONFIGURED directory, not the absolute one `loadContracts` resolved —
-  // an absolute path would make the output machine-specific.
-  const dirLabel = resolvePaths(runConfig).contractsDir
+  const result = loadContracts(runConfig, { root, onProgress: bus })
+  // The directory as configured or typed, not the absolute one `loadContracts`
+  // resolved — an absolute path would make the output machine-specific.
+  const dirLabel = opts.dir ?? resolvePaths(config).contractsDir
 
   io.stdout.write(
     opts.json

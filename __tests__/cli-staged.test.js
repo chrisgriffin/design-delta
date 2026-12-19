@@ -125,7 +125,12 @@ describe("audit --staged — what is in scope", () => {
         expect.objectContaining({
           ruleId: "components/enum-values-mismatch",
           entity: "badge",
-          data: { prop: "size", added: [], removed: ["lg"] },
+          data: {
+            prop: "size",
+            added: [],
+            removed: ["lg"],
+            subject: { prop: "size" },
+          },
         }),
       )
     })

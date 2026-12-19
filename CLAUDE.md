@@ -5,14 +5,14 @@ per-component **contract** is the source of truth, and the engine reports
 where the code and the design tool disagree with it.
 How it works, for a person: [`docs/architecture.md`](docs/architecture.md).
 
-The fleet rules (spec, branch, commit, PR, and how a CI stub on [chrisgriffin/workflows](https://github.com/chrisgriffin/workflows) couples to check names and rulesets) are the fleet's shared `build.md` and `_conventions.md`, laid as `.agents/` where the build loop runs; this file never restates them.
+The fleet rules (spec, branch, commit, PR, and how a CI stub on [chrisgriffin/workflows](https://github.com/chrisgriffin/workflows) couples to check names and rulesets) are the fleet's shared `build.md` and `issue-filing.md`, laid as `.agents/` where the build loop runs; this file never restates them.
 
 ## Verify gate
 
 **`npm run verify`** (`npm run checks`, then `npm test`), then
 `npx --yes knip@6.46.1`; run both before opening a PR. In CI:
 
-- `checks` — `npm run checks`, the chain `package.json` holds once, plus the
+- `build` — `npm run checks`, the chain `package.json` holds once, plus the
   `CLAUDE.md` budget and Knip (`knip: true`)
 - `test_22` — `npm test` on Node 22 (`test_24` and `test_26` run it again on a
   push to `main` or a manual run, never on a PR)
@@ -65,7 +65,7 @@ Stack and standards:
 - **Two docs are generated, never hand-edited**: `docs/config-reference.md`
   (from `schema/config.schema.json`) and `docs/rules.md` (from the rule
   registries). Add a rule, or reword its `description`, and re-run
-  `node scripts/generate-rules-reference.mjs` — the `checks` CI job fails on a
+  `node scripts/generate-rules-reference.mjs` — the `build` CI job fails on a
   stale copy.
 - `.prettierignore` carves out only what `docs/testing.md` lists — never a
   source file.
@@ -86,12 +86,12 @@ the same way; `src/cli/` is the one place any of this is invoked from.
 
 Touch the left, do the right in the same change:
 
-| If you touch                                                                                                                                                                  | Then                                                                                                                                                                                                                                       |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| a job id in `.github/workflows/ci.yml`                                                                                                                                        | `scripts/ci/required-checks.mjs`, which `__tests__/ci-workflow.test.js` pins; `node scripts/ci/check-ruleset.mjs` compares it with the live ruleset                                                                                        |
-| the registry URL in `package.json`'s `publishConfig`, `.github/workflows/create-github-release.yml`'s `npm_registry_url`, or `.github/workflows/publish.yml`'s `registry-url` | the other two — `__tests__/registry-url.test.js` compares all three to each other and fails naming the file that disagrees (#506); moving all three together stays green                                                                   |
-| `action.yml`'s `inputs:`                                                                                                                                                      | `docs/github-action.md`'s Inputs table — `__tests__/docs-parity.test.js` compares the two as sets and per-default, and fails naming the side that disagrees (#519); an empty `default:` and the table's `_(unset)_` read as the same thing |
-| `src/core/state.mjs` or `schema/state.schema.json`                                                                                                                            | `docs/state-shape.md` — `__tests__/docs-parity.test.js` compares its code blocks against the schema's properties and `required`, in both directions, and fails naming the field that disagrees (#520)                                      |
+| If you touch                                                                                                               | Then                                                                                                                                                                                                                                       |
+| -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| a job id in `.github/workflows/ci.yml`                                                                                     | `scripts/ci/required-checks.mjs`, which `__tests__/ci-workflow.test.js` pins; `node scripts/ci/check-ruleset.mjs` compares it with the live ruleset                                                                                        |
+| the registry URL in `package.json`'s `publishConfig` or `.github/workflows/create-github-release.yml`'s `npm_registry_url` | the other — `__tests__/registry-url.test.js` compares the two and fails naming the file that disagrees (#506); moving both together stays green                                                                                            |
+| `action.yml`'s `inputs:`                                                                                                   | `docs/github-action.md`'s Inputs table — `__tests__/docs-parity.test.js` compares the two as sets and per-default, and fails naming the side that disagrees (#519); an empty `default:` and the table's `_(unset)_` read as the same thing |
+| `src/core/state.mjs` or `schema/state.schema.json`                                                                         | `docs/state-shape.md` — `__tests__/docs-parity.test.js` compares its code blocks against the schema's properties and `required`, in both directions, and fails naming the field that disagrees (#520)                                      |
 
 ## Published package
 

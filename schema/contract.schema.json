@@ -74,10 +74,10 @@
     },
     "props": {
       "type": "object",
-      "description": "The component's API, keyed by canonical (code) prop name. Unlike v1, optionality is the explicit `required` field rather than a trailing `?` smuggled into the key — a key should be the prop's name and nothing else.",
+      "description": "The component's API, keyed by canonical (code) prop name, which may carry `-` and `_` after its first character (`aria-label`, `UNSAFE_className`). Unlike v1, optionality is the explicit `required` field rather than a trailing `?` smuggled into the key — a key should be the prop's name and nothing else.",
       "patternProperties": {
         "^_": {},
-        "^[A-Za-z][A-Za-z0-9]*$": {
+        "^[A-Za-z][A-Za-z0-9_-]*$": {
           "$ref": "#/$defs/prop"
         }
       },
@@ -680,8 +680,8 @@
       "properties": {
         "token": {
           "type": "string",
-          "pattern": "^[A-Za-z][A-Za-z0-9-]*(\\.[A-Za-z0-9][A-Za-z0-9-]*)+$",
-          "description": "Dot-path token id. Deliberately NOT pinned to a namespace: v1 hardcoded `^system\\.` and then mutated the parsed schema at runtime to un-hardcode it. Whether the token exists is verified against the tokens file, which is the real check."
+          "pattern": "^[^.]+(\\.[^.]+)*$",
+          "description": "Dot-path token id: one or more non-empty segments, so a top-level token (`brand`) and a segment with `_` (`color.text_primary`) are both ids. Deliberately NOT pinned to a namespace: v1 hardcoded `^system\\.` and then mutated the parsed schema at runtime to un-hardcode it. Whether the token exists is verified against the tokens file, which is the real check."
         }
       }
     },
@@ -807,7 +807,7 @@
           "type": "object",
           "patternProperties": {
             "^_": {},
-            "^[A-Za-z][A-Za-z0-9]*$": {
+            "^[A-Za-z][A-Za-z0-9_-]*$": {
               "$ref": "#/$defs/prop"
             }
           },

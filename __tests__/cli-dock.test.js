@@ -276,14 +276,13 @@ describe("generated template validity", () => {
     expect(hook).not.toContain(".claude/hooks/design-delta-verify.mjs")
   })
 
-  it("the hook's failure message reports no finding count", () => {
+  it("the hook names gating findings and never reads findings.total (#148)", () => {
     // `verify --json`'s `findings.total` counts every severity, not just the
-    // gating ones, and contract diagnostics fail a run with no findings —
-    // so the hook names the gate it failed and never a number.
+    // gating ones, so the hook reads the gating list and names each entry.
     const hook = renderHookTemplate()
-    expect(hook).toContain('did not pass its "${report.failOn}" gate')
-    expect(hook).not.toContain("report.findings")
-    expect(hook).not.toMatch(/finding\(s\)/)
+    expect(hook).toContain("report.findings.gating")
+    expect(hook).not.toContain("findings.total")
+    expect(hook).not.toContain("report.failOn")
   })
 
   it("the skill declares valid frontmatter with a name and description", () => {
@@ -834,5 +833,51 @@ describe("#73 a packaged skill's description, however it is written", () => {
     expect(err()).toContain("description")
     expect(err()).not.toContain("TypeError")
     expect(existsSync(join(root, ".claude"))).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// #160 every Markdown file dock writes keeps each paragraph on one line, so a
+// freshly docked file passes `prettier --check` under `proseWrap: "never"`.
+// ---------------------------------------------------------------------------
+
+/**
+ * The prose paragraphs of a Markdown file broken across lines: a run of
+ * non-blank lines, past the frontmatter, that is not an indented code block,
+ * a fence or a heading.
+ */
+function brokenParagraphs(text) {
+  const body = text.replace(/^---\n[\s\S]*?\n---\n/, "")
+  return body
+    .split(/\n\s*\n/)
+    .map(block => block.replace(/^\n+|\n+$/g, ""))
+    .filter(block => block && !/^( {4}|\t|```|#)/.test(block))
+    .filter(block => block.includes("\n"))
+}
+
+describe("#160 dock's Markdown templates write each paragraph on one line", () => {
+  it("the helper flags a paragraph broken across lines and passes code blocks", () => {
+    expect(brokenParagraphs("one\ntwo\n")).toEqual(["one\ntwo"])
+    expect(
+      brokenParagraphs(
+        "---\na: b\nc: d\n---\n\n# T\n\none line\n\n    x\n    y\n",
+      ),
+    ).toEqual([])
+  })
+
+  it("every .md file dock writes has no paragraph broken across lines", () => {
+    const { io, out } = fakeIo()
+    expect(runDock(["--json"], ctx({ io }))).toBe(0)
+    const written = JSON.parse(out())
+      .files.map(file => file.path)
+      .filter(path => path.endsWith(".md"))
+    expect(written.length).toBe(LINKED_SKILLS.length + 2)
+    for (const path of written) {
+      const text = readFileSync(join(root, path), "utf8")
+      expect({ path, broken: brokenParagraphs(text) }).toEqual({
+        path,
+        broken: [],
+      })
+    }
   })
 })

@@ -16,7 +16,7 @@
  * and the project is camelCase. A lint surface that ships opinions on by
  * default is a lint surface people turn off.
  *
- * NO COMPONENT-STRUCTURE SURFACE, DELIBERATELY (2026-08-06, closing #142 and
+ * NO COMPONENT-STRUCTURE SURFACE, DELIBERATELY (2026-08-06, as a mission-scope boundary,
  * removing `lint/component-dir-case`). Directory casing, required sibling
  * files, and line budgets are general code hygiene — no relationship to
  * tokens, contracts, or the design tool — and mature tooling already owns
@@ -81,7 +81,7 @@ export async function runLint(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta lint: ${error}\n`)
     return 1
@@ -109,7 +109,6 @@ export async function runLint(cmdArgv, ctx) {
     return 1
   }
 
-  const root = process.cwd()
   const findings = []
   const diagnostics = []
 
@@ -125,7 +124,7 @@ export async function runLint(cmdArgv, ctx) {
   // problems differ somewhere, so they cannot collide.
   const seenDiagnostics = new Set()
   const collectDiagnostics = list => {
-    for (const diagnostic of list || []) {
+    for (const diagnostic of list) {
       const key = JSON.stringify(
         Object.entries(diagnostic).sort(([a], [b]) => (a < b ? -1 : 1)),
       )
@@ -183,10 +182,11 @@ export async function runLint(cmdArgv, ctx) {
     const tokenCensus = await censusTokens(config, { root, onProgress: bus })
     collectDiagnostics(tokenCensus.diagnostics)
     if (tokenCensus.ok) {
-      if (tierCheck) {
-        findings.push(...runTierCheck(tokenCensus, config))
-        evaluatedLintRules.add("lint/tier-alias-inverted")
-      }
+      // A census that read the tokens file means that file exists, and
+      // `tiers` always resolves (defaulted, or the schema's two-or-more), so
+      // `tierCheck` holds whenever this block runs.
+      findings.push(...runTierCheck(tokenCensus, config))
+      evaluatedLintRules.add("lint/tier-alias-inverted")
       if (config?.lint?.vocabularies) {
         findings.push(...runVocabularyCheck(tokenCensus, config))
         evaluatedLintRules.add("lint/vocabulary-invalid")
@@ -276,14 +276,7 @@ export async function runLint(cmdArgv, ctx) {
     }
   }
 
-  const wanted = new Set(
-    (Array.isArray(opts.rule)
-      ? opts.rule
-      : opts.rule
-        ? [opts.rule]
-        : []
-    ).filter(Boolean),
-  )
+  const wanted = new Set(opts.rule ? [opts.rule] : [])
   const filtered =
     wanted.size > 0
       ? findings.filter(f => wanted.has(f.data?.rule) || wanted.has(f.ruleId))

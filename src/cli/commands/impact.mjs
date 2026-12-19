@@ -73,7 +73,7 @@ async function tokenImpact(entity, config, root, bus) {
   const tokenCensus = await censusTokens(config, { root, onProgress: bus })
   if (!tokenCensus.ok) {
     return {
-      error: tokenCensus.diagnostics[0]?.message || "the tokens census failed",
+      error: tokenCensus.diagnostics[0].message,
     }
   }
 
@@ -143,13 +143,12 @@ export async function runImpact(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta impact: ${error}\n`)
     return 1
   }
 
-  const root = process.cwd()
   const result =
     kind === "component"
       ? componentImpact(entity, config, root, bus)

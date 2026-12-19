@@ -15,7 +15,9 @@
  * target per addressed contract's FILE KEY, since the component-listing
  * tool has a bulk per-file form. `--tokens`: the TOKEN plan (Phase 5.3) —
  * one target per addressed contract's `{fileKey, nodeId}` INSTEAD, since
- * the variable-lookup tool has no bulk form at all, only per-node. The two
+ * the variable-lookup tool has no bulk form at all, only per-node. (Since
+ * issue #380 the token plan is per file; since #138 it reads a page the last
+ * gather saved, so a paged file gets one target per page.) The two
  * are separate plans (different MCP tool, different target shape, different
  * output files) rather than one combined document — an agent runs one or
  * the other, matching how `ingest`/`ingest --tokens` already write to two
@@ -40,12 +42,15 @@
  * plan's one consumer is an agent, not a person reading a terminal.
  */
 
-import { join } from "node:path"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 
 import { resolveConfig, resolveRunConfig } from "../../core/config.mjs"
+import { toPosixRelative } from "../../core/paths.mjs"
 import { loadContracts } from "../../spec/contracts.mjs"
 import { loadProvider } from "../../providers/index.mjs"
 import { parseFlags } from "../flags.mjs"
+import { parseJson } from "../../core/text.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = { boolean: ["--tokens", "--bindings"], value: [] }
@@ -68,7 +73,7 @@ export async function runGather(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta gather: ${error}\n`)
     return 1
@@ -81,10 +86,16 @@ export async function runGather(cmdArgv, ctx) {
   }
   const { provider } = loaded
 
-  const root = process.cwd()
   const contractsResult = loadContracts(config, { root, onProgress: bus })
   const { paths } = resolveConfig(config)
-  const rawDir = join(paths.snapshotDir, "raw")
+  // The plan names where to save each raw file, and `ingest` reads that
+  // path from the working directory, so it is written relative to the working
+  // directory; it sits under `paths.snapshotDir`, which resolves from the
+  // config's folder (issue #130). The same label as before when both agree.
+  const rawDir = toPosixRelative(
+    process.cwd(),
+    resolve(root, paths.snapshotDir, "raw"),
+  )
 
   // `design.files` (issue #413): config-listed files JOIN the contract-
   // derived scope — additive, never a replacement, so ADR-003's orphan-proof
@@ -109,7 +120,16 @@ export async function runGather(cmdArgv, ctx) {
       // A bare file identifier contributes its file to the token plan's
       // per-file targets (the plan only reads the file half of an address).
       .concat(configFiles)
-    const plan = provider.buildTokenGatherPlan(addresses, rawDir)
+    // A raw file an earlier gather saved, so a provider whose tool pages its
+    // answer can plan one target per page (issue #138). Unreadable is unsaved.
+    const readRaw = path => {
+      try {
+        return parseJson(readFileSync(resolve(process.cwd(), path), "utf8"))
+      } catch {
+        return undefined
+      }
+    }
+    const plan = provider.buildTokenGatherPlan(addresses, rawDir, { readRaw })
     io.stdout.write(JSON.stringify(plan, null, 2) + "\n")
     return 0
   }

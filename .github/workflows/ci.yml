@@ -2,11 +2,16 @@ name: CI
 
 # Thin trigger stub: the job body (checkout, Node, install, run the chain)
 # is the public chrisgriffin/workflows repo's _reusable-node-ci.yml, pinned
-# to its `v1` tag. Each required job reports straight to its own
-# `<job id> / ci` check, which both branch rulesets require by that name;
-# rename or gate a job here and the ruleset edit lands FIRST, or every PR
-# blocks on a check that can no longer report. `scripts/ci/required-checks.mjs`
-# is the record and `__tests__/ci-workflow.test.js` pins it.
+# to `develop`. Each job reports straight to its own `<job id> / ci` check.
+# The fleet's shared ruleset requires `build / ci` (plus `Evaluator`, which
+# evaluator-gate.yml reports) in every repo, so the fast-checks job is named
+# `build`; `test_22` runs on every PR too, but no ruleset requires it by
+# name and the fleet's gate counts only required checks once a ruleset names
+# any, so a red `test_22` no longer blocks a merge on its own. Rename or gate
+# `build` and the ruleset
+# edit lands FIRST, or every PR blocks on a check that can no longer report.
+# `scripts/ci/required-checks.mjs` is the record and
+# `__tests__/ci-workflow.test.js` pins it.
 #
 # No secrets anywhere below: every dependency is public, and `npm ci` running
 # with no registry token is what keeps a fork PR working.
@@ -32,14 +37,14 @@ jobs:
   # The chain lives once, in package.json's `checks` script: add a step there
   # and CI runs it. Never `npm run verify` here — that runs the suite too, and
   # test_22 already does (docs/ci.md). __tests__/ci-workflow.test.js pins both.
-  checks:
+  build:
     permissions:
       contents: read
       # The callee declares `packages: read`, and a callee asking above the
       # caller's ceiling fails the run outright. Inert here: nothing private
       # is installed.
       packages: read
-    uses: chrisgriffin/workflows/.github/workflows/_reusable-node-ci.yml@v1
+    uses: chrisgriffin/workflows/.github/workflows/_reusable-node-ci.yml@develop
     with:
       node_version: "22"
       claude_md_budget: "8000"
@@ -50,7 +55,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: chrisgriffin/workflows/.github/workflows/_reusable-node-ci.yml@v1
+    uses: chrisgriffin/workflows/.github/workflows/_reusable-node-ci.yml@develop
     with:
       node_version: "22"
       run: npm test
@@ -58,22 +63,28 @@ jobs:
   # Push to main only: the 24/26 matrix has never differed from 22 here, and
   # a skipped `uses:` job emits NO check-run, so neither name is in a
   # ruleset's required checks. Adding one back blocks every PR forever.
+  # Both opt out of the callee's main-push skip (`skip_main_push`): it
+  # skips a push to main by default, since the release PR already ran that
+  # tree, but these two never run on a PR, so that push is the only place
+  # they run (#112).
   test_24:
     if: github.event_name != 'pull_request'
     permissions:
       contents: read
       packages: read
-    uses: chrisgriffin/workflows/.github/workflows/_reusable-node-ci.yml@v1
+    uses: chrisgriffin/workflows/.github/workflows/_reusable-node-ci.yml@develop
     with:
       node_version: "24"
       run: npm test
+      skip_main_push: false
 
   test_26:
     if: github.event_name != 'pull_request'
     permissions:
       contents: read
       packages: read
-    uses: chrisgriffin/workflows/.github/workflows/_reusable-node-ci.yml@v1
+    uses: chrisgriffin/workflows/.github/workflows/_reusable-node-ci.yml@develop
     with:
       node_version: "26"
       run: npm test
+      skip_main_push: false

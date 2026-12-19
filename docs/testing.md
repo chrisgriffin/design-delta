@@ -19,13 +19,24 @@ mirrors code says what the code says.
   then `npm test`. Run it before pushing.
 - `npm run checks` — the fast checks chain. Its steps are listed once, in
   `package.json`'s `checks` script, run cheapest-first so the first failure
-  stops it; CI's `checks` job runs this script and nothing else, so a step
+  stops it; CI's `build` job runs this script and nothing else, so a step
   added there is a step CI runs.
 - `npm test` — the whole Jest suite. The script sets
   `NODE_OPTIONS=--experimental-vm-modules`, which is what lets Jest's VM load
   this native-ESM source with no transform step, so run the script and never
   bare `jest`. CI runs it as the `test_22` job on Node 22, and again on Node
   24 and 26 on a push to `main`.
+- One test file — `npm test -- __tests__/<file>.test.js`. Anything after
+  `--` goes to Jest: a path pattern, `-t <name>`, `--onlyChanged` and the
+  other filters each run part of the suite.
+- Coverage — the full `npm test` collects it over all of `src/` and
+  `scripts/` and fails below 100% statements, branches, functions or lines
+  (`jest.config.mjs`). A partial run (a path pattern or a filter flag) checks
+  no coverage, since it never loads the modules the rest of the suite
+  reaches; its exit code is its tests'. A module no test imports counts as 0%. Code no input
+  can reach is deleted, never hidden with an `istanbul ignore` or `c8 ignore`
+  comment. Per-file numbers land in the gitignored
+  `coverage/coverage-summary.json`.
 
 What each step of the chain checks:
 
@@ -80,7 +91,7 @@ Nothing needs a build, a browser or a registry token first.
   `workflow-stubs.test.js`, `workflow-timeouts.test.js` and
   `registry-url.test.js` pin the job-to-check mapping, the reusable-workflow
   stubs, every `timeout-minutes`, and the three places the registry URL is
-  written. `action.test.js` plays `action.yml`'s step conditions over
+  written. `codeowners.test.js` fails unless in `.github/CODEOWNERS` the first rule is `* @chrisgriffin`, the unowned rules are exactly `*.md`, `/docs/`, `/specs/`, `package.json` and `package-lock.json`, and every other rule is `@chrisgriffin`'s, comes after them and names a path that exists; those rules are exactly `/skills/` and an unanchored `CLAUDE.md`, which hands back every `CLAUDE.md` at any depth. `action.test.js` plays `action.yml`'s step conditions over
   simulated step outcomes, so a failed `dock --check` still runs `verify`.
 - **End to end** — `__tests__/synthetic-project.test.js` materializes a whole
   synthetic project on disk and runs config resolution against it.

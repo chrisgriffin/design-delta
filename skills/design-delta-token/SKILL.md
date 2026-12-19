@@ -27,7 +27,9 @@ against this version:
   only for a token the tokens file still has: once it is renamed or removed,
   asking about the old path exits `1`.
 - A token that aliases a path that is gone is dropped from the token census,
-  and the audit says so only in its `diagnostics`, as `unresolvable-alias`.
+  and the audit says so only in its `diagnostics`, as `unresolvable-alias`;
+  every token whose alias reaches it is dropped too, as
+  `alias-to-excluded-token`.
 
 So this procedure measures what the change touches **before** it makes it,
 and the list it builds is the only complete record of what is left to move.
@@ -237,8 +239,9 @@ Compare each with step 2's, matching findings on `ruleId`, `entity` and
 
 - **`contracts`**: the same as before. A contract that binds the old path
   still validates; that is the engine, not evidence the contract is fine.
-- **The audit's `diagnostics`**: no new `unresolvable-alias`. One there names
-  an alias you left behind: fix it in the tokens file, and run this step again.
+- **The audit's `diagnostics`**: no new `unresolvable-alias` or
+  `alias-to-excluded-token`. One there names an alias you left behind: fix it
+  in the tokens file, and run this step again.
 - **`decided`**: compare it too. A new entry there is a finding the change
   caused that an existing exemption hides (an exemption written for a
   custom-property name the rename made unresolved, say): report it with the

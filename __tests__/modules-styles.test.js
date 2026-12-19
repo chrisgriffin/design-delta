@@ -506,7 +506,10 @@ describe("runStylesCheck — each rule firing", () => {
     ])
     const findings = runStylesCheck(contracts, census, config())
     expect(findingIds(findings)).toEqual(["styles/element-unmapped"])
-    expect(findings[0].data).toEqual({ element: "root" })
+    expect(findings[0].data).toEqual({
+      element: "root",
+      subject: { element: "root" },
+    })
   })
 
   it("never treats anatomy's `$variants` sigil key as an element", () => {
@@ -667,7 +670,11 @@ describe("runStylesCheck — clean parity and the escape hatches", () => {
       expect.objectContaining({
         severity: "review",
         entity: "widget.root",
-        data: { element: "root", when: { tone: "danger" } },
+        data: {
+          element: "root",
+          when: { tone: "danger" },
+          subject: { element: "root" },
+        },
       }),
     )
   })

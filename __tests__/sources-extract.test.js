@@ -139,7 +139,13 @@ describe("extractComponent — a discriminated union as an intersection arm (#38
       values: ["icon", "text"],
       required: true,
     })
-    expect(byName.icon).toEqual({ name: "icon", type: "slot", required: false })
+    // `Glyph` is an object type, not renderable content: a type the
+    // classifier has no word for is `unknown`, never `slot` (issue #131).
+    expect(byName.icon).toEqual({
+      name: "icon",
+      type: "unknown",
+      required: false,
+    })
     expect(byName.text).toEqual({
       name: "text",
       type: "string",

@@ -985,6 +985,102 @@ describe("renderCodeConnect — every example form parses as TSX (#453)", () => 
 })
 
 // ---------------------------------------------------------------------------
+// A prop key the contract schema accepts but JavaScript cannot bind (`-`,
+// a reserved word): each renders under a local name, so the binding parses.
+// ---------------------------------------------------------------------------
+
+describe("renderCodeConnect — prop keys that are not binding names", () => {
+  const keys = {
+    "aria-label": { type: "string", design: "unverified" },
+    "data-test-id": { type: "string" },
+    class: { type: "string" },
+    "is-open": { type: "boolean" },
+    "tone-name": { type: "enum", values: ["a", "b"] },
+    "icon-slot": { type: "slot" },
+    UNSAFE_className: { type: "string" },
+    label: { type: "string" },
+  }
+  const forms = {
+    selfClose: { example: { selfClose: true } },
+    comment: { example: { comment: "note" } },
+    text: { exampleContent: "Hi" },
+    authored: { example: "authored" },
+    gap: {},
+  }
+
+  for (const [kind, codegen] of Object.entries(forms)) {
+    it(`every such key parses in the ${kind} form`, () => {
+      const source = renderCodeConnect(
+        buildModel(baseContract({ props: keys, codegen })),
+      )
+      expect(tsxSyntaxErrors(source)).toEqual([])
+    })
+  }
+
+  it("quotes the key, destructures it to a local, and passes it back under its own name", () => {
+    const source = renderCodeConnect(
+      buildModel(
+        baseContract({ props: keys, codegen: { exampleContent: "x" } }),
+      ),
+    )
+    expect(source).toContain('"aria-label": figma.string("aria-label"),')
+    expect(source).toContain('class: figma.string("class"),')
+    expect(source).toContain(
+      'UNSAFE_className: figma.string("UNSAFE_className"),',
+    )
+    expect(source).toContain('"aria-label": ariaLabel')
+    expect(source).toContain("class: classProp")
+    expect(source).toContain("aria-label={ariaLabel}")
+    expect(source).toContain("class={classProp}")
+    expect(source).toContain("UNSAFE_className={UNSAFE_className}")
+  })
+
+  it("a derived local that collides with another prop's name takes a suffix", () => {
+    const source = renderCodeConnect(
+      buildModel(
+        baseContract({
+          props: {
+            ariaLabel: { type: "string" },
+            "aria-label": { type: "string" },
+          },
+          codegen: { exampleContent: "x" },
+        }),
+      ),
+    )
+    expect(tsxSyntaxErrors(source)).toEqual([])
+    expect(source).toContain('"aria-label": ariaLabel2')
+    expect(source).toContain("aria-label={ariaLabel2} ")
+    expect(source).toContain("ariaLabel={ariaLabel}")
+  })
+
+  it("its own render matches, and so does the same file with the keys reordered", async () => {
+    const config = { conventions: { codeConnectSuffix: ".figma.tsx" } }
+    const contract = baseContract({
+      props: { "aria-label": { type: "string" }, size: { type: "boolean" } },
+      codegen: { exampleContent: "x" },
+    })
+    const apiView = contractApiView(contract)
+    const generated = renderCodeConnect(
+      buildCodeConnectModel(contract, config, apiView),
+    )
+    const formatted = await prettier.format(generated, {
+      parser: "typescript",
+    })
+    expect(bindingStatus(contract, config, apiView, formatted).status).toBe(
+      "match",
+    )
+    const reordered = generated.replace(
+      "aria-label={ariaLabel} size={size}",
+      "size={size} aria-label={ariaLabel}",
+    )
+    expect(reordered).not.toBe(generated)
+    expect(bindingStatus(contract, config, apiView, reordered).status).toBe(
+      "match",
+    )
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Issue #452 — the comparison is structural: a consumer's Prettier rewraps
 // the render, and byte equality made every formatted binding read as stale.
 // ---------------------------------------------------------------------------

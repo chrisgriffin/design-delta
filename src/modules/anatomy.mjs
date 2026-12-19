@@ -81,7 +81,9 @@
  *     applies to box-grammar properties, ported to children); and code
  *     renders ZERO structural children at all while the contract declares
  *     some (every declared child is then unambiguously absent outright —
- *     `anatomy/node-missing` fires for each, still honoring `presentIf`).
+ *     `anatomy/node-missing` fires for each, still honoring `presentIf` —
+ *     unless an expression child sits there, which may render an element
+ *     the census cannot see, so absence is unproven and stays silent).
  *     Only when BOTH counts are non-zero and DIFFERENT — the genuinely
  *     ambiguous case, a `presentIf` sibling rendering being the common cause
  *     but not the only one — does this module stay SILENT for that node's
@@ -210,11 +212,16 @@ import {
   compareEntities,
   makeFinding,
   sortFindings,
+  withSubject,
 } from "../core/findings.mjs"
 import { isContentNode, isStructuralNode } from "../core/census.mjs"
 import { createRegistry, resolveRuleConfig } from "../core/rules.mjs"
 import { compareStrings } from "../core/text.mjs"
 import { resolveConfig } from "../core/config.mjs"
+
+// The `data` fields that name the part of a finding's entity it is about,
+// so an exemption can cover that part alone (issue #137).
+const SUBJECT_KEYS = ["element", "attribute"]
 
 // ---------------------------------------------------------------------------
 // The rule registry for this module.
@@ -533,6 +540,14 @@ function compareNode(anatomy, elementName, codeNode, ctx) {
     // since there is nothing to align against. Recursing with `undefined`
     // reuses the same presentIf-skip the direct-absence branch above already
     // applies.
+    //
+    // EXCEPT under an expression child (issue #132). `{icon}` or
+    // `{renderError()}` may well render an element — a prop holding one, a
+    // helper returning one — and the census cannot see which, so it records
+    // content, not a position. Absence is then unproven, and unproven is never
+    // reported as missing. Literal text cannot render an element, so it keeps
+    // the finding.
+    if (contentChildrenOf(codeNode).some(child => child.kind !== "text")) return
     for (const childName of declaredChildren) {
       compareNode(anatomy, childName, undefined, ctx)
     }
@@ -667,7 +682,7 @@ function shapeContext(ctx, shape) {
   return {
     id: ctx.id,
     emit(ruleId, finding) {
-      const data = { ...(finding.data || {}) }
+      const data = { ...finding.data }
       if (shape.name !== null) data.variant = shape.name
       ctx.emit(ruleId, {
         ...finding,
@@ -734,7 +749,7 @@ function createEmitter(findings, rulesConfig, side) {
         side,
         entity,
         message,
-        ...(data ? { data } : {}),
+        data: withSubject(data, SUBJECT_KEYS),
       }),
     )
   }
@@ -878,8 +893,9 @@ function locateLayer(siblings, wanted, claimed) {
 }
 
 function compareDesignNode(anatomy, elementName, layerNode, ctx) {
+  // Always a declared node: the caller checks `root`, and every child is
+  // looked up (and skipped when absent) before it is recursed into.
   const declNode = anatomy[elementName]
-  if (!declNode) return // a child name with no matching anatomy entry — malformed contract, stay defensive
 
   // The design side's answer to the code side's `element` check: `type` is
   // the one field both a contract node and a normalized layer carry, and it

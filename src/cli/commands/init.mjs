@@ -11,17 +11,20 @@
  * shape is not defined until a provider declares its own `configSchema`.
  *
  * DETECT, THEN CONFIRM, NEVER SILENTLY ASSERT. `init-detect.mjs` suggests
- * values from real filesystem evidence; every suggestion is still a PROMPT
- * default the user can overwrite, never written unconfirmed. `--yes` accepts
- * every detected/existing value without asking — CI scaffolding, not a way to
- * skip the same decisions silently.
+ * values from real filesystem evidence; every suggestion is prefilled in a
+ * prompt the user can edit, and the file gets exactly what the prompts
+ * showed. `--yes` accepts every detected/existing value without asking — CI
+ * scaffolding, not a way to skip the same decisions silently. With no
+ * terminal and no `--yes`, nothing can be confirmed, so `init` exits 1.
  *
  * UPDATE, NEVER OVERWRITE — for `design-delta.json`. Re-running `init`
  * against an existing config reads the RAW file first and merges the
  * wizard's answers into it — `lint`, `rules`, `report`, and everything else a
- * prior run or hand-edit added survive untouched. Only
- * `paths.{tokensFile,componentsDir,contractsDir}`, `conventions.cssVarPrefix`,
- * and `design.provider` are ever written to that file by this command.
+ * prior run or hand-edit added survive untouched. A file it cannot parse is
+ * refused, never replaced. Only
+ * `paths.{tokensFile,componentsDir,contractsDir,styleRoots}`,
+ * `conventions.cssVarPrefix`, and `design.provider` are ever written to that
+ * file by this command.
  *
  * The other files are the linked skill stubs (issue #336): `init` also
  * writes `.claude/skills/design-delta/SKILL.md` and one stub per skill
@@ -59,8 +62,9 @@ import {
   linkedStubTemplates,
   writeTemplateFile,
 } from "./dock.mjs"
-import { detectProject } from "../init-detect.mjs"
+import { detectCssVarPrefix, detectProject } from "../init-detect.mjs"
 import { parseFlags } from "../flags.mjs"
+import { parseJson } from "../../core/text.mjs"
 import { listProviders } from "../../providers/index.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
@@ -82,14 +86,16 @@ const SCHEMA_RELATIVE_PATH =
 // "already there" and get written back as a literal.
 // ---------------------------------------------------------------------------
 
+// A file that exists but does not parse (a trailing comma, a comment) is an
+// error, never "absent": treating it as absent replaced it, and every rule and
+// exemption in it was lost with no warning (#147). `init` cannot merge into
+// what it cannot read, so it refuses and the user fixes the file.
 function loadRawConfig(path, fs) {
-  if (!fs.existsSync(path)) return {}
+  if (!fs.existsSync(path)) return { config: {} }
   try {
-    return JSON.parse(fs.readFileSync(path, "utf8"))
-  } catch {
-    // A malformed existing file is treated as absent — `init` is what fixes
-    // it, not something that should refuse to run over it.
-    return {}
+    return { config: parseJson(fs.readFileSync(path, "utf8")) }
+  } catch (error) {
+    return { error: error.message }
   }
 }
 
@@ -119,8 +125,7 @@ function buildPatch({
   // evidence of.
   if (Array.isArray(styleRoots) && styleRoots.length > 0)
     patch.paths.styleRoots = styleRoots
-  if (typeof cssVarPrefix === "string")
-    patch.conventions.cssVarPrefix = cssVarPrefix
+  if (cssVarPrefix) patch.conventions.cssVarPrefix = cssVarPrefix
   // `provider: undefined` on the NONE_PROVIDER branch is deliberate, not a
   // no-op — it clears an existing `design.provider` on merge (below) rather
   // than leaving a stale one in place when the user actively picks "none".
@@ -207,16 +212,23 @@ function resolveYesAnswers(existing, detected) {
 }
 
 // ---------------------------------------------------------------------------
-// Interactive: one `text` prompt per field, defaulted to current-or-detected,
-// engine default as the placeholder when neither exists. Cancellation (Ctrl-C
+// Interactive: one `text` prompt per field, PREFILLED with current-or-detected
+// (`initialValue`, which the field shows and Enter submits), the engine
+// default as the placeholder when neither exists. Never a `defaultValue`: the
+// prompt does not show one, so the wizard wrote values the user never saw
+// (#147). Cancellation (Ctrl-C
 // mid-wizard) at ANY prompt aborts the whole run — nothing partial is ever
 // written.
 // ---------------------------------------------------------------------------
 
 const CANCELLED = Symbol("design-delta-init-cancelled")
 
-async function promptText(prompts, { message, defaultValue, placeholder }) {
-  const answer = await prompts.text({ message, placeholder, defaultValue })
+async function promptText(prompts, { message, initialValue, placeholder }) {
+  const answer = await prompts.text({
+    message,
+    placeholder,
+    ...(initialValue ? { initialValue } : {}),
+  })
   if (prompts.isCancel(answer)) return CANCELLED
   return answer
 }
@@ -234,13 +246,18 @@ function designProviderOptions() {
   ]
 }
 
-async function resolveInteractiveAnswers(prompts, existing, detected) {
+async function resolveInteractiveAnswers(
+  prompts,
+  existing,
+  detected,
+  { root, fs },
+) {
   prompts.intro("design-delta init")
 
   const tokensFile = await promptText(prompts, {
     message:
       "Where do your DTCG tokens live? (a JSON file, or a directory of them)",
-    defaultValue: currentOrDetected(
+    initialValue: currentOrDetected(
       existing.paths?.tokensFile,
       detected.tokensFile,
     ),
@@ -250,7 +267,7 @@ async function resolveInteractiveAnswers(prompts, existing, detected) {
 
   const componentsDir = await promptText(prompts, {
     message: "Where do your components live?",
-    defaultValue: currentOrDetected(
+    initialValue: currentOrDetected(
       existing.paths?.componentsDir,
       detected.componentsDir,
     ),
@@ -260,7 +277,7 @@ async function resolveInteractiveAnswers(prompts, existing, detected) {
 
   const contractsDir = await promptText(prompts, {
     message: "Where do your contracts live?",
-    defaultValue: currentOrDetected(
+    initialValue: currentOrDetected(
       existing.paths?.contractsDir,
       detected.contractsDir,
     ),
@@ -268,24 +285,41 @@ async function resolveInteractiveAnswers(prompts, existing, detected) {
   })
   if (contractsDir === CANCELLED) return CANCELLED
 
+  // The prefix suggestion is measured against the tokens file and components
+  // directory just answered — an empty answer leaves the engine default, so
+  // that is what it is measured on — never against what detection proposed
+  // before the user corrected it.
   const cssVarPrefix = await promptText(prompts, {
     message: "What prefix do your CSS custom properties use?",
-    defaultValue: currentOrDetected(
+    initialValue: currentOrDetected(
       existing.conventions?.cssVarPrefix,
-      detected.cssVarPrefix,
+      detectCssVarPrefix(
+        root,
+        componentsDir || DEFAULT_PATHS.componentsDir,
+        tokensFile || DEFAULT_PATHS.tokensFile,
+        fs,
+      ),
     ),
     placeholder: DEFAULT_CONVENTIONS.cssVarPrefix,
   })
   if (cssVarPrefix === CANCELLED) return CANCELLED
 
-  // Not its own prompt — plain directory existence, no judgment call, and it
-  // has to travel with cssVarPrefix (see `buildPatch`). Still honors the
-  // update-flow invariant: an existing config's own styleRoots wins over a
-  // fresh detection.
-  const styleRoots = currentOrDetected(
-    existing.paths?.styleRoots,
-    detected.styleRoots,
-  )
+  // Its own prompt, so it is written only as shown: it travels with
+  // cssVarPrefix (see `buildPatch`), and an existing config's own styleRoots
+  // still wins over a fresh detection.
+  const styleRootsAnswer = await promptText(prompts, {
+    message:
+      "Which other directories hold stylesheets to scan besides your components? (comma-separated)",
+    initialValue: (
+      currentOrDetected(existing.paths?.styleRoots, detected.styleRoots) || []
+    ).join(", "),
+    placeholder: "none",
+  })
+  if (styleRootsAnswer === CANCELLED) return CANCELLED
+  const styleRoots = String(styleRootsAnswer ?? "")
+    .split(",")
+    .map(root => root.trim())
+    .filter(Boolean)
 
   const designProvider = await promptSelect(prompts, {
     message: "Which design tool do you use?",
@@ -346,9 +380,10 @@ function renderScripts(scripts) {
  * Run the subcommand. Returns the exit code; never calls `process.exit`.
  *
  * @param {string[]} cmdArgv
- * @param {{globalOpts: object, io: {stdout: object, stderr: object}, prompts?: object, fs?: object, root?: string}} ctx
- *   `prompts`/`fs`/`root` are injectable for tests; production omits them and
- *   gets the real `@clack/prompts`, real `node:fs`, and `process.cwd()`.
+ * @param {{globalOpts: object, io: {stdout: object, stderr: object}, prompts?: object, fs?: object, root?: string, isTTY?: boolean}} ctx
+ *   `prompts`/`fs`/`root`/`isTTY` are injectable for tests; production omits
+ *   them and gets the real `@clack/prompts`, real `node:fs`, `process.cwd()`,
+ *   and whether stdin and stdout are both a terminal.
  * @returns {Promise<number>}
  */
 export async function runInit(cmdArgv, ctx) {
@@ -374,10 +409,34 @@ export async function runInit(cmdArgv, ctx) {
       : join(root, globalOpts.config)
     : join(root, DEFAULT_CONFIG_PATH)
 
-  const existing = loadRawConfig(configPath, fs)
+  // No terminal means no prompt can be answered: the wizard either hung or
+  // exited 0 having written nothing (#147). Refuse before touching anything.
+  const isTTY =
+    ctx.isTTY ?? Boolean(process.stdin.isTTY && process.stdout.isTTY)
+  if (!opts.yes && !isTTY) {
+    io.stderr.write(
+      "design-delta init: no terminal to prompt on. Run it in a terminal, " +
+        "or pass --yes to write the detected values without prompting.\n",
+    )
+    return 1
+  }
+
+  const loaded = loadRawConfig(configPath, fs)
+  if (loaded.error) {
+    io.stderr.write(
+      `design-delta init: cannot parse ${configPath} (${loaded.error}). ` +
+        "It was left as it is: fix it or move it aside, then re-run init.\n",
+    )
+    return 1
+  }
+  const existing = loaded.config
   const detected = detectProject(
     root,
-    { contractSuffix: existing.conventions?.contractSuffix },
+    {
+      contractSuffix: existing.conventions?.contractSuffix,
+      tokensFile: existing.paths?.tokensFile,
+      componentsDir: existing.paths?.componentsDir,
+    },
     fs,
   )
 
@@ -386,7 +445,10 @@ export async function runInit(cmdArgv, ctx) {
     answers = resolveYesAnswers(existing, detected)
   } else {
     const prompts = ctx.prompts || (await import("@clack/prompts"))
-    answers = await resolveInteractiveAnswers(prompts, existing, detected)
+    answers = await resolveInteractiveAnswers(prompts, existing, detected, {
+      root,
+      fs,
+    })
     if (answers === CANCELLED) {
       prompts.cancel("Cancelled — nothing was written.")
       return 1

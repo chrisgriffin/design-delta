@@ -49,6 +49,13 @@ through `release-pr.yml`. Merging it runs steps 4 and 5 above.
   `GITHUB_TOKEN` reason the fixed text gives above.
 - The package carries `src/`, `schema/`, `docs/` and `skills/`
   (`package.json`'s `files`), and exposes the single `design-delta` bin.
+- `server.json`, at the repo root, describes the `design-delta mcp` server
+  to the [MCP registry](https://registry.modelcontextprotocol.io), which
+  checks it against `package.json`'s `mcpName`. Its two versions, the
+  server's and its npm package's, are set from `package.json` by
+  `release-pr.yml` (`npm run release:sync-server-json`) and committed with
+  the release, so neither is bumped by hand. Submitting it to the registry is
+  not part of the release.
 - The tag is also what a consumer pins `action.yml`, this repo's composite
   GitHub Action, to — see [the GitHub Action reference](./github-action.md).
 
@@ -56,9 +63,9 @@ through `release-pr.yml`. Merging it runs steps 4 and 5 above.
 
 - None in the normal path: merging `release/next` tags, releases and
   publishes in one job.
-- `publish.yml` is a manual `workflow_dispatch` escape hatch, for re-running
-  the publish alone when step 4's publish needs a retry without re-cutting
-  the release.
+- To retry step 4's publish without re-cutting the release, run Create
+  GitHub Release from `main` in the Actions tab. The called workflow
+  publishes `main`'s version, and skips one the registry already has.
 - Never hand-bump `version`, and never write a `BREAKING CHANGE:` footer or a
   `type!:` subject (decided 2026-08-03). This package stays `0.x` until it is
   stable, and `0.x` promises no compatibility, so the marker adds nothing
