@@ -9,7 +9,9 @@ name: Evaluator
 # writes.
 
 on:
-  pull_request:
+  # Not `pull_request`: GitHub runs none on a PR that conflicts (ops#3433).
+  # The body skips forks and runs no code from the PR.
+  pull_request_target:
     types:
       [
         opened,

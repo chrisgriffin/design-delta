@@ -184,7 +184,7 @@ describe("evaluator-gate.yml — trigger stub", () => {
   })
 
   it("#118 fires on the gate's five events, a finished run of this repo's CI among them", () => {
-    expect(text).toMatch(/^ {2}pull_request:\n {4}types:\n/m)
+    expect(text).toMatch(/^ {2}pull_request_target:\n {4}types:\n/m)
     expect(text).toMatch(/^ {8}edited,$/m)
     expect(text).toMatch(/^ {2}workflow_dispatch:\n {4}inputs:\n {6}pr:$/m)
     expect(text).toMatch(
