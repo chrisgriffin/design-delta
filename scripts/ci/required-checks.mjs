@@ -38,14 +38,10 @@ export const UNREQUIRED_PR_JOBS = ["test_22"]
 
 // The rest of the live ruleset (26747072, "Require CI + Evaluator to pass",
 // on develop and main; check-ruleset.mjs compares it live): each
-// required context that a workflow other than ci.yml reports, keyed to that
-// workflow's file.
-// `Evaluator` is a commit status the reusable gate sets, not a `<job> / ci`
-// check-run, so it never maps to a ci.yml job. ci-workflow.test.js pins only
-// that the reporter exists; its name and its call to the public
-// `_reusable-evaluator-gate.yml` are pinned in workflow-stubs.test.js
-// ("evaluator-gate.yml — trigger stub"), not restated here.
-export const OTHER_REQUIRED_CHECKS = { Evaluator: "evaluator-gate.yml" }
+// required context that something other than ci.yml reports, keyed to its
+// reporter. `Evaluator` is a commit status the loop App posts from its
+// webhook, not a `<job> / ci` check-run, so no workflow here reports it.
+export const OTHER_REQUIRED_CHECKS = { Evaluator: "the loop App's webhook" }
 
 // THEN FOUR BECAME TWO. `test_24` and `test_26`
 // still exist but run only on push to main (`if:` on the job), and a
