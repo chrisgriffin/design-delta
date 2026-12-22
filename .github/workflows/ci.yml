@@ -4,7 +4,7 @@ name: CI
 # is the public chrisgriffin/workflows repo's _reusable-node-ci.yml, pinned
 # to `develop`. Each job reports straight to its own `<job id> / ci` check.
 # The fleet's shared ruleset requires `build / ci` (plus `Evaluator`, which
-# evaluator-gate.yml reports) in every repo, so the fast-checks job is named
+# the loop App's webhook posts) in every repo, so the fast-checks job is named
 # `build`; `test_22` runs on every PR too, but no ruleset requires it by
 # name and the fleet's gate counts only required checks once a ruleset names
 # any, so a red `test_22` no longer blocks a merge on its own. Rename or gate

@@ -74,9 +74,10 @@ describe("workflow job timeouts", () => {
     // below would pass vacuously — a guard that always passes is worse than
     // no guard, because it reads like coverage.
     const all = FILES.flatMap(jobsIn)
+    // 5 since the gate stub went, when the loop App's webhook took over;
     // 6 since evaluator-trigger.yml went with the Evaluator routine;
     // 7 before that, when request-reviewer.yml became CODEOWNERS.
-    expect(FILES.length).toBeGreaterThanOrEqual(6)
+    expect(FILES.length).toBeGreaterThanOrEqual(5)
     // The non-call floor was 7 while ci.yml carried 7 mirror jobs pairing
     // each `uses:` call with a plain job that only existed to keep an old
     // required-check name alive (GitHub renames a `uses:`

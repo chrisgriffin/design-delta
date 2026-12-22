@@ -26,7 +26,7 @@
  * uniformly indented enough that a job-level key is unambiguous from a
  * step-level one.
  */
-import { existsSync, readFileSync } from "fs"
+import { readFileSync } from "fs"
 import { join } from "path"
 
 import {
@@ -129,12 +129,9 @@ describe("ci.yml reports every check the live ruleset requires, with no mirror o
     })
   }
 
-  for (const [check, file] of Object.entries(OTHER_REQUIRED_CHECKS)) {
-    it(`\`${check}\` is reported by \`${file}\`, which still exists`, () => {
+  for (const [check, reporter] of Object.entries(OTHER_REQUIRED_CHECKS)) {
+    it(`\`${check}\` is reported by ${reporter}, not by a ci.yml job`, () => {
       expect(REQUIRED_CHECKS).not.toContain(check)
-      expect(
-        existsSync(join(process.cwd(), ".github", "workflows", file)),
-      ).toBe(true)
     })
   }
 
