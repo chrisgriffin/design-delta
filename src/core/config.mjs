@@ -274,11 +274,6 @@ export const DEFAULT_PATHS = {
   decisionsFile: ".agents/design-delta/decisions.json",
 }
 
-/** Which UI framework the audited code is written in (the framework-adapter change). One
- * active framework at a time, mirroring ADR-001 D12's one active design
- * provider; `sources/frameworks.mjs` resolves the name to an adapter. */
-export const DEFAULT_CODE = { framework: "react" }
-
 /** @type {{stylesSuffix: undefined, codeConnectSuffix: undefined, contractSuffix: string, cssVarPrefix: string, groupedDirs: string[], nonComponentFileSuffixes: undefined, iconFilePrefix: string, designVarNamespaces: object, opacityExtension: undefined, opacityScale: number}} */
 export const DEFAULT_CONVENTIONS = {
   // No default: whether/how a project separates component styles into their
@@ -357,14 +352,6 @@ export function resolvePaths(config) {
  */
 export function resolveConventions(config) {
   return { ...DEFAULT_CONVENTIONS, ...((config && config.conventions) || {}) }
-}
-
-/**
- * @param {object} config
- * @returns {typeof DEFAULT_CODE}
- */
-export function resolveCode(config) {
-  return { ...DEFAULT_CODE, ...((config && config.code) || {}) }
 }
 
 /**
