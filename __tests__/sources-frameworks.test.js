@@ -14,7 +14,8 @@ import {
   resolveFramework,
 } from "../src/sources/frameworks.mjs"
 import * as config from "../src/core/config.mjs"
-import { DEFAULT_CONVENTIONS, validateConfig } from "../src/core/config.mjs"
+
+const { DEFAULT_CONVENTIONS, validateConfig } = config
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
 
