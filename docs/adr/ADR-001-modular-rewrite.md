@@ -880,10 +880,10 @@ interface only _after_ Figma was real:
 - **The framework as a config value** (`code.framework`), with file
   conventions supplied by the adapter rather than `.tsx` defaults in
   `core/config.mjs`. Landed: the suffixes now come from the adapter. The guard
-  still exempts `core/config.mjs`, permanently, but only for the
-  `DEFAULT_CODE = { framework: "react" }` default and the comment beside it:
-  core imports nothing outside core, so the default framework name cannot be
-  asked of `sources/` and has to be named where it is.
+  still exempts `core/config.mjs`, permanently, but only for the comment
+  pointing at that adapter. The default framework name is declared once, as
+  `DEFAULT_FRAMEWORK` in `sources/frameworks.mjs`; a second copy in core
+  that nothing read was removed (#204).
 
 **One collision to settle before web components land:** `slot` is already a
 prop type in the contract schema, and it is also a web-components term with a

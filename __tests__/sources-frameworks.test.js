@@ -13,24 +13,23 @@ import {
   DEFAULT_FRAMEWORK,
   resolveFramework,
 } from "../src/sources/frameworks.mjs"
-import {
-  DEFAULT_CODE,
-  DEFAULT_CONVENTIONS,
-  resolveCode,
-  validateConfig,
-} from "../src/core/config.mjs"
+import * as config from "../src/core/config.mjs"
+import { DEFAULT_CONVENTIONS, validateConfig } from "../src/core/config.mjs"
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
 
 describe("sources/frameworks.mjs (the framework-adapter change)", () => {
   it("defaults to react and resolves it from config", () => {
     expect(DEFAULT_FRAMEWORK).toBe("react")
-    expect(DEFAULT_CODE).toEqual({ framework: "react" })
-    expect(resolveCode({})).toEqual({ framework: "react" })
     expect(resolveFramework({}).name).toBe("react")
     expect(resolveFramework({ code: { framework: "react" } })).toBe(
       FRAMEWORKS.react,
     )
+  })
+
+  it("declares the framework default once, in sources/ (#204)", () => {
+    expect(config).not.toHaveProperty("DEFAULT_CODE")
+    expect(config).not.toHaveProperty("resolveCode")
   })
 
   it("exposes the whole adapter surface the CLI needs", () => {
