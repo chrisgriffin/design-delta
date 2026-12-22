@@ -157,7 +157,8 @@ token compares with no declaration; `"ms"`/`"s"` declare a bare number a duratio
 it compares against a `150ms` token instead of coinciding with a `150px` one
 (a variable the tool itself types as a duration needs no declaration — the
 provider renders it with its unit).
-All four default empty; nothing in the engine names a project's tokens.
+All six are optional and unset by default (`includePrivateComponents` reads
+as `false`); nothing in the engine names a project's tokens.
 
 Only ONE case is silent, not a diagnostic — `design.provider` genuinely unset
 (nothing configured, the same "surface skips, it doesn't fail the run"
@@ -388,8 +389,8 @@ leaving only contract validity gating. Default `error`, matching the gate
 before `--fail-on` existed.
 
 `--staged` is handed straight to `audit`, so the gate scopes to the staged
-change exactly the way the report does — same scoping, same four skipped
-rules, all documented under [`audit`](#--staged--audit-the-change-not-the-codebase)
+change exactly the way the report does — same scoping, same skipped rules,
+all documented under [`audit`](#--staged--audit-the-change-not-the-codebase)
 above. Contract validation is deliberately **not** scoped: a contract that
 does not validate is a defect in the fixed point every other check compares
 against, staged or not. This is the flag a pre-commit hook wants.
@@ -959,7 +960,7 @@ so the pull request that bumps `design-delta` fails until someone runs
 `"skipped"` only ever appears for the linked stubs, and means a
 consumer-owned file was found there and left alone (see above).
 
-## `snapshot` — write state.json with per-entity code/spec hashes (Phase 6)
+## `snapshot` — write state.json with per-entity code, spec and design hashes (Phase 6)
 
 ```
 design-delta snapshot [--json]
@@ -968,7 +969,10 @@ design-delta snapshot [--json]
 Writes `state.json` at `paths.stateFile` (default
 `.agents/design-delta/state.json`): one entity per contracted, readable
 component, `component:<id>`, each carrying a deterministic `codeHash` (from
-the live props census) and `specHash` (from the contract body). See
+the live props census) and `specHash` (from the contract body), plus a
+`designHash` (the design census's hash for the contract's design counterpart)
+when a provider is configured, its snapshot reads and `sources.design`
+resolves; otherwise `designHash` is omitted, never null. See
 [`docs/state-shape.md`](./state-shape.md) for the full schema.
 
 The **only** command that writes state — `audit`/`verify` read it (never
@@ -1003,8 +1007,8 @@ design-delta movers [--json]
 ```
 
 A read-only derived query over `state.json` (ADR-001 D6): recomputes each
-contracted component's live `codeHash`/`specHash` the same way `snapshot`
-does and lists every entity where a recomputed hash disagrees with what the
+contracted component's live `codeHash`/`specHash`/`designHash` the same way
+`snapshot` does and lists every entity where a recomputed hash disagrees with what the
 prior `snapshot` run recorded. Never writes `state.json` — that stays
 `snapshot`'s alone.
 
@@ -1013,8 +1017,9 @@ No `state.json` present (no prior `snapshot` run) is not an error: it prints
 
 Scope matches `snapshot`: components only, compared against whatever a prior
 run recorded there — an entity `snapshot` skipped or that didn't exist yet
-isn't "changed," so it isn't listed. `designHash` comparison arrives with the
-Phase 5 design provider.
+isn't "changed," so it isn't listed. `designHash` is compared like the other
+two: a design hash that appears, disappears or changes since the prior run is a
+change, and the reason names it.
 
 **Exit codes:** `0` unless a flag, config, or `state.json` parse error occurs
 (`1`).
@@ -1273,9 +1278,10 @@ census, and names any page not given as a skip. The two plans are separate (diff
 different output files), run as two separate agent passes, matching how
 `ingest`/`ingest --tokens` write to two distinct snapshot files.
 
-Scope is the union of every loaded contract's `sources.design` — never a
-config list, so an address no contract references is never gathered, and one
-it does is never missed. A contract with no `sources.design`, or one whose
+Scope is the union of every loaded contract's `sources.design`, so an address
+a contract references is never missed, plus every file listed in
+`design.files`, which joins the component and token plans (never the
+`--bindings` plan) so a file no contract references yet still gathers. A contract with no `sources.design`, or one whose
 shape the active provider doesn't recognize, contributes nothing to either
 plan.
 
