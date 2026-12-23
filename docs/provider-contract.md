@@ -152,7 +152,7 @@ lives here and nowhere else — leaving it in core config is exactly the leak
 D12 exists to stop. Invalid options are a **diagnostic, never a crash and
 never silently applied**: `audit` runs as if the block were absent, so a
 typo'd key cannot quietly turn a mapping off. Figma's validates `tokenMap`,
-`codeAuthoritativeGroups`, `ignoreVariables`, `units`,
+`codeAuthoritativeGroups`, `codeOnlyGroups`, `ignoreVariables`, `units`,
 `includePrivateComponents`.
 
 A provider MAY also export `isPrivateComponent(component) → boolean`:

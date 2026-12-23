@@ -286,8 +286,9 @@ section — each format's own natural reading order, not a shared one.
 `design-delta report --format sarif` writes `drift-report.sarif` under
 `paths.reportDir`: a [SARIF 2.1.0](https://sarifweb.azurewebsites.net/) log of
 the same findings, for GitHub code-scanning to ingest as inline PR annotations
-(`github/codeql-action/upload-sarif` — the workflow wiring is a separate,
-companion issue; this only emits the file). One `results[]` entry per finding,
+(`github/codeql-action/upload-sarif`; `report` only emits the file, and
+`action.yml`'s `sarif` input runs it and uploads the result,
+[`docs/github-action.md`](github-action.md)). One `results[]` entry per finding,
 `lint`'s findings included: `report` runs the `lint` command for them and
 keeps each one in the scope the run's flags narrow it to, by the surface it
 reads. A token lint (side `code`) needs `--tokens`, a contract lint (side

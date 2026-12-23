@@ -376,10 +376,9 @@ export function resolveReport(config) {
 // No `resolveDesign` — `design.provider` has no default to merge onto (a
 // project without one omits the block entirely), and the only reader,
 // `providers/index.mjs`'s `loadProvider`, reads `config?.design?.provider`
-// off the raw config directly. Adding a resolve* wrapper here with nothing
-// consuming its output would be scaffolding ahead of a need (ADR-003
-// Amendment 3 defers `design.options` to Phase 5.3, when a provider's
-// `configSchema` gives it something real to validate).
+// off the raw config directly. `design.options` is the provider's own:
+// `audit` hands it to the provider's `validateDesignOptions` (ADR-003
+// Amendment 3), so core has nothing to resolve.
 
 // A `rules`/`exemptions` key starting with "_" is a documentary comment
 // (schema-tolerated per the module docblock) — never a rule id. Every
