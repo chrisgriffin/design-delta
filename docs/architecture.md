@@ -95,7 +95,10 @@ The rest of the top level supports that core:
   are generated and never hand-edited: `docs/config-reference.md` and
   `docs/rules.md`.
 - `scripts/` — the two generators for those files and `write-or-check.mjs`,
-  their shared write-or-`--check` tail, plus `scripts/ci/`, the
+  their shared write-or-`--check` tail; `sync-server-json.mjs`, which the
+  release PR runs to set `server.json`'s versions; `scripts/action/verify-summary.mjs`,
+  the composite Action's verify step, which writes its outputs and job
+  summary; plus `scripts/ci/`, the
   guards CI runs over the published package, `action.yml` and the schemas (the
   first two install the packed tarball through `pack-install.sh`), and
   `check-ruleset.mjs`, run by hand, which compares the required-check record
@@ -109,12 +112,14 @@ The rest of the top level supports that core:
 - `__tests__/` — the Jest suite, with its fixtures and helpers. It carries the
   layering test that fails the build when a module imports across a boundary it
   shouldn't, which keeps the layers above a fact rather than a habit.
-- `specs/` — the Spec Kit spec folder for each piece of work, written before
-  the code.
+- `specs/` — only while work is in flight: the Spec Kit folder for a piece of
+  work, written before the code and removed once the work is done, so `develop`
+  usually has none.
 - `.github/` — the workflows.
 
-At the repo root, `action.yml` wraps `verify` as a composite GitHub Action, and
-`package.json` declares what ships: `src`, `schema`, `docs` and `skills`, with
+At the repo root, `action.yml` wraps `verify` as a composite GitHub Action,
+`server.json` describes the `design-delta mcp` server to the MCP registry
+([`docs/releasing.md`](releasing.md)), and `package.json` declares what ships: `src`, `schema`, `docs` and `skills`, with
 one `design-delta` bin.
 
 ## How it connects
@@ -150,13 +155,15 @@ here reaches back into either.
 
 ```bash
 npm ci                    # Node 22 or newer
-npm run verify            # `npm run checks`, then `npm test`: all of CI but the CLAUDE.md budget
+npm run verify            # `npm run checks`, then `npm test`: all of CI but the CLAUDE.md budget and Knip
+npx --yes knip@6.46.1     # Knip, as CI's `build` job runs it
 ```
 
 `npm run checks` is the `build` job's chain — formatting, ESLint and the
 integrity checks, listed once in `package.json`, with no build, browser or
-token needed. `CLAUDE.md`'s byte budget is the one step it lacks: only CI's
-`build` job holds it (`claude_md_budget` in `ci.yml`). `npm test` is the whole Jest suite.
+token needed. It lacks two steps CI's `build` job adds: `CLAUDE.md`'s byte
+budget (`claude_md_budget` in `ci.yml`) and Knip (`knip: true`). `npm test`
+is the whole Jest suite. Which checks a merge requires: [`docs/ci.md`](ci.md).
 
 Run the CLI from the checkout with `node src/cli/main.mjs <subcommand>`, or
 `--help` for the full list. Releases are automated from Conventional Commits —
