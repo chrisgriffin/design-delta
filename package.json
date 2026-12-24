@@ -3,7 +3,24 @@
   "version": "0.31.0",
   "type": "module",
   "description": "Deterministic design-delta engine: a component contract is the source of truth, and the engine reports where the code and the design tool disagree with it. Design tools are pluggable providers.",
+  "keywords": [
+    "design-system",
+    "design-systems",
+    "design-tokens",
+    "dtcg",
+    "component-contracts",
+    "design-drift",
+    "figma",
+    "react",
+    "cli",
+    "mcp"
+  ],
+  "homepage": "https://chrisgriffin.io/projects/design-delta",
   "mcpName": "io.github.chrisgriffin/design-delta",
+  "author": {
+    "name": "Chris Griffin",
+    "url": "https://chrisgriffin.io"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

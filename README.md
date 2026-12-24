@@ -4,6 +4,8 @@ Design Delta is a command-line tool for design systems. Each component gets a co
 
 Nothing compares design to code directly, so each finding names the side that disagrees with the contract. No model reads the code, and the same input gives the same report.
 
+The [project page](https://chrisgriffin.io/projects/design-delta) explains the decisions behind the tool.
+
 ## Install
 
 ```bash
