@@ -1,7 +1,7 @@
 ---
 status: accepted
 date: 2026-08-03
-status-note: "accepted 2026-08-30 (issue #396), as the agreed direction for work not yet built: the schema's variant-keyed form and the resolver change do not exist yet, and acceptance is what moves them into the buildable queue. Direction originally chosen 2026-08-03."
+status-note: "accepted 2026-08-30 (issue #396) and shipped: the adapter carries a divergent-roots component's candidate trees under `branches` (D5), `schema/contract.schema.json` accepts `anatomy.$variants`, and `src/modules/anatomy.mjs` matches them to variants structurally (#429). Its three open questions were ratified 2026-09-07 (#441). Direction originally chosen 2026-08-03."
 deciders: "the maintainer"
 informed-by: "issue #156, and measured runs against the first consumer (99 components censused)"
 ---
