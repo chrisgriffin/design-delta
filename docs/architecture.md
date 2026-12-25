@@ -48,7 +48,9 @@ The work happens in five layers inside `src/`, and they only ever flow one way:
   **census**: a plain, sorted list of what is there. `src/sources/react/` is the
   framework **adapter** — the module that knows one UI framework's syntax and
   translates it into the neutral census shape. React is the only adapter today,
-  and it is the only place in the repo allowed to say "React" or "JSX". Both
+  and it is the only place in the repo allowed to say "React" or "JSX". Its
+  readers share one parse of each source file (`program.mjs`), read again only
+  when the file changes on disk. Both
   stylesheet readers — the selector census (`styles.mjs`) and the
   custom-property census (`code.mjs`) — read text through
   `src/sources/css-tokenizer.mjs`, so a brace, a `var(` or a `--name` inside a
