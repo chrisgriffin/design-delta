@@ -169,6 +169,7 @@ import { domAttributeName, elementNamespace } from "./dom-attributes.mjs"
 import { compilerOptions, resolveTypeScript } from "./extract.mjs"
 import { componentMissMessage, findComponent } from "./find.mjs"
 import { decodeJsxEntities } from "./jsx-entities.mjs"
+import { parseFile } from "./program.mjs"
 import { toPosixRelative } from "../../core/paths.mjs"
 import { compareStrings } from "../../core/text.mjs"
 
@@ -1131,11 +1132,9 @@ export function extractJsxComponent(
       `no component file at ${file}`,
     )
 
-  let program
   let sourceFile
   try {
-    program = ts.createProgram([filePath], compilerOptions(ts))
-    sourceFile = program.getSourceFile(filePath)
+    sourceFile = parseFile(ts, filePath, compilerOptions(ts), root)
   } catch (err) {
     return failedResult(
       "typescript-error",
@@ -1293,6 +1292,7 @@ export function extractJsxComponents(
       ts,
       fs,
       label,
+      root,
       title: titles?.get(label),
     })
     diagnostics.push(...result.diagnostics)

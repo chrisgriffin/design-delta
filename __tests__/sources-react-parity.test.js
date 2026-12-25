@@ -58,6 +58,7 @@ const COMPILER_CASES = [
     code: "typescript-error",
     label: "a compiler that throws",
     ts: {
+      createCompilerHost: () => ({}),
       createProgram() {
         throw new Error("boom")
       },
@@ -75,6 +76,7 @@ const COMPILER_CASES = [
       ScriptTarget: { ES2022: 9 },
       ModuleKind: { CommonJS: 1 },
       ModuleResolutionKind: { Node10: 2 },
+      createCompilerHost: () => ({}),
       createProgram: () => ({ getSourceFile: () => undefined }),
     },
   },
