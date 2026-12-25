@@ -8,22 +8,36 @@
  * the parsed files are shared between them, the way an editor's language
  * service shares them between projects.
  *
- * Sharing is safe because every program here parses with the same options:
- * the callers' options differ only in how an import RESOLVES (`baseUrl`,
- * `paths`, `noResolve`), which parsing never reads. An option that changes
- * how a file parses or binds (`target`, `jsx`, `strict`) must stay the same
- * for all of them.
- *
  * A file is parsed again when it changed on disk, so a long-lived process
- * (the MCP server) never answers from an old one.
+ * (the MCP server) never answers from an old one. One project's files are
+ * held at a time: another project, another TypeScript install, or options
+ * that parse differently start over.
  */
 
 import { statSync } from "node:fs"
 import { resolve } from "node:path"
 
-// Per TypeScript install, since one install's parsed file means nothing to
-// another: absolute path → {version, sourceFile}.
-const parsedBy = new WeakMap()
+// Options that change how an import resolves, never how a file parses or
+// binds: programs that differ only in these share their files.
+const RESOLUTION_ONLY = new Set([
+  "baseUrl",
+  "paths",
+  "noResolve",
+  "noLib",
+  "types",
+])
+
+// `files`: absolute path → {version, sourceFile}.
+let store = { ts: null, key: null, files: new Map() }
+
+function filesFor(ts, root, options) {
+  const key = JSON.stringify([root, options], (name, value) =>
+    RESOLUTION_ONLY.has(name) ? undefined : value,
+  )
+  if (store.ts !== ts || store.key !== key)
+    store = { ts, key, files: new Map() }
+  return store.files
+}
 
 // What the file on disk is now, or null when there is none. Nanosecond times
 // and the inode, so an edit that keeps the size still reads as one.
@@ -40,28 +54,30 @@ function versionOf(path) {
  *
  * @param {object} ts the loaded `typescript`
  * @param {string} filePath
- * @param {object} options compiler options, see the module docblock for what
- *   may differ between callers
+ * @param {object} options compiler options
+ * @param {string} [root] the project the file belongs to
  * @returns {object} a TypeScript `Program`
  */
-export function createFileProgram(ts, filePath, options) {
-  if (!parsedBy.has(ts)) parsedBy.set(ts, new Map())
-  const parsed = parsedBy.get(ts)
+export function createFileProgram(ts, filePath, options, root) {
+  const files = filesFor(ts, root, options)
   const host = ts.createCompilerHost(options)
 
   host.getSourceFile = (fileName, languageVersionOrOptions) => {
     const path = resolve(fileName)
     const version = versionOf(path)
-    const held = parsed.get(path)
+    const held = files.get(path)
     if (held && held.version === version) return held.sourceFile
     const text = host.readFile(fileName)
-    if (text === undefined) return undefined
+    if (text === undefined) {
+      files.delete(path)
+      return undefined
+    }
     const sourceFile = ts.createSourceFile(
       fileName,
       text,
       languageVersionOrOptions,
     )
-    parsed.set(path, { version, sourceFile })
+    files.set(path, { version, sourceFile })
     return sourceFile
   }
 

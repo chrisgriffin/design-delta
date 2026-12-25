@@ -999,7 +999,7 @@ export function extractComponent(
   let program
   let sourceFile
   try {
-    program = createFileProgram(ts, filePath, compilerOptions(ts, root))
+    program = createFileProgram(ts, filePath, compilerOptions(ts, root), root)
     sourceFile = program.getSourceFile(filePath)
   } catch (err) {
     return {
