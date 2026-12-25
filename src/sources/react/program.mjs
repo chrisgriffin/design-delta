@@ -1,6 +1,6 @@
 /**
- * program.mjs — one parse per source file, shared by the React readers,
- * `extract.mjs` (props) and `jsx.mjs` (structure) (issue #217).
+ * program.mjs — one parse per source file, shared by the React readers:
+ * `extract.mjs` (props), `jsx.mjs` (structure) and `styling.mjs` (issue #217).
  *
  * A census builds one TypeScript program per component, and each program used
  * to parse the component's whole import tree again, type libraries included.
@@ -17,9 +17,10 @@
 import { statSync } from "node:fs"
 import { resolve } from "node:path"
 
-// Options that change how an import resolves, never how a file parses or
+// Options that change which files a program loads, never how one parses or
 // binds: programs that differ only in these share their files.
-const RESOLUTION_ONLY = new Set([
+const LOADING_ONLY = new Set([
+  "allowJs",
   "baseUrl",
   "paths",
   "noResolve",
@@ -32,7 +33,7 @@ let store = { ts: null, key: null, files: new Map() }
 
 function filesFor(ts, root, options) {
   const key = JSON.stringify([root, options], (name, value) =>
-    RESOLUTION_ONLY.has(name) ? undefined : value,
+    LOADING_ONLY.has(name) ? undefined : value,
   )
   if (store.ts !== ts || store.key !== key)
     store = { ts, key, files: new Map() }
@@ -76,10 +77,30 @@ export function createFileProgram(ts, filePath, options, root) {
       fileName,
       text,
       languageVersionOrOptions,
+      true, // parent links, which `styling.mjs` reads
     )
     files.set(path, { version, sourceFile })
     return sourceFile
   }
 
   return ts.createProgram([filePath], options, host)
+}
+
+/**
+ * One file's syntax and nothing it imports, for a reader that needs no types:
+ * no library, no `@types`. The parse is the shared one.
+ *
+ * @param {object} ts the loaded `typescript`
+ * @param {string} filePath
+ * @param {object} options compiler options
+ * @param {string} [root] the project the file belongs to
+ * @returns {object|undefined} a `SourceFile`, or undefined when there is none
+ */
+export function parseFile(ts, filePath, options, root) {
+  return createFileProgram(
+    ts,
+    filePath,
+    { ...options, noResolve: true, noLib: true, types: [] },
+    root,
+  ).getSourceFile(filePath)
 }
