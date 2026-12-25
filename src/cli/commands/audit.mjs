@@ -917,11 +917,11 @@ export async function runAudit(cmdArgv, ctx) {
     }
 
     // The components whose styling none of the above could read (#216).
-    const readable = contractsResult.contracts.filter(({ contract }) =>
+    const scoped = contractsResult.contracts.filter(({ contract }) =>
       inScope(contract?.sources?.code?.path ?? ""),
     )
     const stylingCensus = framework.censusStyling(
-      readable
+      scoped
         .filter(({ contract }) => !contract.sources?.code?.styles)
         .map(({ contract }) => contract.sources?.code?.path)
         .filter(Boolean),
@@ -930,7 +930,7 @@ export async function runAudit(cmdArgv, ctx) {
     stylingUnreadSkipped = stylingCensus.skipped
     if (!stylingUnreadSkipped)
       styleFindings = styleFindings.concat(
-        runUnreadStylingCheck(readable, stylingCensus, config),
+        runUnreadStylingCheck(scoped, stylingCensus, config),
       )
 
     // Design-side bindings (issue #401): needs the design component census
