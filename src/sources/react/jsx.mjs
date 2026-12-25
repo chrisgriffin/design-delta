@@ -1136,12 +1136,12 @@ export function extractJsxComponent(
   // file: no import, no library, no `@types`.
   let sourceFile
   try {
-    sourceFile = createFileProgram(ts, filePath, {
-      ...compilerOptions(ts),
-      noResolve: true,
-      noLib: true,
-      types: [],
-    }).getSourceFile(filePath)
+    sourceFile = createFileProgram(
+      ts,
+      filePath,
+      { ...compilerOptions(ts), noResolve: true, noLib: true, types: [] },
+      root,
+    ).getSourceFile(filePath)
   } catch (err) {
     return failedResult(
       "typescript-error",
@@ -1299,6 +1299,7 @@ export function extractJsxComponents(
       ts,
       fs,
       label,
+      root,
       title: titles?.get(label),
     })
     diagnostics.push(...result.diagnostics)

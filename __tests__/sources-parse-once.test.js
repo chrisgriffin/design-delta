@@ -130,6 +130,26 @@ describe("createFileProgram", () => {
     ).toBeUndefined()
   })
 
+  it("holds one project's files, parsed one way", () => {
+    root = makeTempRoot("dd-parse-once-", { "a.ts": "export const a = 1\n" })
+    const file = join(root, "a.ts")
+    const read = (project, extra) =>
+      createFileProgram(
+        ts,
+        file,
+        { ...options, ...extra },
+        project,
+      ).getSourceFile(file)
+
+    const first = read("one")
+    expect(read("one", { noResolve: true })).toBe(first)
+    expect(read("one", { target: ts.ScriptTarget.ES5 })).not.toBe(first)
+
+    const again = read("one")
+    expect(read("two")).not.toBe(again)
+    expect(read("one")).not.toBe(again)
+  })
+
   it("gives the props census the same answer after the structure census read the file", () => {
     root = makeTempRoot("dd-parse-once-", {
       "types.ts": 'export type Tone = "a" | "b"\n',
