@@ -61,6 +61,7 @@ import { dirname, isAbsolute, join } from "node:path"
 
 import { resolveConventions, resolvePaths } from "../../core/config.mjs"
 import { componentMissMessage, findComponent } from "./find.mjs"
+import { createFileProgram } from "./program.mjs"
 import { collectFilesSorted, toPosixRelative } from "../../core/paths.mjs"
 import { compareStrings } from "../../core/text.mjs"
 
@@ -998,7 +999,7 @@ export function extractComponent(
   let program
   let sourceFile
   try {
-    program = ts.createProgram([filePath], compilerOptions(ts, root))
+    program = createFileProgram(ts, filePath, compilerOptions(ts, root))
     sourceFile = program.getSourceFile(filePath)
   } catch (err) {
     return {
