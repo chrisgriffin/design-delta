@@ -1,0 +1,305 @@
+/**
+ * rendered.mjs — compare each contract's declared styles with what the
+ * rendered page showed (ADR-007).
+ *
+ * The snapshot says, for each element, every style's value and the custom
+ * properties that move it. A style that follows the declared token's custom
+ * property is bound; one that nothing moves is a hardcoded value. "Nothing
+ * moves it" and "the page does not have that token" are different facts, and
+ * the second is never reported as the first.
+ *
+ * Pure: contracts, config and snapshot in, findings out.
+ */
+
+import { resolveConfig } from "../core/config.mjs"
+import { sortFindings } from "../core/findings.mjs"
+import { createEmitter, createRegistry } from "../core/rules.mjs"
+import { PROPERTY_DEFS, resolveContractFinest } from "./styles.mjs"
+import { candidateVarName } from "./tokens.mjs"
+
+const SUBJECT_KEYS = ["element", "property"]
+
+export const RULES = [
+  {
+    id: "styles/rendered-raw-value",
+    surface: "styles",
+    defaultSeverity: "warn",
+    description:
+      "On the rendered page, a style the contract binds to a token is a hardcoded value: changing any of the page's custom properties, the token's included, does not move it. Needs `rendered` in the config and a run of `design-delta observe`.",
+  },
+  {
+    id: "styles/rendered-token-mismatch",
+    surface: "styles",
+    defaultSeverity: "warn",
+    description:
+      "On the rendered page, a style follows other custom properties than the token the contract declares for it.",
+  },
+  {
+    id: "styles/rendered-undeclared-value",
+    surface: "styles",
+    defaultSeverity: "review",
+    description:
+      "On the rendered page, an element sets a hardcoded value for a style its contract does not declare, such as a height of 37px. Zero, `auto`, `none`, percentages, transparent colors, borders that are not drawn, and anything inherited or given by the browser are left out.",
+  },
+  {
+    id: "styles/rendered-unchecked",
+    surface: "styles",
+    defaultSeverity: "review",
+    description:
+      "A component or a declared style named in the config's `rendered` block was not judged, and the message says why: the page or the element could not be read, the code or the config changed since the last `design-delta observe`, the page has no custom property for the token, or the config gives no selector for the element.",
+  },
+]
+
+export const registry = createRegistry(RULES)
+
+const EDGE_SIDES = {
+  blockStart: "top",
+  blockEnd: "bottom",
+  inlineStart: "left",
+  inlineEnd: "right",
+}
+const CORNERS = {
+  startStart: "top-left",
+  startEnd: "top-right",
+  endStart: "bottom-left",
+  endEnd: "bottom-right",
+}
+const SIDES = Object.values(EDGE_SIDES)
+
+const only = property => () => [property]
+const FONT = ["font-family", "font-size", "font-weight", "line-height"]
+
+// Each contract property's slots, as the longhands the page is read in. The
+// contract's logical edges are read left to right, top to bottom.
+const LONGHANDS = {
+  padding: slot => [`padding-${EDGE_SIDES[slot]}`],
+  margin: slot => [`margin-${EDGE_SIDES[slot]}`],
+  inset: slot => [EDGE_SIDES[slot]],
+  borderWidth: slot => [`border-${EDGE_SIDES[slot]}-width`],
+  borderRadius: slot => [`border-${CORNERS[slot]}-radius`],
+  gap: slot => [`${slot}-gap`],
+  "border.width": () => SIDES.map(side => `border-${side}-width`),
+  "border.color": () => SIDES.map(side => `border-${side}-color`),
+  background: only("background-color"),
+  color: only("color"),
+  maxWidth: only("max-width"),
+  font: () => FONT,
+  fontFamily: only("font-family"),
+  fontSize: only("font-size"),
+  fontWeight: only("font-weight"),
+  lineHeight: only("line-height"),
+}
+
+// A border's own styles mean nothing on a side that draws none, and there a
+// color follows the text's.
+const DRAWN_ONLY = new Set(["borderWidth", "border.width", "border.color"])
+
+// Styles no contract property names; a hardcoded one is still worth seeing.
+const UNDECLARABLE = {
+  width: ["width"],
+  minWidth: ["min-width"],
+  height: ["height"],
+  minHeight: ["min-height"],
+  maxHeight: ["max-height"],
+}
+
+// The properties an undeclared value is reported under, one spelling each.
+const REPORTED = [
+  ...PROPERTY_DEFS.filter(
+    ({ key }) => !["border.width", "font"].includes(key),
+  ).map(({ key, finestSlots }) => [key, finestSlots.flatMap(LONGHANDS[key])]),
+  ...Object.entries(UNDECLARABLE),
+]
+
+// A value with no design decision in it: nothing, the browser's own sizing,
+// a share of the parent, or a color nobody sees.
+const NO_DECISION =
+  /^(?:-?0(?:\.0+)?[a-z%]*|auto|none|normal|transparent|-?[\d.]+%|(?:min|max|fit)-content|rgba\(.*, 0\)|[a-z]+\(.*\/ 0\))$/
+
+// The declared value of every slot for the props the page renders: the base,
+// then each variant that matches them, a later one winning slot by slot.
+function declaredSlots(elementStyles, props) {
+  const layers = [
+    elementStyles.base,
+    ...(elementStyles.variants ?? []).filter(({ when }) =>
+      Object.keys(when).every(name => props[name] === when[name]),
+    ),
+  ]
+  const slots = new Map()
+  for (const def of PROPERTY_DEFS)
+    for (const layer of layers) {
+      const raw = def.path.reduce((value, key) => value?.[key], layer)
+      const finest = resolveContractFinest(raw, def.finestSlots, def.fallbacks)
+      for (const slot of def.finestSlots)
+        if (finest[slot]) slots.set(`${def.key} ${slot}`, finest[slot])
+    }
+  return slots
+}
+
+const defaultsOf = props =>
+  Object.fromEntries(
+    Object.entries(props ?? {}).map(([name, prop]) => [name, prop.default]),
+  )
+
+const unique = values => [...new Set(values)]
+
+/**
+ * Judge one declared slot against the longhands that carry it.
+ *
+ * @returns {{outcome: "bound"|"raw"|"mismatch"|"unchecked", detail?: string}}
+ */
+function judgeSlot(cssVar, observed, variables) {
+  if (observed.length === 0)
+    return { outcome: "unchecked", detail: "no border is drawn" }
+  if (observed.some(style => style.follows.includes(cssVar)))
+    return { outcome: "bound" }
+  if (!variables.includes(cssVar))
+    return {
+      outcome: "unchecked",
+      detail: `the page has no custom property "${cssVar}"`,
+    }
+  const followed = unique(observed.flatMap(style => style.follows)).sort()
+  if (followed.length > 0)
+    return { outcome: "mismatch", detail: followed.join(", ") }
+  return {
+    outcome: "raw",
+    detail: unique(observed.map(style => style.value)).join(" "),
+  }
+}
+
+function judgeElement(
+  { emit, id, props, cssVarPrefix },
+  contract,
+  { name, styles: observed },
+  variables,
+) {
+  const styles = new Map(observed.map(style => [style.property, style]))
+  const declared = declaredSlots(contract.styles?.[name] ?? {}, props)
+  const entity = `${id}.${name}`
+  const covered = new Set()
+  let judged = 0
+
+  for (const { key, finestSlots } of PROPERTY_DEFS) {
+    const outcomes = new Map()
+    for (const slot of finestSlots) {
+      const value = declared.get(`${key} ${slot}`)
+      if (!value) continue
+      const longhands = LONGHANDS[key](slot)
+      longhands.forEach(longhand => covered.add(longhand))
+      if (value.kind === "raw") continue // sanctioned by the contract
+      const { outcome, detail } = judgeSlot(
+        candidateVarName(value.tokenId, cssVarPrefix),
+        longhands
+          .map(longhand => styles.get(longhand))
+          .filter(style => style.set || !DRAWN_ONLY.has(key)),
+        variables,
+      )
+      const line = `${outcome}\n${value.tokenId}\n${detail}`
+      if (!outcomes.has(line))
+        outcomes.set(line, { outcome, detail, token: value.tokenId, slots: [] })
+      outcomes.get(line).slots.push(slot)
+    }
+
+    for (const { outcome, detail, token, slots } of outcomes.values()) {
+      if (outcome !== "unchecked") judged += 1
+      if (outcome === "bound") continue
+      const note = finestSlots.length > 1 ? ` [${slots.join(", ")}]` : ""
+      const subject = `"${name}" declares the token "${token}" for "${key}"${note}`
+      const data = { element: name, property: key, slots, token }
+      if (outcome === "raw")
+        emit("styles/rendered-raw-value", {
+          entity,
+          message: `${subject}, but the page shows a hardcoded ${detail}: no custom property moves it`,
+          data: { ...data, value: detail },
+        })
+      else if (outcome === "mismatch")
+        emit("styles/rendered-token-mismatch", {
+          entity,
+          message: `${subject}, but on the page it follows ${detail}`,
+          data: { ...data, follows: detail.split(", ") },
+        })
+      else
+        emit("styles/rendered-unchecked", {
+          entity,
+          message: `${subject}, which was not checked on the page: ${detail}`,
+          data: { ...data, reason: detail },
+        })
+    }
+  }
+
+  for (const [property, longhands] of REPORTED) {
+    const fixed = longhands
+      .filter(longhand => !covered.has(longhand))
+      .map(longhand => styles.get(longhand))
+      .filter(
+        ({ set, follows, value }) =>
+          set && follows.length === 0 && !NO_DECISION.test(value),
+      )
+    if (fixed.length === 0) continue
+    const value = unique(fixed.map(style => style.value)).join(" ")
+    emit("styles/rendered-undeclared-value", {
+      entity,
+      message: `"${name}" shows a hardcoded ${value} for "${property}", which the contract does not declare`,
+      data: { element: name, property, value },
+    })
+  }
+  return judged
+}
+
+/**
+ * @param {Array<{id: string, contract: object}>} contracts
+ * @param {Array<{id: string, reason?: string, variables?: string[], elements?: object[]}>} observations
+ *   one per component the config's `rendered` block names, in config order: a
+ *   `reason` when it was not read, else what the page showed
+ * @param {object} config the project's (unresolved) config, with a `rendered` block
+ * @returns {{findings: object[], judged: Map<string, number>}} `judged` counts
+ *   the declared bindings the page answered, per contract id
+ */
+export function runRenderedCheck(contracts, observations, config) {
+  const {
+    rules: rulesConfig,
+    conventions: { cssVarPrefix },
+  } = resolveConfig(config)
+  const findings = []
+  const judged = new Map()
+  const emit = createEmitter(findings, {
+    rulesConfig,
+    registry,
+    subjectKeys: SUBJECT_KEYS,
+    side: "code",
+  })
+  const byId = new Map(contracts.map(({ id, contract }) => [id, contract]))
+
+  for (const { id, reason, variables, elements } of observations) {
+    if (reason) {
+      emit("styles/rendered-unchecked", {
+        entity: id,
+        message: `the rendered styles of "${id}" were not checked: ${reason}`,
+        data: { reason },
+      })
+      continue
+    }
+    const contract = byId.get(id)
+    const props = {
+      ...defaultsOf(contract.props),
+      ...config.rendered.components[id].props,
+    }
+    let count = 0
+    for (const element of elements)
+      count += judgeElement(
+        { emit, id, props, cssVarPrefix },
+        contract,
+        element,
+        variables,
+      )
+    for (const name of Object.keys(contract.styles ?? {}))
+      if (!elements.some(element => element.name === name))
+        emit("styles/rendered-unchecked", {
+          entity: `${id}.${name}`,
+          message: `"${name}" declares styles, which were not checked on the page: the config gives no selector for it`,
+          data: { element: name, reason: "no selector" },
+        })
+    judged.set(id, count)
+  }
+  return { findings: sortFindings(findings), judged }
+}

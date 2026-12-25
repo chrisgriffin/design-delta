@@ -131,6 +131,17 @@ const RULE_OVERRIDES = {
     reason:
       "If the component has a stylesheet, name it in the contract and declare the styles it binds, and they are checked from then on. Accept it if the component is styled another way on purpose.",
   },
+  "styles/rendered-undeclared-value": {
+    recommended: "fix-code",
+    reason:
+      "A hardcoded value the contract says nothing about is usually one that should come from a token. Accept it when no token is meant to exist for it.",
+  },
+  "styles/rendered-unchecked": {
+    options: ["fix-code", "change-contract", "accept", "waive", "track"],
+    recommended: "fix-code",
+    reason:
+      "Nothing is known about this style yet: do what the message says, usually starting the page or running `design-delta observe` again.",
+  },
   "components/unused-component": {
     options: ["accept", "track", "waive", "fix-code"],
     recommended: "accept",

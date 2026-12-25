@@ -31,6 +31,7 @@ import { createRegistry } from "../core/rules.mjs"
 import { RULES as componentRules } from "../modules/components.mjs"
 import { RULES as tokenRules } from "../modules/tokens.mjs"
 import { RULES as styleRules } from "../modules/styles.mjs"
+import { RULES as renderedRules } from "../modules/rendered.mjs"
 import { RULES as anatomyRules } from "../modules/anatomy.mjs"
 import { RULES as lintRules } from "../modules/lint.mjs"
 import { RULES as exemptionRules } from "../core/exemptions.mjs"
@@ -49,6 +50,7 @@ export function buildFullRuleRegistry() {
     ...componentRules,
     ...tokenRules,
     ...styleRules,
+    ...renderedRules,
     ...anatomyRules,
     ...lintRules,
     ...exemptionRules,

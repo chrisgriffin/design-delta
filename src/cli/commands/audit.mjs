@@ -203,6 +203,12 @@ import {
   runTokensCheck,
 } from "../../modules/tokens.mjs"
 import {
+  RULES as renderedRules,
+  registry as renderedRegistry,
+  runRenderedCheck,
+} from "../../modules/rendered.mjs"
+import { readObservations } from "../rendered-pages.mjs"
+import {
   RULES as styleRules,
   registry as styleRegistry,
   runStylesCheck,
@@ -302,6 +308,8 @@ const STAGED_SKIPPED_RULES = [
   "coverage/design-missing",
   "tokens/design-value-untracked",
 ]
+const STAGED_RENDERED_REASON =
+  "not compared under --staged: the saved pages show the code before this change"
 const STAGED_SKIP_REASON =
   "requires full-codebase visibility, incompatible with --staged"
 
@@ -884,6 +892,12 @@ export async function runAudit(cmdArgv, ctx) {
   // Contract bindings compared with a stylesheet: at zero, nothing was graded
   // however many declarations the stylesheets hold (#216).
   let styleBindingsCount = 0
+  // What the rendered pages showed (ADR-007), when the config names any.
+  const readsPages = Boolean(config.rendered) && scopes.styles
+  let renderedSkipped =
+    readsPages && stagedScope ? STAGED_RENDERED_REASON : null
+  let renderedCounts = {}
+  let judgedOnPage = new Map()
 
   if (scopes.styles) {
     // Every loaded contract's own declared style file, deduplicated — a
@@ -920,9 +934,30 @@ export async function runAudit(cmdArgv, ctx) {
       ],
     }
 
+    if (readsPages && !stagedScope) {
+      const { skipped: unread, observations } = readObservations(config, {
+        root,
+        snapshotDir,
+        contracts: contractsResult.contracts,
+      })
+      const { findings: renderedFindings, judged } = runRenderedCheck(
+        contractsResult.contracts,
+        observations,
+        config,
+      )
+      styleFindings = styleFindings.concat(renderedFindings)
+      renderedSkipped = unread
+      judgedOnPage = judged
+      renderedCounts = {
+        renderedComponents: judged.size,
+        renderedBindings: [...judged.values()].reduce((sum, n) => sum + n, 0),
+      }
+    }
+
     // The components whose styling none of the above could read (#216).
-    const scoped = contractsResult.contracts.filter(({ contract }) =>
-      inScope(contract?.sources?.code?.path ?? ""),
+    const scoped = contractsResult.contracts.filter(
+      ({ id, contract }) =>
+        inScope(contract?.sources?.code?.path ?? "") && !judgedOnPage.get(id),
     )
     const stylingCensus = framework.censusStyling(
       isDisabled("styles/styling-unread", resolvedConfig.rules, styleRegistry)
@@ -1065,6 +1100,7 @@ export async function runAudit(cmdArgv, ctx) {
   )
   collectRules(scopes.tokens && tokenCensus.ok, tokenRules, tokenRegistry)
   collectRules(scopes.styles, styleRules, styleRegistry)
+  collectRules(readsPages && !stagedScope, renderedRules, renderedRegistry)
   collectRules(
     scopes.anatomy && !jsxCensus.skipped,
     anatomyRules,
@@ -1129,6 +1165,7 @@ export async function runAudit(cmdArgv, ctx) {
     ...(stylingUnreadSkipped
       ? { "styles/styling-unread": stylingUnreadSkipped }
       : {}),
+    ...(renderedSkipped ? { rendered: renderedSkipped } : {}),
     ...(designTokensReason || designTokenSnapshotMissing
       ? { designTokens: designTokensReason || designTokenSnapshotMissing }
       : {}),
@@ -1222,6 +1259,7 @@ export async function runAudit(cmdArgv, ctx) {
             styleFiles: styleCensus.files.length,
             styleDeclarations: styleDeclarationsCount,
             styleBindings: styleBindingsCount,
+            ...renderedCounts,
           }
         : {}),
       ...(scopes.anatomy

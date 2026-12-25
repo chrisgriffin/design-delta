@@ -831,7 +831,7 @@ function classifyContractLeaf(value) {
   return undefined
 }
 
-function resolveContractFinest(rawValue, finestSlots, fallbacks) {
+export function resolveContractFinest(rawValue, finestSlots, fallbacks) {
   // A SINGLE-SLOT (non-grammar) property's raw value IS the leaf — there is
   // no `{all, block, …}` wrapper to normalize into, and no fallback chain to
   // walk (the "_value" key never appears as an authored contract key).

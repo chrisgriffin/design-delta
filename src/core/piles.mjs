@@ -74,6 +74,8 @@ export const PILE_RULES = {
   "styles/element-unmapped": "review",
   "styles/variant-unmapped": "review",
   "styles/styling-unread": "review",
+  "styles/rendered-undeclared-value": "review",
+  "styles/rendered-unchecked": "review",
   "components/prop-type-unresolved": "review",
   "anatomy/attribute-unresolved": "review",
   "components/unused-component": "review",
