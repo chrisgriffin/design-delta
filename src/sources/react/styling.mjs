@@ -101,9 +101,8 @@ function boundValue(ts, declaration) {
   const call = callback.parent
   if (!ts.isCallExpression(call) || calleeName(ts, call) !== "map")
     return undefined
-  const at = call.arguments.indexOf(callback)
-  if (at > 0) return call.arguments[0]
-  return at === 0 && ts.isPropertyAccessExpression(call.expression)
+  if (call.arguments.indexOf(callback) > 0) return call.arguments[0]
+  return ts.isPropertyAccessExpression(call.expression)
     ? call.expression.expression
     : undefined
 }

@@ -361,6 +361,15 @@ describe("what counts as a component setting its own styling", () => {
       CLASSES,
       { ...className, before: 'import merge from "merge"' },
     ],
+    [
+      "<b className={Size.sm} />",
+      CLASSES,
+      {
+        before:
+          'enum Size { sm = "p-2" }\nexport default class {}\nexport default function () {}',
+      },
+    ],
+    ["<b className={variants.cn(className)} />", CLASSES, className],
     ["<Root />", SCRIPT, { before: "const Root = styled.b`color: red`" }],
     ["<Root />", SCRIPT, { before: "const Root = styled(Link).attrs({})({})" }],
   ])("%s sets %j", (jsx, expected, options = {}) => {
@@ -397,6 +406,13 @@ describe("what counts as a component setting its own styling", () => {
     [
       "<b>{React.Children.map(children, c => cloneElement(c, { className: c.props.className }))}</b>",
       { params: "{ children }", before: 'import React from "react"' },
+    ],
+    ["<b className={map(c => c)} />", className],
+    ["<b className={pick()(className)} />", className],
+    ["<b className={props.fns.cn(className)} />", className],
+    [
+      "<b className={React.useMemo(() => className, [])} />",
+      { ...className, before: 'import React from "react"' },
     ],
     // A pass-through export binds by the name it is exported under.
     [
