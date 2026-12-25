@@ -1,6 +1,6 @@
 /**
- * program.mjs — one parse per source file, shared by every reader in this
- * directory (issue #217).
+ * program.mjs — one parse per source file, shared by the React readers,
+ * `extract.mjs` (props) and `jsx.mjs` (structure) (issue #217).
  *
  * A census builds one TypeScript program per component, and each program used
  * to parse the component's whole import tree again, type libraries included.
