@@ -15,10 +15,10 @@ The health score gives full marks for anything it did not check. A project with 
 
 1. A pillar with nothing to grade is `null` in `healthScorePillars` and reads "not checked" in text.
 2. The total is the graded pillars' points as a share of the points they could earn, out of 100.
-3. There is no total when no style declaration was read: Value Discipline is 60 of the 100 points. No contract is one case of it, with its own reason.
+3. There is no total when no declared style was compared with a stylesheet: Value Discipline is 60 of the 100 points. No contract is one case of it, with its own reason.
 4. `healthScoreReason` in `verify --json` says why there is no score, and is `null` when there is one.
 5. `--fail-below` fails a run with no score.
-6. `styles/styling-unread` (`review`) reports a contract that names no stylesheet while its code file sets class names, inline styles or styles written in script, or while the contract declares `styles`.
+6. `styles/styling-unread` (`review`) reports a contract that names no stylesheet while its code file sets class names, inline styles or styles written in script, imports a stylesheet, or while the contract declares `styles`; and a contract that names a stylesheet and declares no `styles`.
 7. A value the caller passes through (`className={className}`) is not the component's own styling.
 
 ## Success criteria

@@ -881,6 +881,9 @@ export async function runAudit(cmdArgv, ctx) {
   // `styles/raw-value` findings against: how many declarations this run
   // actually looked at, not how many FILES.
   let styleDeclarationsCount = 0
+  // Contract bindings compared with a stylesheet: at zero, nothing was graded
+  // however many declarations the stylesheets hold (#216).
+  let styleBindingsCount = 0
 
   if (scopes.styles) {
     // Every loaded contract's own declared style file, deduplicated — a
@@ -902,6 +905,7 @@ export async function runAudit(cmdArgv, ctx) {
       contractsResult.contracts,
       styleCensus,
       config,
+      { onCompared: () => (styleBindingsCount += 1) },
     )
     styleCensus = {
       ...styleCensus,
@@ -921,10 +925,12 @@ export async function runAudit(cmdArgv, ctx) {
       inScope(contract?.sources?.code?.path ?? ""),
     )
     const stylingCensus = framework.censusStyling(
-      scoped
-        .filter(({ contract }) => !contract.sources?.code?.styles)
-        .map(({ contract }) => contract.sources?.code?.path)
-        .filter(Boolean),
+      isDisabled("styles/styling-unread", resolvedConfig.rules, styleRegistry)
+        ? []
+        : scoped
+            .filter(({ contract }) => !contract.sources?.code?.styles)
+            .map(({ contract }) => contract.sources?.code?.path)
+            .filter(Boolean),
       { root },
     )
     stylingUnreadSkipped = stylingCensus.skipped
@@ -1215,6 +1221,7 @@ export async function runAudit(cmdArgv, ctx) {
         ? {
             styleFiles: styleCensus.files.length,
             styleDeclarations: styleDeclarationsCount,
+            styleBindings: styleBindingsCount,
           }
         : {}),
       ...(scopes.anatomy

@@ -17,9 +17,9 @@
  * includes `lint/*`) before it does anything else, and both `verify` and
  * `report` only reach this after that audit run already succeeded. So a
  * `lint` run here failing to produce parseable JSON is not a config problem —
- * it is not a second failure path the caller has to handle. The Consistency
- * pillar, which only lint feeds, is then scored as not checked (issue #216),
- * never as clean.
+ * it is not a second failure path the caller has to handle. No lint rule was
+ * evaluated then, so the Consistency pillar, which only lint feeds, is left
+ * ungraded (issue #216), never scored as clean.
  */
 
 import { runLint } from "./commands/lint.mjs"
@@ -60,6 +60,9 @@ export async function gatherHealthScore(auditResult, { io, globalOpts, bus }) {
   return computeHealthScore({
     findings: [...(auditResult.findings || []), ...(lint?.findings ?? [])],
     counts: auditResult.counts || {},
-    linted: lint !== null,
+    evaluatedRules: [
+      ...(auditResult.evaluatedRules || []),
+      ...(lint?.evaluatedRules ?? []),
+    ],
   })
 }

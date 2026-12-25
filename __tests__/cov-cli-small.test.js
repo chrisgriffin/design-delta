@@ -116,7 +116,7 @@ describe("gatherHealthScore over an audit payload with no findings or counts", (
           consistency: null,
           criticalIssues: null,
         },
-        reason: "no style declaration was read",
+        reason: "no style was compared with a contract",
       })
     } finally {
       project.cleanup()

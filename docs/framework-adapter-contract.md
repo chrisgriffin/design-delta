@@ -254,7 +254,8 @@ stated reason.
 
 Feeds `modules/styles.mjs`'s unread-styling check, which reports a component
 whose styling no stylesheet comparison covers. `censusStyling(files, { root })`
-returns one entry per file that sets styling of its own:
+returns one entry per file that sets styling of its own or imports a
+stylesheet:
 
 ```
 { skipped: string|null, files: [{file, styling: string[], stylesheets: string[]}] }
@@ -263,8 +264,9 @@ returns one entry per file that sets styling of its own:
 - `styling` — how, in plain words a finding prints: `class names`,
   `inline styles`, `styles written in script`.
 - `stylesheets` — the stylesheets the file imports, as written.
-- A value the caller passes through is not the component's own styling, so a
-  file that only forwards one has no entry.
+- A value the caller passes through is not the component's own styling, so
+  forwarding one adds nothing to `styling`. Tell the two apart by where a name
+  is bound, not by how it is spelled.
 - `skipped` says why nothing was read when the parser is missing.
 
 ## Rules that apply beyond the shapes themselves

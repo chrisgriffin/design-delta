@@ -28,7 +28,8 @@ const TOKENS = { color: { $type: "color", ink: { $value: "#111111" } } }
 
 let root
 afterEach(() => {
-  removeTempRoot(root)
+  if (root) removeTempRoot(root)
+  root = undefined
 })
 
 const project = (files, config = {}) => {
@@ -77,7 +78,7 @@ describe("a run with nothing to score has no score", () => {
     const { code, stdout } = await run("verify")
     expect(code).toBe(0)
     expect(stdout).toContain(
-      "health score: none (no style declaration was read)",
+      "health score: none (no style was compared with a contract)",
     )
     const { findings } = await json("audit", "--styles")
     expect(findings).toEqual([
@@ -121,10 +122,15 @@ describe("a run with nothing to score has no score", () => {
         "<b className={s.root} />",
         'import s from "./tag.module.css"\n',
       ),
-      "components/tag.module.css": ".root { color: red }\n",
-      "components/tag.contract.json": contract("tag", {
-        styles: "components/tag.module.css",
-      }),
+      "components/tag.module.css": ".root { color: var(--color-ink) }\n",
+      "components/tag.contract.json": contract(
+        "tag",
+        { styles: "components/tag.module.css" },
+        {
+          anatomy: { root: { type: "container", element: "b" } },
+          styles: { root: { base: { color: { token: "color.ink" } } } },
+        },
+      ),
     })
     const { stdout } = await run("verify")
     expect(stdout).toContain(
@@ -154,19 +160,55 @@ describe("which components are reported", () => {
       },
     )
     expect(declared.message).toBe(
-      'the styling of "a" was not checked: its contract names no stylesheet, but the contract declares styles',
+      'the styling of "a" was not checked: its contract declares styles but names no stylesheet',
     )
     expect(both.message).toBe(
-      'the styling of "b" was not checked: its contract names no stylesheet, but the code sets class names and inline styles and the contract declares styles; the code imports ./b.module.css',
+      'the styling of "b" was not checked: its contract names no stylesheet, but the code sets class names and inline styles and imports ./b.module.css',
     )
   })
 
-  it("checks nothing for a contract that names no code", () => {
+  it("checks nothing for a contract that names no code yet", () => {
+    const styles = { root: { base: { color: { token: "color.ink" } } } }
     expect(
-      runUnreadStylingCheck([{ id: "a", contract: { id: "a" } }], {
-        files: [],
-      }),
+      runUnreadStylingCheck(
+        [
+          { id: "a", contract: { id: "a" } },
+          { id: "b", contract: { id: "b", styles } },
+        ],
+        { files: [] },
+      ),
     ).toEqual([])
+  })
+
+  it("reports a stylesheet whose contract declares no styles to compare", async () => {
+    project({
+      "components/tag.tsx": component("Tag", '<b data-slot="tag" />'),
+      "components/tag.css": ".root { color: #ff0000; padding: 37px }\n",
+      "components/tag.contract.json": contract("tag", {
+        styles: "components/tag.css",
+      }),
+    })
+    const { counts, findings } = await json("audit", "--styles")
+    expect(counts).toMatchObject({ styleDeclarations: 2, styleBindings: 0 })
+    expect(findings.map(f => f.message)).toEqual([
+      'the styling of "tag" was not checked: its contract names "components/tag.css" but declares no styles to compare',
+    ])
+    expect((await json("verify")).healthScore).toBeNull()
+  })
+
+  it("reports a stylesheet the code imports and the contract does not name", async () => {
+    project({
+      "components/tag.tsx": component(
+        "Tag",
+        '<b data-slot="tag" />',
+        'import "./tag.css"\n',
+      ),
+      "components/tag.contract.json": contract("tag"),
+    })
+    const { findings } = await json("audit", "--styles")
+    expect(findings.map(f => f.message)).toEqual([
+      'the styling of "tag" was not checked: its contract names no stylesheet, but the code imports ./tag.css',
+    ])
   })
 
   it("states a skip without typescript, and calls no exemption on the rule stale", async () => {
@@ -200,92 +242,165 @@ describe("which components are reported", () => {
     expect(payload.skipped[RULE]).toContain("typescript 4.0.0")
     expect(payload.evaluatedRules).not.toContain(RULE)
     expect(payload.findings).toEqual([])
+
+    // Off, or with nothing to read, the check asks for no parser.
+    project(
+      {
+        "node_modules/typescript/package.json": {
+          name: "typescript",
+          version: "4.0.0",
+          main: "index.js",
+        },
+        "node_modules/typescript/index.js": 'module.exports.version = "4.0.0"',
+        "components/tag.contract.json": contract("tag"),
+      },
+      { rules: { [RULE]: "off" } },
+    )
+    expect((await json("audit", "--styles")).skipped?.[RULE]).toBeUndefined()
   })
 })
 
 describe("what counts as a component setting its own styling", () => {
-  const stylingOf = source => {
+  const IMPORTS =
+    'import s from "s"\nimport { cn, variants } from "lib"\nimport * as utils from "utils"\n'
+  const read = source => {
     root = makeTempRoot("dd-unchecked-", { "a.tsx": source })
     return censusStyling(["a.tsx", "missing.tsx"], { root }).files
   }
+  const styling = (jsx, { params = "props", body = "", before = "" } = {}) =>
+    read(
+      `${IMPORTS}${before}\nexport function A(${params}) { ${body}\nreturn ${jsx} }\n`,
+    )[0]?.styling ?? []
+
+  const CLASSES = ["class names"]
+  const INLINE = ["inline styles"]
+  const SCRIPT = ["styles written in script"]
+  const className = {
+    params: "{ className, style, active, size, wrapperClass }",
+  }
 
   it.each([
-    ['<b className="p-4" />', ["class names"]],
-    ["<b className={`p-4`} />", ["class names"]],
-    ['<b className={cn("p-4", className)} />', ["class names"]],
-    ["<b className={cn(variants({ size }), className)} />", ["class names"]],
-    ["<b className={active ? s.on : undefined} />", ["class names"]],
-    ['<b className={className || "p-4"} />', ["class names"]],
-    ["<b className={`p-4 ${className}`} />", ["class names"]],
-    ["<b className={`${s.root}`} />", ["class names"]],
-    ["<b className={variants()} />", ["class names"]],
-    ["<b className={(s.root as string)!} />", ["class names"]],
-    ['<Inner contentClassName="p-4" />', ["class names"]],
-    ['<Inner {...merge({ className: "p-4" })} />', ["class names"]],
-    ["<b style={{ height: 37 }} />", ["inline styles"]],
-    ["<b style={{ ...style, height: 37 }} />", ["inline styles"]],
-    ["<b css={{ height: 37 }} />", ["styles written in script"]],
+    ['<b className="p-4" />', CLASSES],
+    ["<b className={`p-4`} />", CLASSES],
+    ['<b className={cn("p-4", className)} />', CLASSES, className],
+    ["<b className={cn(variants({ size }), className)} />", CLASSES, className],
+    ["<b className={variants({})} />", CLASSES],
+    ["<b className={variants()} />", CLASSES],
+    ["<b className={variants(size)} />", CLASSES, className],
+    ["<b className={active ? s.on : undefined} />", CLASSES, className],
+    ["<b className={s[size]} />", CLASSES, className],
+    ['<b className={className || "p-4"} />', CLASSES, className],
+    ["<b className={`p-4 ${className}`} />", CLASSES, className],
+    ["<b className={`${s.root}`} />", CLASSES],
+    ["<b className={(s.root as string)!} />", CLASSES],
+    ['<b className={["p-4", className].join(" ")} />', CLASSES, className],
     [
-      '<b className="p-4" style={{ height: 37 }} />',
-      ["class names", "inline styles"],
+      '<b className={["p-4", className].filter(Boolean).join(" ")} />',
+      CLASSES,
+      className,
     ],
-  ])("%s", (jsx, styling) => {
-    expect(stylingOf(component("A", jsx))).toEqual([
-      { file: "a.tsx", styling, stylesheets: [] },
-    ])
+    ['<b className={"p-4 ".concat(className)} />', CLASSES, className],
+    ['<Inner contentClassName="p-4" />', CLASSES],
+    ['<Inner {...merge({ className: "p-4" })} />', CLASSES],
+    ["<b style={{ height: 37 }} />", INLINE],
+    ["<b style={{ ...style, height: 37 }} />", INLINE, className],
+    ["<b css={{ height: 37 }} />", SCRIPT],
+    ["<b {...stylex.props(s.root)} />", SCRIPT],
+    ['cloneElement(<b />, { style: { color: "red" } })', INLINE],
+    ['React.createElement("b", { style: { color: "red" } })', INLINE],
+    ['<b className="p-4" style={{ height: 37 }} />', [...CLASSES, ...INLINE]],
+    // A name the file gives a value to, wherever it is bound.
+    [
+      "<b className={className} />",
+      CLASSES,
+      { params: '{ className = "p-4" }' },
+    ],
+    ["<b className={x} />", CLASSES, { body: 'const x = cn("p-4")' }],
+    ["<b className={x} />", CLASSES, { body: 'let x; if (props.a) x = "p-4"' }],
+    ["<b className={x} />", CLASSES, { body: 'let x = ""; x += "p-4"' }],
+    ["<b className={x} />", CLASSES, { body: "const { x } = s" }],
+    ["<b className={x} />", CLASSES, { body: "const [, x] = useState(s.a)" }],
+    [
+      "<b className={x} />",
+      CLASSES,
+      { body: 'const x = useMemo(() => { return cn("p-4") }, [])' },
+    ],
+    [
+      "<Inner {...{ className }} />",
+      CLASSES,
+      { body: "const className = s.a" },
+    ],
+    [
+      "<b className={own()} />",
+      CLASSES,
+      { before: 'function own() { return "p" }' },
+    ],
+    [
+      "<b>{LIST.map(i => <i className={i.c} />)}</b>",
+      CLASSES,
+      { before: "const LIST = [s]" },
+    ],
+    ["<b />", CLASSES, { body: "for (const c of [s.a]) <i className={c} />" }],
+    ["<Root />", SCRIPT, { before: "const Root = styled.b`color: red`" }],
+    ["<Root />", SCRIPT, { before: "const Root = styled(Link).attrs({})({})" }],
+  ])("%s sets %j", (jsx, expected, options = {}) => {
+    expect(styling(jsx, options)).toEqual(expected)
   })
 
   it.each([
-    "<b />",
-    '<b className="" />',
-    "<b className />",
-    "<b className={className} />",
-    "<b className={props.className} />",
-    "<b className={cn(className)} style={style} />",
-    "<b className={`${className}`} />",
-    "<b className={null} />",
-    "<b className={undefined} />",
-    "<b className={active && className} />",
-    "<b style={{ ...style }} />",
-    "<b title={title} />",
-    "<Inner {...merge({ className })} {...merge({ className: className })} />",
-  ])("%s is only what the caller passed, or nothing", jsx => {
-    expect(stylingOf(component("A", jsx))).toEqual([])
+    ["<b />"],
+    ['<b className="" />'],
+    ["<b className />"],
+    ["<b className={null} />"],
+    ["<b className={undefined} />"],
+    ["<b className={props.className} />"],
+    ["<b title={s.title} />"],
+    ["<b className={className} />", className],
+    ["<b className={wrapperClass} />", className],
+    ["<b className={cn(className)} style={style} />", className],
+    ["<b className={utils.cn(className)} />", className],
+    ["<b className={cn([className])} />", className],
+    ["<b className={className?.trim()} />", className],
+    ["<b className={active && className} />", className],
+    ["<b className={`${className}`} />", className],
+    ["<b style={{ ...style }} />", className],
+    ["<Inner {...merge({ className })} />", className],
+    ["<b className={x} />", { body: "const x = props.className" }],
+    ["<b className={x} />", { body: "const { className: x } = props" }],
+    ["<b className={x} />", { body: "let x = props.className; x = cn(x)" }],
+    ["<b>{props.items.map(i => <i className={i.c} />)}</b>"],
+    ["<b>{format(1, { style: 'percent' })}</b>"],
+    ["cloneElement(<b />, { [key]: 1 })"],
+    ["<b>{format(1, { 'a-b': 1 })}</b>"],
+    // Another component's own class, under the same name.
+    [
+      "<b className={className} />",
+      {
+        ...className,
+        before: "const B = () => { const className = s.a; return className }",
+      },
+    ],
+  ])("%s is only what the caller passed, or nothing", (jsx, options = {}) => {
+    expect(styling(jsx, options)).toEqual([])
   })
 
-  it("follows a name the file computes, and one it styles in script", () => {
+  it("carries the stylesheets the file imports", () => {
     expect(
-      stylingOf(
-        component(
-          "A",
-          "<Root className={className} />",
-          'const Root = styled.b`color: red`\nconst Two = styled(Root).attrs({})({})\nconst className = cn("p-4")\n',
-        ),
+      read(
+        'import React from "react"\nimport s from "./a.module.scss"\nimport "./b.css"\nexport const A = () => <b className={s.root} />\n',
       ),
     ).toEqual([
       {
         file: "a.tsx",
-        styling: ["class names", "styles written in script"],
-        stylesheets: [],
+        styling: CLASSES,
+        stylesheets: ["./a.module.scss", "./b.css"],
       },
     ])
   })
 
-  it("carries the stylesheets the file imports", () => {
-    const source = component(
-      "A",
-      "<b className={s.root} />",
-      'import React from "react"\nimport s from "./a.module.scss"\nimport "./b.css"\n',
-    )
-    expect(stylingOf(source)[0].stylesheets).toEqual([
-      "./a.module.scss",
-      "./b.css",
-    ])
-  })
-
   it("reads neither an indirect tag nor a computed callee as script styling", () => {
-    expect(
-      stylingOf(component("A", "<b />", "const x = (0, f)`a`\nf()()\n")),
-    ).toEqual([])
+    expect(styling("<b />", { before: "const x = (0, f)`a`\nf()()" })).toEqual(
+      [],
+    )
   })
 })

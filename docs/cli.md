@@ -291,6 +291,8 @@ an unreadable `--config` target, or an unknown rule id in `rules`/`exemptions`.
                                // declarations censused in contracted style
                                // files, the "style bindings" denominator the
                                // health score normalizes against
+    styleBindings?: number,    // present when --styles ran — declared bindings
+                               // compared with a stylesheet
     anatomyComponents?: number, // present when --anatomy ran
     tokenParity?: {           // present when the design token census ran
       matched: number, mismatched: number, ambiguous: number,
@@ -312,7 +314,8 @@ an unreadable `--config` target, or an unknown rule id in `rules`/`exemptions`.
     design?: string,          // the design-components.json side
     designTokens?: string,    // the design-tokens.json side
     designAnatomy?: string,   // anatomy's design half: no layer tree, or --staged
-    [ruleId: string]: string, // a rule skipped by --staged, keyed by its id
+    [ruleId: string]: string, // a rule that did not run, keyed by its id:
+                              // skipped by --staged, or its parser is missing
   },
 }
 ```
@@ -405,7 +408,7 @@ project that never asks for a score gate never gets one, the same "editing a
 config must never silently turn an informational run into a red pipeline"
 rule `audit` itself follows. A run with [no
 score](./report-structure.md#health-score), because no contract was loaded or
-no style was read, fails it at any number.
+no style was compared, fails it at any number.
 
 **Not available under `--staged`.** The score's Token Health denominator and
 Consistency pillar are always project-wide, never staged-scoped, so a

@@ -27,11 +27,11 @@
  * the same drift scores the same — the whole point of a health score meant to
  * be compared release over release as a project grows.
  *
- * A PILLAR THAT GRADED NOTHING IS `null`, NEVER FULL MARKS (issue #216). A zero
- * denominator means the surface never ran or censused nothing, and full marks
- * for it made an unread project score 100. The total covers only the pillars
+ * A PILLAR THAT GRADED NOTHING IS `null`, NEVER FULL MARKS (issue #216). Its
+ * rules did not run or are off, or it had nothing to compare; full marks for
+ * that made an unread project score 100. The total covers only the pillars
  * that were graded: their points, as a share of the points they could earn.
- * With no style declaration read there is no total at all, since Value
+ * With no declared style compared there is no total at all, since Value
  * Discipline is 60 of the 100 points and the rest cannot stand in for it.
  *
  * Pure: findings + counts in, numbers out. No fs, no network, no knowledge of
@@ -84,14 +84,6 @@ function pillarScore(maxPoints, numerator, denominator) {
   return Math.round(maxPoints * (1 - density))
 }
 
-// Why a run has no score, or null when it has one.
-function noScoreReason(pillars, counts) {
-  if (pillars.valueDiscipline !== null) return null
-  return counts.contracts === 0
-    ? "no contract loaded"
-    : "no style declaration was read"
-}
-
 function countMatching(findings, ruleIds) {
   return findings.filter(f => ruleIds.has(f.ruleId)).length
 }
@@ -104,10 +96,11 @@ function countMatching(findings, ruleIds) {
  *   here is matched by exact `ruleId`, so mixing the two lists is safe).
  * @param {object} input.counts `audit`'s own `counts` object: `tokens`,
  *   `components`, `styleFiles`, `styleDeclarations`, `anatomyComponents` are
- *   the census sizes this function reads, and `contracts` words the reason;
- *   anything else is ignored.
- * @param {boolean} [input.linted] false when the lint run could not be read,
- *   which leaves Consistency ungraded.
+ *   the census sizes this function reads, `styleBindings` says whether any
+ *   declared style was compared, and `contracts` words the reason; anything
+ *   else is ignored.
+ * @param {string[]} input.evaluatedRules the rules both runs evaluated. A
+ *   pillar none of whose rules is here was not graded.
  * @returns {{total: number|null, pillars: {valueDiscipline: number|null, tokenHealth: number|null, consistency: number|null, criticalIssues: number|null}, reason: string|null}}
  *   `total` is the sum of the graded pillars over the points those pillars
  *   can earn, out of 100, so with all four graded it is their exact sum;
@@ -116,22 +109,30 @@ function countMatching(findings, ruleIds) {
 export function computeHealthScore({
   findings = [],
   counts = {},
-  linted = true,
+  evaluatedRules = [],
 } = {}) {
-  const valueDiscipline = pillarScore(
-    PILLAR_MAX.valueDiscipline,
-    countMatching(findings, VALUE_DISCIPLINE_RULE_IDS),
-    counts.styleDeclarations,
+  const ratePillar = (key, ruleIds, denominator) =>
+    evaluatedRules.some(ruleId => ruleIds.has(ruleId))
+      ? pillarScore(
+          PILLAR_MAX[key],
+          countMatching(findings, ruleIds),
+          denominator,
+        )
+      : null
+  const valueDiscipline = ratePillar(
+    "valueDiscipline",
+    VALUE_DISCIPLINE_RULE_IDS,
+    counts.styleBindings > 0 ? counts.styleDeclarations : 0,
   )
-  const tokenHealth = pillarScore(
-    PILLAR_MAX.tokenHealth,
-    countMatching(findings, TOKEN_HEALTH_RULE_IDS),
+  const tokenHealth = ratePillar(
+    "tokenHealth",
+    TOKEN_HEALTH_RULE_IDS,
     counts.tokens,
   )
-  const consistency = pillarScore(
-    PILLAR_MAX.consistency,
-    countMatching(findings, CONSISTENCY_RULE_IDS),
-    linted ? counts.tokens : 0,
+  const consistency = ratePillar(
+    "consistency",
+    CONSISTENCY_RULE_IDS,
+    counts.tokens,
   )
   // No single census axis is "the" critical-issues surface — an error can
   // come from any of the four `audit` surfaces — so this pillar normalizes
@@ -148,8 +149,15 @@ export function computeHealthScore({
   )
 
   const pillars = { valueDiscipline, tokenHealth, consistency, criticalIssues }
-  const reason = noScoreReason(pillars, counts)
-  if (reason) return { total: null, pillars, reason }
+  if (valueDiscipline === null)
+    return {
+      total: null,
+      pillars,
+      reason:
+        counts.contracts === 0
+          ? "no contract loaded"
+          : "no style was compared with a contract",
+    }
 
   const graded = Object.keys(pillars).filter(key => pillars[key] !== null)
   const sum = of => graded.reduce((points, key) => points + of[key], 0)

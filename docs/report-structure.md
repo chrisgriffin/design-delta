@@ -131,20 +131,21 @@ never a raw count, so a codebase twice the size with proportionally the same
 drift scores the same — the point of a number meant to be compared release
 over release as a project grows.
 
-**Only what was checked is scored.** A pillar with a denominator of zero (the
-surface never ran, or censused nothing) is `null` in `healthScorePillars` and
-reads `not checked` in text. So is Consistency when the `lint` run could not be
-read. The total is the points of the pillars that were graded, as a share of
+**Only what was checked is scored.** A pillar is `null` in
+`healthScorePillars`, and reads `not checked` in text, when none of its rules
+ran (its surface was skipped, or the rules are `off`) or its denominator is
+zero. The total is the points of the pillars that were graded, as a share of
 the points those pillars can earn, out of 100. With all four graded, that is
 exactly the sum of `healthScorePillars`: each is rounded once, never again in
 the total.
 
 **No score without styles.** Value Discipline is 60 of the 100 points, so a run
-that read no style declaration has no score: `healthScore` is `null`, and
-`healthScoreReason` says why (`no contract loaded`, or `no style declaration
-was read`). A component styled with utility classes, inline styles or styles
-written in script has no stylesheet to read, and
-[`styles/styling-unread`](./rules.md) names each one. `verify --fail-below`
+that compared no declared style with a stylesheet (`counts.styleBindings` is 0)
+has no score: `healthScore` is `null`, and `healthScoreReason` says why (`no
+contract loaded`, or `no style was compared with a contract`).
+[`styles/styling-unread`](./rules.md) names each component whose styling was
+not checked: one styled with utility classes, inline styles or styles written
+in script, or one whose contract declares no styles. `verify --fail-below`
 fails when there is no score.
 
 The score is computed from the SAME `exempted`/`rules: "off"`-filtered

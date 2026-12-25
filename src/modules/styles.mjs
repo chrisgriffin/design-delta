@@ -196,7 +196,7 @@ export const RULES = [
     surface: "styles",
     defaultSeverity: "review",
     description:
-      "The component's styling was not checked: its contract names no stylesheet in `sources.code.styles`, while the code sets class names, inline styles or styles written in script, or the contract declares `styles` nothing was compared with. Only a `.css` or `.scss` file the contract names is read. A component that sets no styling of its own, or only passes on what its caller gives it, is not reported.",
+      "The component's styling was not checked. Either its contract names no stylesheet in `sources.code.styles` while the code sets class names, inline styles or styles written in script, or imports a stylesheet; or the contract names a stylesheet and declares no `styles` to compare with it. Only a `.css` or `.scss` file the contract names is read. A component that sets no styling of its own, or only passes on what its caller gives it, is not reported.",
   },
   {
     id: "styles/design-binding-missing",
@@ -1106,7 +1106,7 @@ function processPropertySet(base, declarations, cssVarPrefix, ctx) {
       // undeclared spelling claims it, so `border-width` with neither
       // spelling declared is not reported twice.
       for (const name of cssNames) addressedCssNames.add(name)
-    }
+    } else ctx.onCompared()
     const outcomes = compareProperty(def, rawValue, declarations, cssVarPrefix)
     for (const outcome of outcomes) emitOutcome(outcome, def, ctx)
   }
@@ -1138,9 +1138,10 @@ export function styledNodes(anatomy) {
 }
 
 /**
- * Report every contract whose component's styling this run did not read
- * (issue #216): no stylesheet to compare, and either the code sets styling
- * or the contract declares some. Silence there read as a clean component.
+ * Report every contract whose component's styling this run did not check
+ * (issue #216): its contract names no stylesheet while the code sets or
+ * imports styling, or it names one and declares no styles to compare with
+ * it. Silence there read as a clean component.
  *
  * @param {Array<{id: string, contract: object}>} contracts
  * @param {{files: Array<{file: string, styling: string[], stylesheets: string[]}>}} stylingCensus
@@ -1161,24 +1162,27 @@ export function runUnreadStylingCheck(contracts, stylingCensus, config = {}) {
 
   for (const { id, contract } of sortById(contracts)) {
     const code = contract.sources?.code
-    if (code?.styles) continue
-    const { styling = [], stylesheets = [] } = byFile.get(code?.path) ?? {}
+    if (!code?.path) continue // no component yet, so no styling to check
     const declared = Object.keys(contract.styles ?? {}).length > 0
-    if (styling.length === 0 && !declared) continue
+    const { styling = [], stylesheets = [] } = byFile.get(code.path) ?? {}
+    const report = why =>
+      emit("styles/styling-unread", {
+        entity: id,
+        message: `the styling of "${id}" was not checked: its contract ${why}`,
+        data: { styling, stylesheets, declared },
+      })
 
-    const why = [
-      ...(styling.length > 0 ? [`the code sets ${styling.join(" and ")}`] : []),
-      ...(declared ? ["the contract declares styles"] : []),
+    if (code.styles) {
+      if (!declared)
+        report(`names "${code.styles}" but declares no styles to compare`)
+      continue
+    }
+    const sets = [
+      ...(styling.length > 0 ? [`sets ${styling.join(" and ")}`] : []),
+      ...(stylesheets.length > 0 ? [`imports ${stylesheets.join(", ")}`] : []),
     ].join(" and ")
-    const imported =
-      stylesheets.length > 0
-        ? `; the code imports ${stylesheets.join(", ")}`
-        : ""
-    emit("styles/styling-unread", {
-      entity: id,
-      message: `the styling of "${id}" was not checked: its contract names no stylesheet, but ${why}${imported}`,
-      data: { styling, stylesheets, declared },
-    })
+    if (sets) report(`names no stylesheet, but the code ${sets}`)
+    else if (declared) report("declares styles but names no stylesheet")
   }
   return findings
 }
@@ -1194,9 +1198,16 @@ export function runUnreadStylingCheck(contracts, stylingCensus, config = {}) {
  *   `sources/styles.mjs`'s `censusStyles(...)` result (only `.files` is
  *   read; a caller decides what a failed census means for the run)
  * @param {object} [config] the project's (unresolved) config
+ * @param {{onCompared?: () => void}} [hooks] `onCompared` is called once per
+ *   declared binding compared with a selector the stylesheet has
  * @returns {object[]} findings, in `core/findings.mjs`'s deterministic order
  */
-export function runStylesCheck(contracts, styleCensus, config = {}) {
+export function runStylesCheck(
+  contracts,
+  styleCensus,
+  config = {},
+  { onCompared = () => {} } = {},
+) {
   const {
     rules: rulesConfig,
     conventions: { cssVarPrefix },
@@ -1265,7 +1276,7 @@ export function runStylesCheck(contracts, styleCensus, config = {}) {
         isPlainObject(elementStyles.base) ? elementStyles.base : {},
         baseSelectorEntry.declarations,
         cssVarPrefix,
-        { emit, id, elementName, variantNote: "" },
+        { emit, onCompared, id, elementName, variantNote: "" },
       )
 
       const variants = Array.isArray(elementStyles.variants)
@@ -1307,6 +1318,7 @@ export function runStylesCheck(contracts, styleCensus, config = {}) {
           cssVarPrefix,
           {
             emit,
+            onCompared,
             id,
             elementName,
             variantNote: ` (variant ${describeWhen(variant.when)})`,

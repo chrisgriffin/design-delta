@@ -31,14 +31,14 @@ Each is read from the `verify` step's `verify --json` payload
 with `steps.<id>.outputs.<name>`. They are empty when the `verify` step did not
 run, or printed no result.
 
-| Output           | Value                                                                                                                                            |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `error-count`    | Error-severity findings.                                                                                                                         |
-| `warn-count`     | Warn-severity findings.                                                                                                                          |
-| `review-count`   | Review-severity findings.                                                                                                                        |
-| `exempted-count` | Findings an `exemptions` entry covered.                                                                                                          |
-| `finding-count`  | Every finding, at any severity.                                                                                                                  |
-| `health-score`   | The [health score](./report-structure.md#health-score), 0-100; empty when `verify` has none, as when no contract is loaded or no style was read. |
+| Output           | Value                                                                                                                                                |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `error-count`    | Error-severity findings.                                                                                                                             |
+| `warn-count`     | Warn-severity findings.                                                                                                                              |
+| `review-count`   | Review-severity findings.                                                                                                                            |
+| `exempted-count` | Findings an `exemptions` entry covered.                                                                                                              |
+| `finding-count`  | Every finding, at any severity.                                                                                                                      |
+| `health-score`   | The [health score](./report-structure.md#health-score), 0-100; empty when `verify` has none, as when no contract is loaded or no style was compared. |
 
 ## Job summary
 

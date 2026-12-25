@@ -46,11 +46,13 @@ const AUDIT_RESULT = {
   ],
   counts: {
     styleDeclarations: 4,
+    styleBindings: 4,
     tokens: 3,
     components: 2,
     styleFiles: 2,
     anatomyComponents: 2,
   },
+  evaluatedRules: ["styles/raw-value", "tokens/token-unreferenced"],
 }
 
 function capture() {
