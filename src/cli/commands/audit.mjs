@@ -622,9 +622,19 @@ export async function runAudit(cmdArgv, ctx) {
   const configFiles = (
     Array.isArray(config?.design?.files) ? config.design.files : []
   ).filter(file => typeof file === "string" && file.length > 0)
+  // A tokens-only run loads no contracts above, so this check loads its own:
+  // what gather plans from does not depend on the surfaces in scope.
+  let addressedContracts = null
+  const contractsToAddress = () => {
+    if (addressedContracts === null)
+      addressedContracts = needsContracts
+        ? contractsResult.contracts
+        : loadContracts(config, { root }).contracts
+    return addressedContracts
+  }
   const namesDesignFile = address =>
     configFiles.length > 0 ||
-    contractsResult.contracts.some(({ contract }) => {
+    contractsToAddress().some(({ contract }) => {
       const named = address(contract?.sources?.design)
       return typeof named === "string" && named.length > 0
     })
