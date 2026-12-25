@@ -731,7 +731,7 @@ a declared `anatomy` element (schema-enforced), so with no anatomy there is
 nothing to key a `styles` block off. It reads the component's style file at
 `<component-basename><conventions.stylesSuffix>` (the co-location convention
 this repo's own fixtures use; with a list of suffixes, the first listed whose
-file exists), maps each anatomy element to a selector with
+file reads), maps each anatomy element to a selector with
 the SAME rule `styles/element-unmapped` enforces (`modules/styles.mjs`'s
 `locateElementSelector`/`locateVariantSelector`), and drafts each mapped
 element's `base` and, per declared `enum` prop value, `variants`. An element

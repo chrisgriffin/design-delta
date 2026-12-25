@@ -1560,4 +1560,22 @@ describe("design-delta scaffold — several style suffixes (#223)", () => {
       SUFFIXES,
     )
   })
+  it("passes a first suffix whose path is a directory to read the next", async () => {
+    await withSyntheticProject(
+      customComponents([uncontracted("icon-button", STYLED_ICON_BUTTON_TSX)]),
+      async project => {
+        mkdirSync(
+          join(
+            project.paths.components["icon-button"].dir,
+            "icon-button.module.css",
+          ),
+        )
+        writeStyle(project, ".styles.scss", STYLED_ICON_BUTTON_STYLES)
+        const payload = await scaffoldJson(project, "IconButton")
+        expect(payload.stylesFile).toMatch(/icon-button\.styles\.scss$/)
+        expect(payload.styleElementCount).toBe(1)
+      },
+      SUFFIXES,
+    )
+  })
 })
