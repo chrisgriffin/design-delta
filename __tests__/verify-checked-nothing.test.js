@@ -297,7 +297,9 @@ describe("verify fails when it checked nothing (#130)", () => {
       )
     })
 
-    it("a provider with no design file says to name one, never to gather (#227)", async () => {
+    // The smallest case of issue #227: a provider, `files` as given, one
+    // contract with no `sources.design`.
+    function providerWithFiles(files) {
       empty = mkdtempSync(join(tmpdir(), "design-delta-nofile-"))
       const write = (path, body) => {
         mkdirSync(dirname(join(empty, path)), { recursive: true })
@@ -306,7 +308,7 @@ describe("verify fails when it checked nothing (#130)", () => {
       write(
         "design-delta.json",
         JSON.stringify({
-          design: { provider: "figma", files: [] },
+          design: { provider: "figma", files },
           paths: { componentsDir: "components", contractsDir: "components" },
         }),
       )
@@ -321,8 +323,11 @@ describe("verify fails when it checked nothing (#130)", () => {
           props: {},
         }),
       )
+      return run(runVerify, empty, [], "design-delta.json")
+    }
 
-      const verify = await run(runVerify, empty, [], "design-delta.json")
+    it("a provider with no design file says to name one, never to gather (#227)", async () => {
+      const verify = await providerWithFiles([])
       expect(verify.code).toBe(1)
       expect(verify.stdout).not.toContain("design-delta gather")
       expect(verify.stdout).not.toContain("design-delta ingest")
@@ -333,6 +338,15 @@ describe("verify fails when it checked nothing (#130)", () => {
       expect(verify.stdout).toContain(
         "name one in `design.files` or a contract's `sources.design`, or remove the `design` block",
       )
+    })
+
+    it("a provider with no design file in a contract but one in design.files keeps the gather advice (#227)", async () => {
+      const verify = await providerWithFiles(["FILEKEY"])
+      expect(verify.code).toBe(1)
+      expect(verify.stdout).toContain(
+        "run `design-delta gather` then `design-delta ingest` to write it",
+      )
+      expect(verify.stdout).not.toContain("no design file to gather")
     })
 
     it("stays silent when no provider is configured", async () => {
