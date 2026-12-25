@@ -47,9 +47,12 @@ The details that make this honest:
 - The property is set on the component's **ancestors**, never on the component.
   A component that redeclares a token as its own literal then reads as fixed,
   which it is.
-- Several values are tried, a color, a length, two numbers and a word that is
-  valid nowhere, so a style whose value happens to equal one of them, or that
-  falls back to its initial value, is not missed.
+- Several values are tried, a color, a length, two numbers and a word, so
+  a style whose value happens to equal one of them is not missed. The first is the token's own
+  value with its numbers changed, so a color stored as bare channels works.
+- A value that is valid nowhere is tried first. In `1px solid var(--line)` it
+  voids the width along with the color, so a style that only ever resets does
+  not count as following the token.
 - Values are read as **computed**, not as laid out, so a height that grows with
   its padding does not read as following the padding's token.
 - Transitions and animations are off during the test. A color that takes 150ms
@@ -144,7 +147,8 @@ one viewport.
   reach the browser as custom properties. Tokens compiled away to literals read
   as `rendered-unchecked`.
 - A snapshot can be old. The component's code file is hashed, so an edit there
-  is noticed; an edit to a shared stylesheet is not, until the next `observe`.
+  is noticed, as is one to the stylesheet its contract names; an edit to a
+  shared stylesheet is not, until the next `observe`.
 - A component with both a stylesheet and a page is checked by both. They answer
   different questions and can both report.
 
@@ -152,4 +156,6 @@ one viewport.
 
 Hover, focus and other states; dark mode and other themes; several pages or
 variants per component; shadows and other composite tokens; a typography token
-the page spells as separate properties, which reads as unchecked.
+the page spells as separate properties, which reads as unchecked. The token
+checks still read source text, so a token used only through utility classes
+keeps reading as unreferenced.

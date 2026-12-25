@@ -204,6 +204,14 @@ load, the message says so, names the file and prints its diagnostics, so an
 invalid contract does not read as a missing one. None of these writes a
 report: a typo must not read as a clean component. One id per run.
 
+### Rendered styles (`--styles`)
+
+When the config has a `rendered` block, the `--styles` surface also reads
+`rendered-styles.json`, saved by
+[`observe`](#observe--save-the-rendered-styles-of-each-configured-page), and
+judges each declared binding by what the page showed. A page that was not read
+is named under `skipped.rendered` and by `styles/rendered-unchecked`.
+
 ### `--staged` — audit the change, not the codebase
 
 `--staged` narrows the run to the files `git diff --staged --name-only`
@@ -293,6 +301,10 @@ an unreadable `--config` target, or an unknown rule id in `rules`/`exemptions`.
                                // health score normalizes against
     styleBindings?: number,    // present when --styles ran — declared bindings
                                // compared with a stylesheet
+    renderedComponents?: number, // present when saved pages were read —
+                               // components whose page was read
+    renderedBindings?: number, // present when saved pages were read —
+                               // declared bindings the pages answered
     anatomyComponents?: number, // present when --anatomy ran
     tokenParity?: {           // present when the design token census ran
       matched: number, mismatched: number, ambiguous: number,
@@ -314,6 +326,8 @@ an unreadable `--config` target, or an unknown rule id in `rules`/`exemptions`.
     design?: string,          // the design-components.json side
     designTokens?: string,    // the design-tokens.json side
     designAnatomy?: string,   // anatomy's design half: no layer tree, or --staged
+    rendered?: string,        // the config names pages, and some or all were not
+                              // read; or --staged, which never reads them
     [ruleId: string]: string, // a rule that did not run, keyed by its id:
                               // skipped by --staged, or its parser is missing
   },
@@ -375,9 +389,11 @@ check compares against, regardless of `--fail-on`.
 checked and why, when no contract loaded (a wrong `--config` folder or
 `paths.contractsDir`, an empty checkout), or when a surface the project is
 configured for was skipped: components or anatomy (no `typescript` the
-engine can use, which includes a major outside the peer range), or the
+engine can use, which includes a major outside the peer range), the
 design side (a `design.provider` is set and its `design-components.json` or
-`design-tokens.json` is missing or invalid). `--allow-skipped` reports those
+`design-tokens.json` is missing or invalid), or the rendered pages (the config
+has a `rendered` block and `rendered-styles.json` is missing, invalid, or says
+a page could not be read; not under `--staged`). `--allow-skipped` reports those
 as `SKIP` lines instead and lets the run pass on its findings. Every other
 diagnostic (a missing tokens file, a stylesheet that would not parse) is
 reported and does not fail the run.
@@ -1495,6 +1511,68 @@ or when the assembled snapshot fails its own schema.
   snapshotPath: string,          // design-components.json
   counts: { components: number, filesIngested: number, skipped: number },
   skipped: [{ file: string, reason: string }],
+}
+```
+
+## `observe` — save the rendered styles of each configured page
+
+```
+design-delta observe [--base-url <url>] [--config <path>] [--json]
+```
+
+Opens each page the config's `rendered` block names in a headless browser and
+finds which CSS custom properties move which of the component's styles
+([ADR-007](./adr/ADR-007-rendered-styles.md)). It saves that as
+`rendered-styles.json` under `paths.snapshotDir`, and `audit`, `verify` and
+`report` compare the file with the contracts. They never open a browser. This
+is how utility classes, CSS-in-JS and preprocessor output are checked.
+
+```json
+"rendered": {
+  "baseUrl": "http://localhost:3000",
+  "components": {
+    "button": {
+      "url": "/examples/button",
+      "elements": { "root": "[data-slot=button]" },
+      "props": { "variant": "outline" }
+    }
+  }
+}
+```
+
+- **The key** is a contract's id. `elements` gives a CSS selector per anatomy
+  element, and the first match is read; `root` is required.
+- **`props`** are the ones the page renders where they differ from the
+  contract's defaults. They pick which `styles` variants apply.
+- **`--base-url`** replaces `rendered.baseUrl` for one run, such as a preview
+  deployment.
+- **It starts nothing.** The pages have to be up already.
+- **It needs `playwright-core`** (or `playwright`), an optional peer resolved
+  from the project first. It opens Playwright's own Chromium, or the Chrome on
+  the machine when there is none. No window is shown.
+
+Each token has to reach the page as a custom property. A page without the
+declared token's property reads as `styles/rendered-unchecked`, never as a
+hardcoded value. Only resting styles are read, at 1280 by 800 in the browser's
+default color scheme.
+
+`audit` reports a component as unchecked when its code file, its stylesheet, its
+URL or its selectors changed since it was observed. An edit to a shared
+stylesheet is not noticed until the next `observe`.
+
+**Exit codes:** `0` when every named component was read. `1` when any was not:
+the file is still written, with the reason in place of its styles. Also `1` on a
+flag error, an unreadable config, a config with no `rendered` block, or no
+browser or driver to open pages with, which leave the last file as it was.
+
+**`--json` payload:**
+
+```
+{
+  command: "observe",
+  snapshotPath: string,
+  counts: { components: number, read: number },
+  failures: [{ id: string, reason: string }],
 }
 ```
 

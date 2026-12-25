@@ -582,6 +582,10 @@ bare value, each with its own precedence order, most-specific-wins:
   (`startStart`/`startEnd`/`endStart`/`endEnd`).
 - **Gap axes** (`gap`): `all` < `row`/`column`.
 
+A component with no stylesheet to name, such as one styled with utility
+classes, declares the same `styles`. They are checked on the page that renders
+it, by [`observe`](./cli.md#observe--save-the-rendered-styles-of-each-configured-page).
+
 ## `sources`
 
 ```json

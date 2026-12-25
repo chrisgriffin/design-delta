@@ -54,7 +54,9 @@ What each step of the chain checks:
 - The two reference generators with `--check` — the generated docs match
   their sources; re-run either without `--check` to regenerate.
 
-Nothing needs a build, a browser or a registry token first.
+Nothing needs a build or a registry token first. One suite,
+`rendered-styles.test.js`, opens a headless Chrome: the one already installed,
+as on a CI runner, or Playwright's own (`npx playwright install chromium`).
 
 ## What is tested
 
@@ -95,10 +97,15 @@ Nothing needs a build, a browser or a registry token first.
   stubs, every `timeout-minutes`, and the two places the registry URL is
   written. `codeowners.test.js` fails unless in `.github/CODEOWNERS` the first rule is `* @chrisgriffin`, the unowned rules are exactly `*.md`, `/docs/`, `/specs/`, `package.json` and `package-lock.json`, and every other rule is `@chrisgriffin`'s, comes after them and names a path that exists; those rules are exactly `/skills/` and an unanchored `CLAUDE.md`, which hands back every `CLAUDE.md` at any depth. `action.test.js` plays `action.yml`'s step conditions over
   simulated step outcomes, so a failed `dock --check` still runs `verify`.
+- **Rendered styles** — `__tests__/rendered-styles.test.js` serves small pages
+  from a local server and reads them in a real browser. The probe runs there as
+  text, out of coverage's sight, so its branches are also run against
+  `helpers/fake-dom.mjs`; what a browser really does is only ever asserted in
+  the browser.
 - **End to end** — `__tests__/synthetic-project.test.js` materializes a whole
   synthetic project on disk and runs config resolution against it.
 
-What the suite cannot reach: no test calls a design tool or the network — the
+What the suite cannot reach: no test calls a design tool or a remote host — the
 provider tests read recorded raw envelopes — and no test runs against a real
 consumer's design system. That half is adjudication by a person against
 a consumer project, per ADR-001's working method, and a green suite has
@@ -117,7 +124,7 @@ repeatedly not been sufficient on its own.
   makes and fills a temp root, `script-sandbox.mjs` gives a `scripts/` suite
   a temp dir and silenced console, `mcp-call.mjs` calls one MCP tool, and
   `project-typescript.mjs`, `typescript-missing.mjs`, `apply-answer.mjs`,
-  `walk-files.mjs` and `srgb-colors.mjs` each do what their name says.
+  `walk-files.mjs`, `fake-dom.mjs` and `srgb-colors.mjs` each do what their name says.
 - A fixture several tests in a suite share is wrapped in
   `helpers/frozen.mjs`'s `deepFreeze`, so a test that writes into it throws
   instead of changing what every later test runs on; a test that needs to

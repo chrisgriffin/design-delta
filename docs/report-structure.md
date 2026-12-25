@@ -118,7 +118,7 @@ plan, 2026-08-12):
 
 | Pillar           | Points | Findings                                                                                                               | Denominator (the pillar's own "censused surface area")                                                                                                                           |
 | ---------------- | -----: | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Value Discipline |   0-60 | `styles/raw-value`                                                                                                     | `counts.styleDeclarations` — every CSS declaration censused in contracted style files                                                                                            |
+| Value Discipline |   0-60 | `styles/raw-value`, `styles/rendered-raw-value`                                                                        | `counts.styleDeclarations + counts.renderedBindings` — every CSS declaration censused in contracted style files, and every declared binding judged on a rendered page            |
 | Token Health     |   0-20 | `tokens/token-unreferenced`, `tokens/token-unemitted`, `tokens/component-token-unreferenced`, `tokens/token-untracked` | `counts.tokens`                                                                                                                                                                  |
 | Consistency      |   0-10 | `lint/tier-alias-inverted`, `lint/vocabulary-invalid`, `lint/ramp-not-monotonic`                                       | `counts.tokens`                                                                                                                                                                  |
 | Critical Issues  |   0-10 | every `error`-severity finding, any surface                                                                            | `counts.components + counts.tokens + counts.styleFiles + counts.anatomyComponents` — no single surface owns "critical", so this pillar normalizes against the run's overall size |
@@ -141,11 +141,14 @@ the total.
 
 **No score without styles.** Value Discipline is 60 of the 100 points, so a run
 that compared no declared style with a stylesheet (`counts.styleBindings` is 0)
-has no score: `healthScore` is `null`, and `healthScoreReason` says why (`no
+or a rendered page (`counts.renderedBindings` is 0 or absent) has no score: `healthScore` is `null`, and `healthScoreReason` says why (`no
 contract loaded`, or `no style was compared with a contract`).
 [`styles/styling-unread`](./rules.md) names each component whose styling was
 not checked: one styled with utility classes, inline styles or styles written
-in script, or one whose contract declares no styles. `verify --fail-below`
+in script, or one whose contract declares no styles. A component read on its
+page by [`observe`](./cli.md#observe--save-the-rendered-styles-of-each-configured-page)
+is not one of them. A binding the page could not answer is in neither half of
+the fraction. `verify --fail-below`
 fails when there is no score.
 
 The score is computed from the SAME `exempted`/`rules: "off"`-filtered

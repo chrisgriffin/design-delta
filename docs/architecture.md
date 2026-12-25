@@ -55,6 +55,10 @@ The work happens in five layers inside `src/`, and they only ever flow one way:
   custom-property census (`code.mjs`) — read text through
   `src/sources/css-tokenizer.mjs`, so a brace, a `var(` or a `--name` inside a
   comment, a string or a `url()` is never mistaken for CSS.
+  `src/sources/rendered/` reads styles from a page instead: `probe.mjs` runs
+  inside it and finds which custom properties move each style, `browser.mjs`
+  opens it, and `snapshot.mjs` holds the saved shape
+  ([ADR-007](adr/ADR-007-rendered-styles.md)).
 - `src/providers/` — the design side, by the same trick. A design tool is a
   **provider**: a module behind a five-member interface that censuses that
   tool's components and tokens. `src/providers/figma/` is the only one, and
@@ -63,7 +67,7 @@ The work happens in five layers inside `src/`, and they only ever flow one way:
   so an unreadable one is skipped with a stated reason rather than reported as
   agreement.
 - `src/modules/` — the checkers themselves: `tokens`, `components`, `styles`,
-  `anatomy` and `lint`. Each is a pure function that takes two already-loaded
+  `rendered`, `anatomy` and `lint`. Each is a pure function that takes two already-loaded
   censuses and returns findings. It may not reach the filesystem, which is what
   lets every one of them be driven by fixture data in a test.
 
@@ -86,6 +90,8 @@ The design side takes an extra step, because the engine has no agent inside it
 and never calls a design tool. `gather` prints a plan — which tool to call, for
 which targets, where to put each raw response — an agent carries it out, and
 `ingest` normalizes the results into the snapshots `audit` reads as plain data.
+Rendered styles work the same way with a browser in the agent's place: `observe`
+opens the pages and saves a snapshot, and `audit` never opens one.
 
 The rest of the top level supports that core:
 
@@ -137,8 +143,9 @@ nothing.
 
 **Inward.** Runtime dependencies are few and all public: `@terrazzo/parser` and
 `@terrazzo/token-tools` for reading a DTCG tokens file, `ajv` and `ajv-formats`
-for schema validation, `@clack/prompts` for the `init` wizard. `typescript` is
-an optional peer, loaded lazily for the code-side prop census. Every dependency
+for schema validation, `@clack/prompts` for the `init` wizard. Two
+optional peers are loaded only when needed: `typescript` for the code-side prop
+census, and `playwright-core` for `observe`. Every dependency
 being public is what lets CI run with no registry auth.
 
 **The build loop.** Every workflow in `.github/workflows/` is a thin stub
@@ -163,7 +170,7 @@ npx --yes knip@6.46.1     # Knip, as CI's `build` job runs it
 
 `npm run checks` is the `build` job's chain — formatting, ESLint and the
 integrity checks, listed once in `package.json`, with no build, browser or
-token needed. It lacks two steps CI's `build` job adds: `CLAUDE.md`'s byte
+token needed (`npm test` opens headless Chrome for one suite). It lacks two steps CI's `build` job adds: `CLAUDE.md`'s byte
 budget (`claude_md_budget` in `ci.yml`) and Knip (`knip: true`). `npm test`
 is the whole Jest suite. Which checks a merge requires: [`docs/ci.md`](ci.md).
 
