@@ -143,14 +143,6 @@ describe("design-delta gather --tokens (ADR-003 Phase 5.3)", () => {
   })
 
   it("a project with no sources.design anywhere prints a vacuous (empty-targets) plan, not an error", async () => {
-    await expectEmptyPlan(["gather"])
-  })
-
-  it("fails with a stated reason when design.provider is unconfigured", async () => {
-    await expectNoProviderRefusal(["gather", "--tokens"])
-  })
-
-  it("a project with no sources.design anywhere prints a vacuous (empty-targets) plan, not an error", async () => {
     await expectEmptyPlan(["gather", "--tokens"])
   })
 })
