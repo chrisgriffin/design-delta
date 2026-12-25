@@ -131,6 +131,17 @@ describe("computeHealthScore", () => {
     expect(score.total).toBe(total)
   })
 
+  it("names styles/raw-value as the reason when it is off, not an uncompared style (#216)", () => {
+    // 80 bindings were compared: the score is missing because the rule
+    // that grades them did not run.
+    const { total, reason } = compute({
+      counts: { ...CENSUS, contracts: 5 },
+      evaluatedRules: EVALUATED.filter(id => id !== "styles/raw-value"),
+    })
+    expect(total).toBeNull()
+    expect(reason).toBe("styles/raw-value did not run")
+  })
+
   it("findings in each pillar score it lower, proportionally to their density", () => {
     // 20 of the 200 censused style declarations are raw-value findings — a
     // 10% density, so Value Discipline should land at 90% of its 60 points.

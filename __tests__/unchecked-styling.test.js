@@ -341,6 +341,26 @@ describe("what counts as a component setting its own styling", () => {
       { before: "const LIST = [s]" },
     ],
     ["<b />", CLASSES, { body: "for (const c of [s.a]) <i className={c} />" }],
+    // A helper the file declares is read from its body, whatever its name: `cx`
+    // here is not the pass-through export it is spelled like.
+    [
+      "<b className={cx(className)} />",
+      CLASSES,
+      {
+        ...className,
+        before: 'function cx(c) { return "p-4 " + c }',
+      },
+    ],
+    [
+      "<b className={cx(className)} />",
+      CLASSES,
+      { ...className, before: "const cx = c => `p-4 ${c}`" },
+    ],
+    [
+      "<b className={merge(className)} />",
+      CLASSES,
+      { ...className, before: 'import merge from "merge"' },
+    ],
     ["<Root />", SCRIPT, { before: "const Root = styled.b`color: red`" }],
     ["<Root />", SCRIPT, { before: "const Root = styled(Link).attrs({})({})" }],
   ])("%s sets %j", (jsx, expected, options = {}) => {
@@ -369,6 +389,35 @@ describe("what counts as a component setting its own styling", () => {
     ["<b className={x} />", { body: "const { className: x } = props" }],
     ["<b className={x} />", { body: "let x = props.className; x = cn(x)" }],
     ["<b>{props.items.map(i => <i className={i.c} />)}</b>"],
+    // A map callback's item is the list's, wherever the list is passed.
+    [
+      "<b>{Children.map(children, c => cloneElement(c, { className: c.props.className }))}</b>",
+      { params: "{ children }", before: 'import { Children } from "react"' },
+    ],
+    [
+      "<b>{React.Children.map(children, c => cloneElement(c, { className: c.props.className }))}</b>",
+      { params: "{ children }", before: 'import React from "react"' },
+    ],
+    // A pass-through export binds by the name it is exported under.
+    [
+      "<b className={merge(className)} />",
+      {
+        ...className,
+        before: 'import { twMerge as merge } from "tailwind-merge"',
+      },
+    ],
+    [
+      "<b className={cx(className)} />",
+      { ...className, before: 'import cx from "classnames"' },
+    ],
+    [
+      "<b className={cn(className)} />",
+      {
+        ...className,
+        before:
+          'import { twMerge } from "tailwind-merge"\nfunction cn(...inputs) { return twMerge(inputs) }',
+      },
+    ],
     ["<b>{format(1, { style: 'percent' })}</b>"],
     ["cloneElement(<b />, { [key]: 1 })"],
     ["<b>{format(1, { 'a-b': 1 })}</b>"],

@@ -31,8 +31,9 @@
  * rules did not run or are off, or it had nothing to compare; full marks for
  * that made an unread project score 100. The total covers only the pillars
  * that were graded: their points, as a share of the points they could earn.
- * With no declared style compared there is no total at all, since Value
- * Discipline is 60 of the 100 points and the rest cannot stand in for it.
+ * With no declared style compared, or `styles/raw-value` off, there is no
+ * total at all, since Value Discipline is 60 of the 100 points and the rest
+ * cannot stand in for it; `reason` names which.
  *
  * Pure: findings + counts in, numbers out. No fs, no network, no knowledge of
  * `audit`/`lint`/`verify` as commands — `core/`: imports nothing outside
@@ -156,7 +157,10 @@ export function computeHealthScore({
       reason:
         counts.contracts === 0
           ? "no contract loaded"
-          : "no style was compared with a contract",
+          : counts.styleBindings > 0 &&
+              !evaluatedRules.some(id => VALUE_DISCIPLINE_RULE_IDS.has(id))
+            ? "styles/raw-value did not run"
+            : "no style was compared with a contract",
     }
 
   const graded = Object.keys(pillars).filter(key => pillars[key] !== null)
