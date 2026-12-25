@@ -47,12 +47,12 @@ function realNpx() {
   stubNpx(`shift\nexec "${process.execPath}" "${CLI}" "$@"`)
 }
 
-function runHook() {
-  const hook = join(project.root, ".claude/hooks/design-delta-verify.mjs")
+function runHook({ dir = ".claude", cwd = "." } = {}) {
+  const hook = join(project.root, dir, "hooks/design-delta-verify.mjs")
   mkdirSync(dirname(hook), { recursive: true })
-  writeFileSync(hook, renderHookTemplate())
+  writeFileSync(hook, renderHookTemplate(dir))
   return spawnSync(process.execPath, [hook], {
-    cwd: project.root,
+    cwd: join(project.root, cwd),
     encoding: "utf8",
     env: { ...process.env, PATH: bin },
   })
@@ -145,6 +145,40 @@ describe("the dock hook, end to end (#148)", () => {
     expect(result.stderr).toMatch(/could not run/)
   })
 })
+
+describe.each([".claude", "nested/agent-config"])(
+  "the dock hook from a subfolder (#232), written under %s",
+  dir => {
+    beforeEach(() => {
+      project = createSyntheticProject({ rules: { [RULE]: "off" } })
+      mkdirSync(join(project.root, "app"))
+      realNpx()
+    })
+
+    it("blocks the edit it blocks from the root", () => {
+      expect(runHook({ dir, cwd: "app" }).status).toBe(0)
+
+      setRules(null)
+      const fromApp = runHook({ dir, cwd: "app" })
+      expect(fromApp.status).toBe(2)
+      expect(fromApp.stderr).toContain(RULE)
+      expect(runHook({ dir }).status).toBe(2)
+      expect(runHook({ dir, cwd: "app" }).status).toBe(2)
+    })
+
+    it("records the root's baseline, and none in the subfolder", () => {
+      setRules(null)
+      expect(runHook({ dir, cwd: "app" }).status).toBe(0)
+      expect(existsSync(join(project.root, "app/.design-delta"))).toBe(false)
+      const recorded = readFileSync(join(project.root, BASELINE), "utf8")
+
+      rmSync(join(project.root, BASELINE))
+      expect(runHook({ dir }).status).toBe(0)
+      expect(readFileSync(join(project.root, BASELINE), "utf8")).toBe(recorded)
+      expect(recorded).toContain(RULE)
+    })
+  },
+)
 
 /** An `npx` that answers with whatever `report` the test last set. */
 let reportPath
