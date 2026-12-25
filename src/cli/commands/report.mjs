@@ -75,7 +75,7 @@ const FORMATS = {
     render: (result, ctx) => {
       const decisions = renderDecisionsHuman(result.decided)
       return [
-        renderHealthScoreLine(ctx.healthScore, ctx.healthScorePillars),
+        renderHealthScoreLine(ctx.health),
         renderSeveritySummary(result.findings),
         "",
         renderFindingsHuman(result.findings, {
@@ -305,13 +305,11 @@ export async function runReport(cmdArgv, ctx) {
   // docblock in docs/cli.md), so this surfaces in the rendered artifacts
   // instead of a raw payload.
   //
-  // Skipped entirely when a scope flag narrowed the run: a pillar whose
-  // surface never ran reads its zero-denominator as "nothing to grade" and
-  // awards full marks (`core/health-score.mjs`'s `pillarScore`), so
-  // `report --components` would otherwise print a score with Token
-  // Health/Consistency both maxed out regardless of actual token drift —
-  // the same "a numerator over a denominator that wasn't scoped the same
-  // way is not a measurement" reasoning `verify --staged` already applies.
+  // Skipped entirely when a scope flag narrowed the run: `report --styles`
+  // would otherwise print a score over the part the flag left in, which
+  // reads as the project's — the same "a numerator over a denominator that
+  // wasn't scoped the same way is not a measurement" reasoning
+  // `verify --staged` already applies.
   const narrowedScope = ["components", "tokens", "styles", "anatomy"].some(
     key => opts[key] === true,
   )
@@ -320,8 +318,7 @@ export async function runReport(cmdArgv, ctx) {
     : await gatherHealthScore(result, { io, globalOpts, bus })
   const renderCtx = {
     actions: reportConfig.actions,
-    healthScore: health.total,
-    healthScorePillars: health.pillars,
+    health,
     ...(opts.noTimestamp
       ? {}
       : { generatedAt: formatTimestamp(reportConfig.timeZone || "UTC") }),

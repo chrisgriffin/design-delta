@@ -108,24 +108,30 @@ export function renderSeveritySummary(findings) {
 
 // One line of pillar detail, in `PILLAR_MAX`'s fixed order, shared by every
 // renderer below (issue #219) — "value discipline 55/60, token health 18/20, …".
+// A pillar that graded nothing reads "not checked" (issue #216).
 function pillarBreakdown(pillars) {
   return Object.keys(PILLAR_MAX)
-    .map(key => `${PILLAR_LABELS[key]} ${pillars[key]}/${PILLAR_MAX[key]}`)
+    .map(key =>
+      pillars[key] === null
+        ? `${PILLAR_LABELS[key]} not checked`
+        : `${PILLAR_LABELS[key]} ${pillars[key]}/${PILLAR_MAX[key]}`,
+    )
     .join(", ")
 }
 
 /**
- * "Health score: N/100 (value discipline …/60, …)" — a caller passes
- * `undefined` when no score was computed for this render (never a partial
- * `{total}` with no `pillars`), in which case this returns `null` rather than
- * a line naming a score that does not exist.
+ * "Health score: N/100 (value discipline …/60, …)", or "Health score: none
+ * (<reason>)" for a run that checked too little to have one. A caller that
+ * computed no score for this render passes `null` for all three, and gets
+ * `null` rather than a line naming a score that does not exist.
  *
- * @param {number} [total]
- * @param {object} [pillars]
+ * @param {{total: number|null, pillars: object|null, reason?: string|null}} [health]
+ *   `computeHealthScore`'s result
  * @returns {string|null}
  */
-export function renderHealthScoreLine(total, pillars) {
-  if (typeof total !== "number" || !pillars) return null
+export function renderHealthScoreLine({ total, pillars, reason } = {}) {
+  if (reason) return `Health score: none (${reason})`
+  if (typeof total !== "number") return null
   return `Health score: ${total}/100 (${pillarBreakdown(pillars)})`
 }
 
@@ -245,12 +251,11 @@ function renderMarkdownTable(header, rows, { align = [] } = {}) {
  *   never read from the clock here — see the section docblock.
  * @param {Record<string,string>} [options.actions] `report.actions` from config:
  *   prose per finding `side` describing what fixing it looks like.
- * @param {number} [options.healthScore] 0-100, see `renderHealthScoreLine`
- * @param {object} [options.healthScorePillars] the four pillar sub-scores
+ * @param {object} [options.health] see `renderHealthScoreLine`
  * @returns {string} markdown, no trailing newline
  */
 export function renderFindingsMarkdown(result, options = {}) {
-  const { generatedAt, actions = {}, healthScore, healthScorePillars } = options
+  const { generatedAt, actions = {}, health } = options
   const findings = result?.findings || []
   const diagnostics = result?.diagnostics || []
   const lines = ["# Design drift report", ""]
@@ -269,7 +274,7 @@ export function renderFindingsMarkdown(result, options = {}) {
     "",
   )
 
-  const scoreLine = renderHealthScoreLine(healthScore, healthScorePillars)
+  const scoreLine = renderHealthScoreLine(health)
   if (scoreLine) lines.push(`**${scoreLine}**`, "")
 
   const counts = result?.counts || {}
@@ -564,17 +569,11 @@ function prCommentRow(finding) {
  * @param {string} [options.generatedAt] see `renderFindingsMarkdown`
  * @param {number} [options.maxLength] hard char budget for the whole string;
  *   defaults to `PR_COMMENT_MAX_LENGTH`
- * @param {number} [options.healthScore] 0-100, see `renderHealthScoreLine`
- * @param {object} [options.healthScorePillars] the four pillar sub-scores
+ * @param {object} [options.health] see `renderHealthScoreLine`
  * @returns {string} markdown, no trailing newline
  */
 export function renderFindingsPrComment(result, options = {}) {
-  const {
-    generatedAt,
-    maxLength = PR_COMMENT_MAX_LENGTH,
-    healthScore,
-    healthScorePillars,
-  } = options
+  const { generatedAt, maxLength = PR_COMMENT_MAX_LENGTH, health } = options
   const findings = sortFindings(result?.findings || [])
   const lines = ["## Design drift", ""]
 
@@ -585,7 +584,7 @@ export function renderFindingsPrComment(result, options = {}) {
     "",
   )
 
-  const scoreLine = renderHealthScoreLine(healthScore, healthScorePillars)
+  const scoreLine = renderHealthScoreLine(health)
   if (scoreLine) lines.push(`**${scoreLine}**`, "")
 
   if (findings.length === 0) return lines.join("\n")

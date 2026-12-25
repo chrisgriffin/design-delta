@@ -56,11 +56,55 @@ describe("computeHealthScore", () => {
     })
   })
 
-  it("a project with no census at all (every denominator 0) also scores 100", () => {
-    // Nothing censused is "nothing to grade", not "everything is wrong" — see
-    // the module docblock. A brand-new project with no surfaces wired up yet
-    // must not be graded down for that.
-    const { total } = computeHealthScore({ findings: [], counts: {} })
+  it("a run that censused nothing has no score, and no pillar at full marks (#216)", () => {
+    expect(computeHealthScore({ findings: [], counts: {} })).toEqual({
+      total: null,
+      pillars: {
+        valueDiscipline: null,
+        tokenHealth: null,
+        consistency: null,
+        criticalIssues: null,
+      },
+      reason: "no style declaration was read",
+    })
+  })
+
+  it("names a missing contract as the reason when none was loaded (#216)", () => {
+    // Tokens alone are gradable, and are graded, but 60 of the 100 points
+    // are about styles nothing read.
+    const { total, pillars, reason } = computeHealthScore({
+      counts: { ...CENSUS, contracts: 0, styleDeclarations: 0 },
+    })
+    expect(total).toBeNull()
+    expect(reason).toBe("no contract loaded")
+    expect(pillars.tokenHealth).toBe(20)
+    expect(pillars.valueDiscipline).toBeNull()
+  })
+
+  it("scores the rest out of 100 when a pillar graded nothing (#216)", () => {
+    // No token census: 70 points are left to earn. Half the declarations
+    // hold a raw value, so 30 + 10 of 70, which is 57 of 100. Full marks
+    // for the two token pillars would have read 70.
+    const { total, pillars, reason } = computeHealthScore({
+      findings: Array.from({ length: 100 }, () => finding("styles/raw-value")),
+      counts: { ...CENSUS, tokens: 0 },
+    })
+    expect(pillars).toEqual({
+      valueDiscipline: 30,
+      tokenHealth: null,
+      consistency: null,
+      criticalIssues: 10,
+    })
+    expect(total).toBe(57)
+    expect(reason).toBeNull()
+  })
+
+  it("leaves Consistency ungraded when the lint run was not read (#216)", () => {
+    const { total, pillars } = computeHealthScore({
+      counts: CENSUS,
+      linted: false,
+    })
+    expect(pillars.consistency).toBeNull()
     expect(total).toBe(100)
   })
 

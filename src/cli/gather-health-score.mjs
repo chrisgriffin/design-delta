@@ -17,9 +17,9 @@
  * includes `lint/*`) before it does anything else, and both `verify` and
  * `report` only reach this after that audit run already succeeded. So a
  * `lint` run here failing to produce parseable JSON is not a config problem —
- * it is treated as "no lint findings" rather than a second failure path the
- * caller has to handle, the same leniency `verify.mjs`'s own audit-JSON
- * parse already extends for the same reason.
+ * it is not a second failure path the caller has to handle. The Consistency
+ * pillar, which only lint feeds, is then scored as not checked (issue #216),
+ * never as clean.
  */
 
 import { runLint } from "./commands/lint.mjs"
@@ -37,7 +37,8 @@ export function sink() {
  * @param {{findings: object[], counts: object}} auditResult the already-
  *   parsed `audit --json` payload the caller ran itself
  * @param {{io: {stdout: object, stderr: object}, globalOpts: object, bus: object}} ctx
- * @returns {Promise<{total: number, pillars: object}>}
+ * @returns {Promise<{total: number|null, pillars: object, reason: string|null}>}
+ *   `computeHealthScore`'s result
  */
 export async function gatherHealthScore(auditResult, { io, globalOpts, bus }) {
   const captured = sink()
@@ -53,11 +54,12 @@ export async function gatherHealthScore(auditResult, { io, globalOpts, bus }) {
   try {
     lint = JSON.parse(captured.writes.join(""))
   } catch {
-    lint = { findings: [] }
+    lint = null
   }
 
   return computeHealthScore({
-    findings: [...(auditResult.findings || []), ...lint.findings],
+    findings: [...(auditResult.findings || []), ...(lint?.findings ?? [])],
     counts: auditResult.counts || {},
+    linted: lint !== null,
   })
 }
