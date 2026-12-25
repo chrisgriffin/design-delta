@@ -2,8 +2,8 @@
 
 This documents what a framework adapter must produce, verified against the
 current React adapter rather than assumed from its own docblocks — every
-shape below was re-checked against `src/sources/react/extract.mjs` and
-`src/sources/react/jsx.mjs` directly.
+shape below was re-checked against `src/sources/react/extract.mjs`,
+`src/sources/react/jsx.mjs` and `src/sources/react/styling.mjs` directly.
 
 `core/` and `modules/` compare normalized censuses and never name a
 framework (ADR-001 D16, enforced by `__tests__/layering.test.js`) — only
@@ -25,7 +25,7 @@ symmetric twin" — this one covers only the framework adapter.)
 config key:
 `{ name, conventions: { componentFileExtension, nonComponentFileSuffixes },
 extractComponent, extractComponents, findComponentFiles, extractJsxComponent,
-extractJsxComponents }`. The shapes those functions return are documented
+extractJsxComponents, censusStyling }`. The shapes those functions return are documented
 below; the object was shaped against the one adapter that exists, so a
 second adapter gets a vote on the interface when it arrives.
 
@@ -249,6 +249,23 @@ Same shape and same rules as the props census's whole-set envelope, minus
 `unreadableProps` — the tree census has no equivalent "confirmed but
 unreadable" state; a component either resolves to one tree or declines with a
 stated reason.
+
+## Styling census
+
+Feeds `modules/styles.mjs`'s unread-styling check, which reports a component
+whose styling no stylesheet comparison covers. `censusStyling(files, { root })`
+returns one entry per file that sets styling of its own:
+
+```
+{ skipped: string|null, files: [{file, styling: string[], stylesheets: string[]}] }
+```
+
+- `styling` — how, in plain words a finding prints: `class names`,
+  `inline styles`, `styles written in script`.
+- `stylesheets` — the stylesheets the file imports, as written.
+- A value the caller passes through is not the component's own styling, so a
+  file that only forwards one has no entry.
+- `skipped` says why nothing was read when the parser is missing.
 
 ## Rules that apply beyond the shapes themselves
 
