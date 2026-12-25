@@ -631,7 +631,7 @@ export async function runAudit(cmdArgv, ctx) {
   const missingSnapshot = (file, flag, address) =>
     namesDesignFile(address)
       ? `no ${file} under ${snapshotDir}: the "${configuredProviderName}" provider is configured, so the design side was not compared — run \`design-delta gather${flag}\` then \`design-delta ingest${flag}\` to write it`
-      : `no design file is named: the "${configuredProviderName}" provider is configured, but \`design.files\` is empty and no contract's \`sources.design\` names a file, so there is nothing to gather and the design side was not compared — name one in \`design.files\` or a contract's \`sources.design\`, or remove the \`design\` block`
+      : `no design file to gather: the "${configuredProviderName}" provider is configured, but \`design.files\` is empty and no contract's \`sources.design\` addresses one, so the design side was not compared — name one in \`design.files\` or a contract's \`sources.design\`, or remove the \`design\` block`
   let designSnapshotResult = { present: false, snapshot: null }
   let designSnapshotMissing = null
   if (needsDesignComponents && designProvider) {

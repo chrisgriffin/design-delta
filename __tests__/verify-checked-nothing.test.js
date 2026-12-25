@@ -328,7 +328,7 @@ describe("verify fails when it checked nothing (#130)", () => {
       expect(verify.stdout).not.toContain("design-delta ingest")
       for (const surface of ["components", "tokens"])
         expect(verify.stdout).toContain(
-          `FAIL  design (${surface}) not checked: no design file is named:`,
+          `FAIL  design (${surface}) not checked: no design file to gather:`,
         )
       expect(verify.stdout).toContain(
         "name one in `design.files` or a contract's `sources.design`, or remove the `design` block",
