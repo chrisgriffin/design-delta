@@ -14,15 +14,15 @@
  * from where the name is bound, never from how it is spelled: a parameter is
  * the caller's, an import or a value computed in the file is the component's.
  *
- * Syntax only: one parse per file, no program and no types.
+ * Syntax only, from the parse every reader here shares (`program.mjs`).
  */
 
-import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { compareStrings } from "../../core/text.mjs"
-import { resolveTypeScript } from "./extract.mjs"
+import { compilerOptions, resolveTypeScript } from "./extract.mjs"
 import { findReturnedCandidates } from "./jsx.mjs"
+import { parseFile } from "./program.mjs"
 
 const CLASS_NAMES = "class names"
 const INLINE = "inline styles"
@@ -310,16 +310,12 @@ function stylesheetImports(ts, sourceFile) {
  * @param {string} options.root
  * @param {object} [options.ts] an already-loaded `typescript`, injectable
  * @param {string} [options.tsModuleName] see `resolveTypeScript`
- * @param {{readFileSync: Function}} [options.fs]
  * @returns {{skipped: string|null, files: Array<{file: string, styling: string[], stylesheets: string[]}>}}
  *   one entry per file that sets styling or imports a stylesheet, sorted; a
  *   file that cannot be read has none, and the props census already reports
  *   it. `skipped` says why nothing was read when `typescript` is missing.
  */
-export function censusStyling(
-  files,
-  { root, ts: injectedTs, tsModuleName, fs = { readFileSync } },
-) {
+export function censusStyling(files, { root, ts: injectedTs, tsModuleName }) {
   if (files.length === 0) return { skipped: null, files: [] }
   const { ts, message } = resolveTypeScript({
     ts: injectedTs,
@@ -331,19 +327,13 @@ export function censusStyling(
 
   const censused = []
   for (const file of [...new Set(files)].sort(compareStrings)) {
-    let text
-    try {
-      text = fs.readFileSync(join(root, file), "utf8")
-    } catch {
-      continue
-    }
-    const sourceFile = ts.createSourceFile(
-      file,
-      text,
-      ts.ScriptTarget.Latest,
-      true,
-      ts.ScriptKind.TSX,
+    const sourceFile = parseFile(
+      ts,
+      join(root, file),
+      { ...compilerOptions(ts), allowJs: true },
+      root,
     )
+    if (!sourceFile) continue
     const styling = stylingOf(ts, sourceFile)
     const stylesheets = stylesheetImports(ts, sourceFile)
     if (styling.length > 0 || stylesheets.length > 0)
