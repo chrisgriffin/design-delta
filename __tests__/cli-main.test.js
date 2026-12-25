@@ -61,9 +61,10 @@ describe("SUBCOMMANDS", () => {
     "snapshot",
     "mcp",
     "decide",
+    "observe",
   ]
 
-  it("covers exactly the seventeen subcommands, no more, no fewer", () => {
+  it("covers exactly the eighteen subcommands, no more, no fewer", () => {
     expect(Object.keys(SUBCOMMANDS).sort()).toEqual([...EXPECTED_NAMES].sort())
   })
 
@@ -84,6 +85,7 @@ describe("SUBCOMMANDS", () => {
     expect(SUBCOMMANDS.contracts.phase).toBe(1)
     expect(SUBCOMMANDS.audit.phase).toBe(1)
     expect(SUBCOMMANDS.verify.phase).toBe(2)
+    expect(SUBCOMMANDS.observe.phase).toBe(2)
     expect(SUBCOMMANDS.gather.phase).toBe(5)
     expect(SUBCOMMANDS.ingest.phase).toBe(5)
     // movers/impact/map read state.json (a Phase 6 artifact, ADR-003) —

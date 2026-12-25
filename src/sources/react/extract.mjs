@@ -62,6 +62,7 @@ import { dirname, isAbsolute, join } from "node:path"
 import { resolveConventions, resolvePaths } from "../../core/config.mjs"
 import { componentMissMessage, findComponent } from "./find.mjs"
 import { createFileProgram } from "./program.mjs"
+import { loadPeer } from "../peer.mjs"
 import { collectFilesSorted, toPosixRelative } from "../../core/paths.mjs"
 import { compareStrings } from "../../core/text.mjs"
 
@@ -97,18 +98,7 @@ const requireFromHere = createRequire(import.meta.url)
  * @returns {object|null}
  */
 export function loadTypeScript(moduleName = "typescript", { root } = {}) {
-  if (root) {
-    try {
-      return createRequire(join(root, "package.json"))(moduleName)
-    } catch {
-      // Not in the project: fall through to the engine's own install.
-    }
-  }
-  try {
-    return requireFromHere(moduleName)
-  } catch {
-    return null
-  }
+  return loadPeer(moduleName, { root })
 }
 
 // The majors the engine's `peerDependencies` range admits, read from its own

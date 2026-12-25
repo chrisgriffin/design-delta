@@ -203,6 +203,12 @@ import {
   runTokensCheck,
 } from "../../modules/tokens.mjs"
 import {
+  RULES as renderedRules,
+  registry as renderedRegistry,
+  runRenderedCheck,
+} from "../../modules/rendered.mjs"
+import { readObservations } from "../rendered-pages.mjs"
+import {
   RULES as styleRules,
   registry as styleRegistry,
   runStylesCheck,
@@ -302,6 +308,8 @@ const STAGED_SKIPPED_RULES = [
   "coverage/design-missing",
   "tokens/design-value-untracked",
 ]
+const STAGED_RENDERED_REASON =
+  "not compared under --staged: the saved pages show the code before this change"
 const STAGED_SKIP_REASON =
   "requires full-codebase visibility, incompatible with --staged"
 
@@ -884,6 +892,19 @@ export async function runAudit(cmdArgv, ctx) {
   // Contract bindings compared with a stylesheet: at zero, nothing was graded
   // however many declarations the stylesheets hold (#216).
   let styleBindingsCount = 0
+  // What the rendered pages showed (ADR-007), when the config names any.
+  const readsPages = Boolean(config.rendered) && scopes.styles
+  let renderedSkipped =
+    readsPages && stagedScope ? STAGED_RENDERED_REASON : null
+  let renderedCounts = {}
+  let everyPageRead = false
+  // What a read page could not answer, per binding (ADR-007).
+  let renderedUnchecked = []
+  // The components whose styling is the page's to answer for. Under --staged
+  // no page is read, and the skip above already says so.
+  let styledOnPage = new Set(
+    renderedSkipped ? Object.keys(config.rendered.components) : [],
+  )
 
   if (scopes.styles) {
     // Every loaded contract's own declared style file, deduplicated — a
@@ -920,9 +941,34 @@ export async function runAudit(cmdArgv, ctx) {
       ],
     }
 
+    if (readsPages && !stagedScope) {
+      const { skipped: unread, observations } = readObservations(config, {
+        root,
+        snapshotDir,
+        contracts: contractsResult.contracts,
+      })
+      const { findings: renderedFindings, judged } = runRenderedCheck(
+        contractsResult.contracts,
+        observations,
+        config,
+      )
+      styleFindings = styleFindings.concat(renderedFindings)
+      renderedSkipped = unread
+      everyPageRead = judged.size === observations.length
+      renderedUnchecked = renderedFindings.filter(
+        finding => finding.ruleId === "styles/rendered-unchecked",
+      )
+      styledOnPage = new Set([...judged.keys()].filter(id => judged.get(id)))
+      renderedCounts = {
+        renderedComponents: judged.size,
+        renderedBindings: [...judged.values()].reduce((sum, n) => sum + n, 0),
+      }
+    }
+
     // The components whose styling none of the above could read (#216).
-    const scoped = contractsResult.contracts.filter(({ contract }) =>
-      inScope(contract?.sources?.code?.path ?? ""),
+    const scoped = contractsResult.contracts.filter(
+      ({ id, contract }) =>
+        inScope(contract?.sources?.code?.path ?? "") && !styledOnPage.has(id),
     )
     const stylingCensus = framework.censusStyling(
       isDisabled("styles/styling-unread", resolvedConfig.rules, styleRegistry)
@@ -1046,6 +1092,21 @@ export async function runAudit(cmdArgv, ctx) {
   // `resolvedConfig` is the same value validated above — every module reads
   // it when it decides a severity.
   const evaluatedRuleIds = new Set()
+  // A read page can still leave one binding unchecked, and an exemption on
+  // it then has no evidence either way: the unchecked finding's entity and
+  // subject say which. Each names its element: one whose whole page went
+  // unread leaves no rendered rule evaluated at all.
+  const renderedRuleIds = new Set(
+    renderedRules
+      .map(rule => rule.id)
+      .filter(id => id !== "styles/rendered-unchecked"),
+  )
+  const covers = (finding, entry) =>
+    entry.entity === finding.entity &&
+    Object.entries(finding.data.subject).every(
+      ([key, value]) =>
+        entry.subject?.[key] === undefined || entry.subject[key] === value,
+    )
   const collectRules = (ran, moduleRules, moduleRegistry) => {
     if (!ran) return
     for (const rule of moduleRules) {
@@ -1065,6 +1126,15 @@ export async function runAudit(cmdArgv, ctx) {
   )
   collectRules(scopes.tokens && tokenCensus.ok, tokenRules, tokenRegistry)
   collectRules(scopes.styles, styleRules, styleRegistry)
+  // One page left unread leaves an exemption on its component with no evidence
+  // either way, so only the rule that says so counts as evaluated.
+  collectRules(
+    readsPages && !stagedScope,
+    everyPageRead
+      ? renderedRules
+      : renderedRules.filter(rule => rule.id === "styles/rendered-unchecked"),
+    renderedRegistry,
+  )
   collectRules(
     scopes.anatomy && !jsxCensus.skipped,
     anatomyRules,
@@ -1093,7 +1163,13 @@ export async function runAudit(cmdArgv, ctx) {
           ? "off"
           : resolveRuleConfig(ruleId, resolvedConfig.rules, exemptionsRegistry)
               .severity,
-      wasEvaluated: ruleId => evaluatedRuleIds.has(ruleId),
+      wasEvaluated: (ruleId, entry) =>
+        evaluatedRuleIds.has(ruleId) &&
+        !(
+          entry &&
+          renderedRuleIds.has(ruleId) &&
+          renderedUnchecked.some(finding => covers(finding, entry))
+        ),
     },
   )
   const sortedFindings = sortFindings(afterExemptions)
@@ -1129,6 +1205,7 @@ export async function runAudit(cmdArgv, ctx) {
     ...(stylingUnreadSkipped
       ? { "styles/styling-unread": stylingUnreadSkipped }
       : {}),
+    ...(renderedSkipped ? { rendered: renderedSkipped } : {}),
     ...(designTokensReason || designTokenSnapshotMissing
       ? { designTokens: designTokensReason || designTokenSnapshotMissing }
       : {}),
@@ -1222,6 +1299,7 @@ export async function runAudit(cmdArgv, ctx) {
             styleFiles: styleCensus.files.length,
             styleDeclarations: styleDeclarationsCount,
             styleBindings: styleBindingsCount,
+            ...renderedCounts,
           }
         : {}),
       ...(scopes.anatomy

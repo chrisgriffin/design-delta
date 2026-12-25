@@ -131,16 +131,22 @@ describe("computeHealthScore", () => {
     expect(score.total).toBe(total)
   })
 
-  it("names styles/raw-value as the reason when it is off, not an uncompared style (#216)", () => {
-    // 80 bindings were compared: the score is missing because the rule
-    // that grades them did not run.
-    const { total, reason } = compute({
-      counts: { ...CENSUS, contracts: 5 },
-      evaluatedRules: EVALUATED.filter(id => id !== "styles/raw-value"),
-    })
-    expect(total).toBeNull()
-    expect(reason).toBe("styles/raw-value did not run")
-  })
+  it.each([
+    ["with a stylesheet", {}],
+    ["on a rendered page", { styleBindings: 0, renderedBindings: 8 }],
+  ])(
+    "names styles/raw-value when it is off and a style was compared %s",
+    (_, compared) => {
+      // Styles were compared: the score is missing because the rule
+      // that grades them did not run.
+      const { total, reason } = compute({
+        counts: { ...CENSUS, contracts: 5, ...compared },
+        evaluatedRules: EVALUATED.filter(id => id !== "styles/raw-value"),
+      })
+      expect(total).toBeNull()
+      expect(reason).toBe("styles/raw-value did not run")
+    },
+  )
 
   it("findings in each pillar score it lower, proportionally to their density", () => {
     // 20 of the 200 censused style declarations are raw-value findings — a

@@ -54,7 +54,7 @@ Stack and standards:
 
 - **Node ESM** (`.mjs`, `"type": "module"`), TypeScript-free, five runtime deps
   (`@terrazzo/parser`, `@terrazzo/token-tools`, `@clack/prompts`, `ajv`,
-  `ajv-formats`; `typescript` is an optional peer). **Prettier owns
+  `ajv-formats`; `typescript` and `playwright-core` are optional peers). **Prettier owns
   formatting** and **ESLint lints**, from the shared `@chrisgriffin/config`
   base plus `eslint.config.mjs`'s commented overrides.
 - **Deterministic + honest output.** The audit path never edits Figma or tokens

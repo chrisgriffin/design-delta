@@ -116,19 +116,21 @@ function parseFailBelow(raw) {
 
 // The `audit` skip keys that mean a configured surface compared nothing, and
 // what each is called in verify's output. A rule `--staged` skips, or a part
-// of a surface that did run (`designBindings`, `designAnatomy`), is not one.
+// of a surface that did run (`designBindings`, `designAnatomy`), is not one;
+// nor are the rendered pages under `--staged`, which never reads them.
 const SKIPPED_SURFACES = {
   components: "components",
   anatomy: "anatomy",
   design: "design (components)",
   designTokens: "design (tokens)",
+  rendered: "rendered pages",
 }
 
 /**
  * What this run did not check: no contract loaded, or a configured surface
  * that `audit` skipped, each with its reason (issue #130).
  */
-function uncheckedSurfaces(contracts, audit, contractsDir) {
+function uncheckedSurfaces(contracts, audit, contractsDir, staged) {
   const unchecked = []
   if (contracts.diagnostics.length === 0 && contracts.contracts.length === 0)
     unchecked.push({
@@ -136,7 +138,7 @@ function uncheckedSurfaces(contracts, audit, contractsDir) {
       reason: `no contract loaded from ${contractsDir} — check --config and paths.contractsDir`,
     })
   for (const [key, surface] of Object.entries(SKIPPED_SURFACES))
-    if (audit.skipped?.[key])
+    if (audit.skipped?.[key] && !(staged && key === "rendered"))
       unchecked.push({ surface, reason: audit.skipped[key] })
   return unchecked
 }
@@ -243,6 +245,7 @@ export async function runVerify(cmdArgv, ctx) {
     },
     audit,
     contractsDir,
+    opts.staged,
   )
   const uncheckedGates = unchecked.length > 0 && !opts.allowSkipped
   const failed =

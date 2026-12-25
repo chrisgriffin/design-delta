@@ -39,6 +39,8 @@ import {
   DESIGN_TOKENS_SCHEMA_FILE,
 } from "../../src/providers/figma/normalize.mjs"
 
+import { RENDERED_SCHEMA_FILE } from "../../src/sources/rendered/snapshot.mjs"
+
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..")
 const SCHEMA_DIR = join(REPO_ROOT, "schema")
 
@@ -48,6 +50,7 @@ const SCHEMA_DIR = join(REPO_ROOT, "schema")
 const REFERENCED = [
   CONFIG_SCHEMA_FILE,
   CONTRACT_SCHEMA_FILE,
+  RENDERED_SCHEMA_FILE,
   DECISIONS_SCHEMA_FILE,
   ANSWERS_SCHEMA_FILE,
   DESIGN_COMPONENTS_SCHEMA_FILE,

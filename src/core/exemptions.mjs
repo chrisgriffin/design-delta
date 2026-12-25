@@ -218,8 +218,8 @@ function exemptionRuleIds(finding) {
  * @param {(ruleId: string) => string|null} [options.severityOf] resolves the
  *   configured severity for `coverage/stale-exemption`; returning `"off"` or
  *   `null` suppresses the stale report while still applying the exemptions
- * @param {(ruleId: string) => boolean} [options.wasEvaluated] whether the run
- *   actually evaluated this rule. REQUIRED for an honest stale report: a rule
+ * @param {(ruleId: string, entry: {entity: string, subject?: object}) => boolean} [options.wasEvaluated]
+ *   whether the run actually evaluated this rule, for this literal entry. REQUIRED for an honest stale report: a rule
  *   whose surface was scoped out (`audit --tokens`) or skipped (no
  *   `typescript` installed) reports nothing, and calling every exemption on it
  *   stale would be true in form and misleading in substance. Absent, every
@@ -332,6 +332,8 @@ export function applyExemptions(findings, exemptions, options = {}) {
     for (const entry of index.get(ruleId).entries) {
       if (isGlob(entry.entity)) continue
       if (matchedLiterals.has(literalKey(ruleId, entry))) continue
+      // Evaluated, but not for this entity: no evidence either way.
+      if (!wasEvaluated(ruleId, entry)) continue
       const subject = subjectKey(entry.subject)
       stale.push(
         makeFinding({

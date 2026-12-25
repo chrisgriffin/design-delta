@@ -79,6 +79,9 @@ design-delta lint         # check the token system on its own
 design-delta report       # write the findings to a file
 design-delta decide       # answer the findings code can't clear
 
+# Read the rendered pages
+design-delta observe      # save which tokens move each component's styles
+
 # Read the design file
 design-delta gather       # print the plan for an agent to run
 design-delta ingest       # turn what it gathered into a snapshot
@@ -93,6 +96,10 @@ design-delta mcp          # serve contracts and tokens to an agent, read-only
 ```
 
 Every command and flag is in the [CLI docs](./docs/cli.md). Every config field is in the [config reference](./docs/config-reference.md). All of them are optional, and an unknown key is an error.
+
+## Rendered styles
+
+The styles check reads a component's stylesheet. Utility classes and CSS-in-JS have none, so `observe` opens the page that renders the component in a headless browser, changes each CSS custom property, and saves which styles move. A style no property moves is hardcoded, and `audit` reports it. Name the pages under [`rendered`](./docs/cli.md#observe--save-the-rendered-styles-of-each-configured-page) in the config, install `playwright-core`, and start your own server first.
 
 ## Design tools
 
@@ -130,6 +137,7 @@ To use the skills without linking them into a project, install them as a Claude 
 src/core/       findings, rules, config and decisions
 src/sources/    reads the code
   react/        the React adapter
+  rendered/     reads styles from a page in a browser
 src/spec/       loads and validates contracts
 src/providers/  reads a design tool's output
   figma/        the Figma provider

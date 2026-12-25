@@ -8,9 +8,11 @@
  * FOUR PILLARS, weights pinned by the issue's plan (decided 2026-08-12, itself
  * pinned to a published four-pillar split):
  *
- *   - Value Discipline  (0-60) — `styles/raw-value` findings relative to
- *     every style declaration censused in contracted style files — "of
- *     everywhere a contract binds a value, how much of it is hardcoded."
+ *   - Value Discipline  (0-60) — `styles/raw-value` and
+ *     `styles/rendered-raw-value` findings relative to every style declaration
+ *     censused in contracted style files plus every binding judged on a
+ *     rendered page (ADR-007) — "of everywhere a contract binds a value, how
+ *     much of it is hardcoded."
  *   - Token Health       (0-20) — `tokens/token-unreferenced` +
  *     `tokens/token-unemitted` + `tokens/component-token-unreferenced` +
  *     `tokens/token-untracked` relative to every token censused.
@@ -64,7 +66,10 @@ export const PILLAR_LABELS = Object.freeze({
   criticalIssues: "critical issues",
 })
 
-const VALUE_DISCIPLINE_RULE_IDS = new Set(["styles/raw-value"])
+const VALUE_DISCIPLINE_RULE_IDS = new Set([
+  "styles/raw-value",
+  "styles/rendered-raw-value",
+])
 const TOKEN_HEALTH_RULE_IDS = new Set([
   "tokens/token-unreferenced",
   "tokens/token-unemitted",
@@ -97,9 +102,10 @@ function countMatching(findings, ruleIds) {
  *   here is matched by exact `ruleId`, so mixing the two lists is safe).
  * @param {object} input.counts `audit`'s own `counts` object: `tokens`,
  *   `components`, `styleFiles`, `styleDeclarations`, `anatomyComponents` are
- *   the census sizes this function reads, `styleBindings` says whether any
- *   declared style was compared, and `contracts` words the reason; anything
- *   else is ignored.
+ *   the census sizes this function reads, with `renderedBindings` when pages
+ *   were read; `styleBindings` says whether any declared style was compared
+ *   with a stylesheet, and `contracts` words the reason; anything else is
+ *   ignored.
  * @param {string[]} input.evaluatedRules the rules both runs evaluated. A
  *   pillar none of whose rules is here was not graded.
  * @returns {{total: number|null, pillars: {valueDiscipline: number|null, tokenHealth: number|null, consistency: number|null, criticalIssues: number|null}, reason: string|null}}
@@ -123,7 +129,8 @@ export function computeHealthScore({
   const valueDiscipline = ratePillar(
     "valueDiscipline",
     VALUE_DISCIPLINE_RULE_IDS,
-    counts.styleBindings > 0 ? counts.styleDeclarations : 0,
+    (counts.styleBindings > 0 ? counts.styleDeclarations : 0) +
+      (counts.renderedBindings || 0),
   )
   const tokenHealth = ratePillar(
     "tokenHealth",
@@ -157,7 +164,7 @@ export function computeHealthScore({
       reason:
         counts.contracts === 0
           ? "no contract loaded"
-          : counts.styleBindings > 0 &&
+          : (counts.styleBindings > 0 || counts.renderedBindings > 0) &&
               !evaluatedRules.some(id => VALUE_DISCIPLINE_RULE_IDS.has(id))
             ? "styles/raw-value did not run"
             : "no style was compared with a contract",

@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chrisgriffin.io/schemas/design-delta/rendered-styles.schema.json",
+  "title": "design-delta rendered styles snapshot",
+  "description": "What `design-delta observe` read from the pages the config's `rendered` block names (design-delta's ADR-007), saved as `rendered-styles.json` and read by `audit`. Facts about the page, never judgments; never hand-authored.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "components"],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "engineVersion": {
+      "type": "string",
+      "description": "The design-delta version that read the pages."
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/component"
+      },
+      "description": "One entry per component the config names, sorted by id."
+    }
+  },
+  "$defs": {
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "url", "selectors"],
+      "oneOf": [
+        {
+          "required": ["reason"]
+        },
+        {
+          "required": ["sourceHash", "variables", "elements"]
+        }
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "description": "The page as the config names it, before `baseUrl`."
+        },
+        "selectors": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The selectors it was read with."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why the component was not read. Present in place of everything below."
+        },
+        "sourceHash": {
+          "type": "string",
+          "description": "The component's code and style files when it was read, so a later edit is noticed."
+        },
+        "variables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Every custom property the page gives the component."
+        },
+        "elements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/element"
+          }
+        }
+      }
+    },
+    "element": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "styles"],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "styles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/style"
+          }
+        }
+      }
+    },
+    "style": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["property", "value", "set", "follows"],
+      "properties": {
+        "property": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string",
+          "description": "The computed value."
+        },
+        "set": {
+          "type": "boolean",
+          "description": "Whether the element's own rules decide the value, rather than the browser's defaults or an ancestor."
+        },
+        "follows": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The custom properties that move it, sorted. Empty means a fixed value."
+        }
+      }
+    }
+  }
+}
