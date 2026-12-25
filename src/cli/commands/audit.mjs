@@ -206,6 +206,7 @@ import {
   RULES as styleRules,
   registry as styleRegistry,
   runStylesCheck,
+  runUnreadStylingCheck,
   runDesignBindingsCheck,
 } from "../../modules/styles.mjs"
 import {
@@ -874,11 +875,15 @@ export async function runAudit(cmdArgv, ctx) {
   let styleCensus = { ok: true, files: [], diagnostics: [] }
   let styleFindings = []
   let designBindingsSkipped = null
+  let stylingUnreadSkipped = null
   // Total CSS declarations censused across the contracted style files. This
   // is the "style bindings" denominator issue #219's health score normalizes
   // `styles/raw-value` findings against: how many declarations this run
   // actually looked at, not how many FILES.
   let styleDeclarationsCount = 0
+  // Contract bindings compared with a stylesheet: at zero, nothing was graded
+  // however many declarations the stylesheets hold (#216).
+  let styleBindingsCount = 0
 
   if (scopes.styles) {
     // Every loaded contract's own declared style file, deduplicated — a
@@ -900,6 +905,7 @@ export async function runAudit(cmdArgv, ctx) {
       contractsResult.contracts,
       styleCensus,
       config,
+      { onCompared: () => (styleBindingsCount += 1) },
     )
     styleCensus = {
       ...styleCensus,
@@ -913,6 +919,25 @@ export async function runAudit(cmdArgv, ctx) {
         ),
       ],
     }
+
+    // The components whose styling none of the above could read (#216).
+    const scoped = contractsResult.contracts.filter(({ contract }) =>
+      inScope(contract?.sources?.code?.path ?? ""),
+    )
+    const stylingCensus = framework.censusStyling(
+      isDisabled("styles/styling-unread", resolvedConfig.rules, styleRegistry)
+        ? []
+        : scoped
+            .filter(({ contract }) => !contract.sources?.code?.styles)
+            .map(({ contract }) => contract.sources?.code?.path)
+            .filter(Boolean),
+      { root },
+    )
+    stylingUnreadSkipped = stylingCensus.skipped
+    if (!stylingUnreadSkipped)
+      styleFindings = styleFindings.concat(
+        runUnreadStylingCheck(scoped, stylingCensus, config),
+      )
 
     // Design-side bindings (issue #401): needs the design component census
     // (for `usedVars`), the token census (as the candidate match set), and
@@ -1028,6 +1053,7 @@ export async function runAudit(cmdArgv, ctx) {
       // evidence either way — the same reasoning as the scoped-out and
       // `"off"` cases above.
       if (stagedSkipped.has(rule.id)) continue
+      if (stylingUnreadSkipped && rule.id === "styles/styling-unread") continue
       if (isDisabled(rule.id, resolvedConfig.rules, moduleRegistry)) continue
       evaluatedRuleIds.add(rule.id)
     }
@@ -1100,6 +1126,9 @@ export async function runAudit(cmdArgv, ctx) {
       ? { design: designReason || designSnapshotMissing }
       : {}),
     ...(designBindingsSkipped ? { designBindings: designBindingsSkipped } : {}),
+    ...(stylingUnreadSkipped
+      ? { "styles/styling-unread": stylingUnreadSkipped }
+      : {}),
     ...(designTokensReason || designTokenSnapshotMissing
       ? { designTokens: designTokensReason || designTokenSnapshotMissing }
       : {}),
@@ -1192,6 +1221,7 @@ export async function runAudit(cmdArgv, ctx) {
         ? {
             styleFiles: styleCensus.files.length,
             styleDeclarations: styleDeclarationsCount,
+            styleBindings: styleBindingsCount,
           }
         : {}),
       ...(scopes.anatomy

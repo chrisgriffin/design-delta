@@ -247,7 +247,7 @@ function collectReturnStatements(ts, node, out) {
 // The candidate expression(s) this component's body could return — a single
 // concise arrow body is exactly one candidate; a block body is every
 // `return`'s own argument (`undefined` for a bare `return;`).
-function findReturnedCandidates(ts, fn) {
+export function findReturnedCandidates(ts, fn) {
   if (!ts.isBlock(fn.body)) return [fn.body]
   const returns = []
   collectReturnStatements(ts, fn.body, returns)

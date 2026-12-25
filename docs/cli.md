@@ -291,6 +291,8 @@ an unreadable `--config` target, or an unknown rule id in `rules`/`exemptions`.
                                // declarations censused in contracted style
                                // files, the "style bindings" denominator the
                                // health score normalizes against
+    styleBindings?: number,    // present when --styles ran — declared bindings
+                               // compared with a stylesheet
     anatomyComponents?: number, // present when --anatomy ran
     tokenParity?: {           // present when the design token census ran
       matched: number, mismatched: number, ambiguous: number,
@@ -312,7 +314,8 @@ an unreadable `--config` target, or an unknown rule id in `rules`/`exemptions`.
     design?: string,          // the design-components.json side
     designTokens?: string,    // the design-tokens.json side
     designAnatomy?: string,   // anatomy's design half: no layer tree, or --staged
-    [ruleId: string]: string, // a rule skipped by --staged, keyed by its id
+    [ruleId: string]: string, // a rule that did not run, keyed by its id:
+                              // skipped by --staged, or its parser is missing
   },
 }
 ```
@@ -403,7 +406,9 @@ either gate can fail the run on its own, and both are always computed and
 reported regardless of which one is configured. Omitted by default — a
 project that never asks for a score gate never gets one, the same "editing a
 config must never silently turn an informational run into a red pipeline"
-rule `audit` itself follows.
+rule `audit` itself follows. A run with [no
+score](./report-structure.md#health-score), because no contract was loaded or
+no style was compared, fails it at any number.
 
 **Not available under `--staged`.** The score's Token Health denominator and
 Consistency pillar are always project-wide, never staged-scoped, so a
@@ -414,7 +419,8 @@ regardless of the actual drift. See
 [report-structure.md](./report-structure.md#health-score).
 
 **Exit codes:** `1` if any contract fails to validate, any finding is at or
-above `--fail-on`'s severity, the health score is below `--fail-below`, OR
+above `--fail-on`'s severity, the health score is below `--fail-below` or
+there is none to compare, OR
 something was not checked (above) without `--allow-skipped`. `0` otherwise.
 
 **`--json` payload:**
@@ -432,13 +438,14 @@ something was not checked (above) without `--allow-skipped`. `0` otherwise.
     total: number,
     gating: { ruleId, severity, side, entity, message }[],  // the findings at or above failOn
   },
-  healthScore: number | null,        // 0-100, or null under --staged (see above)
+  healthScore: number | null,        // 0-100, or null when there is no score
   healthScorePillars: {
-    valueDiscipline: number,   // 0-60
-    tokenHealth: number,       // 0-20
-    consistency: number,       // 0-10
-    criticalIssues: number,    // 0-10
-  } | null,                    // null under --staged, same as healthScore
+    valueDiscipline: number | null,   // 0-60, or null when it was not checked
+    tokenHealth: number | null,       // 0-20, the same
+    consistency: number | null,       // 0-10, the same
+    criticalIssues: number | null,    // 0-10, the same
+  } | null,                    // null under --staged
+  healthScoreReason: string | null,  // why healthScore is null; null when it is not
   diagnostics: Diagnostic[],  // from the underlying audit — gating only through `unchecked`
 }
 ```
@@ -471,9 +478,8 @@ so this is where the score shows up for `report` — run `verify --json` for
 the machine-readable number.
 
 **Not rendered when a scope flag narrows the run** (`--components`/`--tokens`/
-`--styles`/`--anatomy`) — a pillar whose surface never ran would otherwise
-read its own missing census as "nothing to grade" and score full marks,
-inflating the total. Only an unscoped `report` computes one; see
+`--styles`/`--anatomy`) — the total would describe only the part that ran.
+Only an unscoped `report` computes one; see
 [report-structure.md](./report-structure.md#health-score).
 
 `--no-timestamp` omits the "generated at" line, for byte-comparison in CI.

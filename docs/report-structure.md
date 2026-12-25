@@ -129,14 +129,24 @@ pathological count above the denominator floors the pillar at 0 rather than
 going negative. **Density-normalized, deliberately**: every pillar is a RATE,
 never a raw count, so a codebase twice the size with proportionally the same
 drift scores the same — the point of a number meant to be compared release
-over release as a project grows. A denominator of zero (the surface never ran,
-or censused nothing) reads as "nothing to grade" and awards that pillar full
-marks, not zero.
+over release as a project grows.
 
-`healthScorePillars` in `verify --json` (and the score line `report` renders)
-always sums to exactly `healthScore` — each pillar is rounded once, and the
-total is the sum of the already-rounded pillars, never a separately-rounded
-figure that could disagree with them.
+**Only what was checked is scored.** A pillar is `null` in
+`healthScorePillars`, and reads `not checked` in text, when none of its rules
+ran (its surface was skipped, or the rules are `off`) or its denominator is
+zero. The total is the points of the pillars that were graded, as a share of
+the points those pillars can earn, out of 100. With all four graded, that is
+exactly the sum of `healthScorePillars`: each is rounded once, never again in
+the total.
+
+**No score without styles.** Value Discipline is 60 of the 100 points, so a run
+that compared no declared style with a stylesheet (`counts.styleBindings` is 0)
+has no score: `healthScore` is `null`, and `healthScoreReason` says why (`no
+contract loaded`, or `no style was compared with a contract`).
+[`styles/styling-unread`](./rules.md) names each component whose styling was
+not checked: one styled with utility classes, inline styles or styles written
+in script, or one whose contract declares no styles. `verify --fail-below`
+fails when there is no score.
 
 The score is computed from the SAME `exempted`/`rules: "off"`-filtered
 findings every other view of a run sees (above: "a clean report and a
@@ -154,11 +164,9 @@ measurement, so `verify --staged` reports no score at all, and rejects
 **Not computed under a narrowed `report` scope, either.** `report
 --components` (or `--tokens`/`--styles`/`--anatomy`) runs a genuine partial
 census, not a staged subset of a full one — a pillar whose surface never ran
-has a zero/missing denominator, which the density rule above reads as
-"nothing to grade" and awards full marks. Left as-is, a narrowed `report`
-invocation would print an inflated score (every un-run pillar maxed out)
-rather than an honest one. Any of the four scope flags skips the score the
-same way `--staged` does; only an unscoped `report` run computes one.
+is not graded, so the total would describe only the part that ran, under the
+same name as the whole. Any of the four scope flags skips the score the same
+way `--staged` does; only an unscoped `report` run computes one.
 
 `verify --fail-below <score>` gates on the total, composing with (never
 replacing) `--fail-on`'s severity gate — see [`docs/cli.md`](./cli.md#verify--the-composed-ci-gate-phase-2).
@@ -259,6 +267,9 @@ reviews to find the errors. `report.actions` (config) is prose shown once per
 a rule can mix sides (`components/prop-unexpected` fires on `code` and
 `design`), and misattributing one side's fix advice to the whole table would
 tell a reader to fix the wrong half.
+
+A part that graded nothing reads `not checked` in that line, and a run with no
+score reads `Health score: none (<why>)`.
 
 The `terminal` format renders the health score line first, then the same
 findings as `audit`'s own human output — a severity summary, then the same

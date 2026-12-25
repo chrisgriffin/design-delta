@@ -22,7 +22,9 @@
  * for `--fail-on`: a project can be below its severity threshold (no errors)
  * and still below its score threshold (a pile of warn-severity raw values), or
  * the reverse. Both are checked and either can fail the run on its own —
- * composing, not overriding, exactly as the issue's plan requires. The score
+ * composing, not overriding, exactly as the issue's plan requires. A run that
+ * checked too little to have a score (issue #216) fails it, whatever the
+ * number: a gate nothing was measured against has not been met. The score
  * itself is computed from `audit`'s findings AND `lint`'s (the Consistency
  * pillar is lint-only) via `cli/gather-health-score.mjs`, which reuses both
  * subcommands wholesale for the same "one assembly of what ran" reason `audit`
@@ -78,7 +80,7 @@ import {
 } from "../../core/findings.mjs"
 import { resolvePaths, resolveRunConfig } from "../../core/config.mjs"
 import { loadContracts } from "../../spec/contracts.mjs"
-import { PILLAR_LABELS, PILLAR_MAX } from "../../core/health-score.mjs"
+import { renderHealthScoreLine } from "../../core/report.mjs"
 import { parseCommandFlags } from "../flags.mjs"
 import { runAudit } from "./audit.mjs"
 import { gatherHealthScore, sink } from "../gather-health-score.mjs"
@@ -94,6 +96,9 @@ export const FLAG_SPEC = {
 // only. Default "error" preserves the pre-#227 gate exactly.
 const FAIL_ON_VALUES = [...SEVERITIES, "none"]
 const DEFAULT_FAIL_ON = "error"
+
+const STAGED_NO_SCORE =
+  "not computed under --staged (pillars are not staged-scoped — run without --staged for a score)"
 
 // `--fail-below` is unset by default — no score gate unless a project asks
 // for one, the same "editing a config must never silently turn an
@@ -224,11 +229,13 @@ export async function runVerify(cmdArgv, ctx) {
   // numerator with project-wide denominators (Token Health, Consistency),
   // so a "staged score" would be a number, not a measurement — the same
   // reasoning `--fail-below` + `--staged` already refuses above.
-  const { total: healthScore, pillars: healthScorePillars } = opts.staged
-    ? { total: null, pillars: null }
+  const health = opts.staged
+    ? { total: null, pillars: null, reason: STAGED_NO_SCORE }
     : await gatherHealthScore(audit, { io, globalOpts, bus })
+  const healthScore = health.total
   const belowScoreGate =
-    failBelow.value !== null && healthScore < failBelow.value
+    failBelow.value !== null &&
+    (healthScore === null || healthScore < failBelow.value)
   const unchecked = uncheckedSurfaces(
     {
       contracts: contracts.contracts,
@@ -274,7 +281,8 @@ export async function runVerify(cmdArgv, ctx) {
             ),
           },
           healthScore,
-          healthScorePillars,
+          healthScorePillars: health.pillars,
+          healthScoreReason: health.reason,
           // Reported, never gating — see the module docblock.
           diagnostics: audit.diagnostics,
         },
@@ -328,22 +336,18 @@ export async function runVerify(cmdArgv, ctx) {
   }
 
   if (opts.staged) {
-    lines.push(
-      "      health score: not computed under --staged (pillars are not staged-scoped — run without --staged for a score)",
-    )
+    lines.push(`      health score: ${STAGED_NO_SCORE}`)
   } else {
-    const pillarSummary = Object.keys(PILLAR_MAX)
-      .map(
-        key =>
-          `${PILLAR_LABELS[key]} ${healthScorePillars[key]}/${PILLAR_MAX[key]}`,
-      )
-      .join(", ")
-    lines.push(`      health score: ${healthScore}/100 (${pillarSummary})`)
+    lines.push(
+      `      ${renderHealthScoreLine(health).replace("Health", "health")}`,
+    )
     if (failBelow.value !== null) {
       lines.push(
-        belowScoreGate
-          ? `FAIL  health score ${healthScore} below --fail-below ${failBelow.value}`
-          : `OK    health score ${healthScore} meets --fail-below ${failBelow.value}`,
+        healthScore === null
+          ? `FAIL  no health score to compare with --fail-below ${failBelow.value}`
+          : belowScoreGate
+            ? `FAIL  health score ${healthScore} below --fail-below ${failBelow.value}`
+            : `OK    health score ${healthScore} meets --fail-below ${failBelow.value}`,
       )
     }
   }
