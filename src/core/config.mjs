@@ -274,7 +274,8 @@ export const DEFAULT_PATHS = {
   decisionsFile: ".agents/design-delta/decisions.json",
 }
 
-/** @type {{stylesSuffix: undefined, codeConnectSuffix: undefined, contractSuffix: string, cssVarPrefix: string, groupedDirs: string[], nonComponentFileSuffixes: undefined, iconFilePrefix: string, designVarNamespaces: object, opacityExtension: undefined, opacityScale: number}} */
+// Read `stylesSuffix` through `listStylesSuffixes`: a string or a list.
+/** @type {{stylesSuffix: string | string[] | undefined, codeConnectSuffix: undefined, contractSuffix: string, cssVarPrefix: string, groupedDirs: string[], nonComponentFileSuffixes: undefined, iconFilePrefix: string, designVarNamespaces: object, opacityExtension: undefined, opacityScale: number}} */
 export const DEFAULT_CONVENTIONS = {
   // No default: whether/how a project separates component styles into their
   // own file is genuinely project-specific (CSS modules, SCSS modules,
@@ -352,6 +353,17 @@ export function resolvePaths(config) {
  */
 export function resolveConventions(config) {
   return { ...DEFAULT_CONVENTIONS, ...((config && config.conventions) || {}) }
+}
+
+/**
+ * `conventions.stylesSuffix` as a list (#223): a string is one suffix, a
+ * list is several, and unset or `""` is none.
+ * @param {object} config
+ * @returns {string[]}
+ */
+export function listStylesSuffixes(config) {
+  const { stylesSuffix } = resolveConventions(config)
+  return [stylesSuffix].flat().filter(Boolean)
 }
 
 /**

@@ -74,7 +74,7 @@ Directory/file naming conventions the code-side component inventory applies. See
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `stylesSuffix` | string | Style-module file suffix (e.g. ".module.scss", ".module.css"). No default — projects vary in how they author component styles. |
+| `stylesSuffix` | one of several shapes — see description | Style-module file suffix: a string (e.g. ".module.css") or, for a project whose components use more than one kind of style module, an array of them (e.g. [".module.css", ".module.scss"]). `query raw-values` reads every file on any listed suffix; `scaffold` reads the first listed whose file sits beside the component. No default — projects vary in how they author component styles. |
 | `codeConnectSuffix` | string | Design-to-code binding file suffix — the design tool's own Code Connect convention, when one is configured. No default. |
 | `contractSuffix` | string | Component-contract file suffix (e.g. ".contract.json"). |
 | `cssVarPrefix` | string | The shipped CSS custom-property namespace prefix (e.g. "--"). No project-specific namespace (like v1's "--system-") ships as a default. |
