@@ -125,6 +125,12 @@ const RULE_OVERRIDES = {
     reason:
       "A custom property outside the token system is a value that escaped it; moving it into the tokens is the usual answer.",
   },
+  "styles/styling-unread": {
+    options: ["change-contract", "accept", "waive", "track"],
+    recommended: "change-contract",
+    reason:
+      "If the component has a stylesheet, name it in the contract and it is checked from then on. Accept it if the component is styled another way on purpose.",
+  },
   "components/unused-component": {
     options: ["accept", "track", "waive", "fix-code"],
     recommended: "accept",

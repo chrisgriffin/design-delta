@@ -2,7 +2,7 @@
 
 Generated from the rule registries in [`src/index.mjs`](../src/index.mjs) — **do not hand-edit this file**, it is overwritten by `node scripts/generate-rules-reference.mjs` (checked in CI via the same script's `--check` flag).
 
-Every finding this engine emits carries the id of the rule that raised it. There are 61 rules across 6 surfaces.
+Every finding this engine emits carries the id of the rule that raised it. There are 62 rules across 6 surfaces.
 
 A rule's severity is a default, not a verdict: `rules["<id>"]` in the project's config overrides it, and `"off"` disables the rule outright. Per-entity waivers go in `exemptions` — see the [config reference](./config-reference.md).
 
@@ -76,6 +76,7 @@ Where a component's styles get their values — whether each element/property pa
 | `styles/design-binding-missing` | review | The contract declares a token binding, and no variable the design component binds anywhere in its tree maps to that token — component-level coverage: it says the design side never binds the token, not which element should. Element-level precision follows the design-side anatomy mapping. Requires a bindings gather (`gather --bindings` + `ingest --bindings`); a snapshot without `usedVars` is skipped silently, never reported. Three declared bindings are never reported, each stated on the run's `skipped` channel with its reason: one whose style property the active provider declares it cannot express as a node-level variable (see that provider's own `unbindableProperties`), one whose token resolves to zero (an unset value binds no variable), and one a `design.options.tokenMap` redirect sends to a different token than the contract names (out of reach by construction, whatever the design file does). When none of those three skips applies, a component that binds a primitive where the contract declares the semantic token aliasing it is reported, naming the token to bind: components bind semantic tokens (design-delta's ADR-005). |
 | `styles/element-unmapped` | review | This anatomy element could not be confidently mapped to a stylesheet selector — a coverage note, never a style finding for its bindings. |
 | `styles/raw-value` | warn | The contract declares a token binding for this element/property, but the stylesheet hardcodes a literal value instead. |
+| `styles/styling-unread` | review | The component's styling was not checked: its contract names no stylesheet in `sources.code.styles`, while the code sets class names, inline styles or styles written in script, or the contract declares `styles` nothing was compared with. Only a `.css` or `.scss` file the contract names is read. A component that sets no styling of its own, or only passes on what its caller gives it, is not reported. |
 | `styles/token-mismatch` | error | Both sides bind a token for this element/property, but to different tokens. |
 | `styles/variant-unmapped` | review | A declared style variant could not be confidently mapped to a stylesheet selector, so none of its bindings were checked — a coverage note, never a style finding. |
 

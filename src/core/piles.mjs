@@ -73,6 +73,7 @@ export const PILE_RULES = {
   "anatomy/coverage-declined": "review",
   "styles/element-unmapped": "review",
   "styles/variant-unmapped": "review",
+  "styles/styling-unread": "review",
   "components/prop-type-unresolved": "review",
   "anatomy/attribute-unresolved": "review",
   "components/unused-component": "review",

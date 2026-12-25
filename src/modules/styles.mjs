@@ -192,6 +192,13 @@ export const RULES = [
       "A declared style variant could not be confidently mapped to a stylesheet selector, so none of its bindings were checked — a coverage note, never a style finding.",
   },
   {
+    id: "styles/styling-unread",
+    surface: "styles",
+    defaultSeverity: "review",
+    description:
+      "The component's styling was not checked: its contract names no stylesheet in `sources.code.styles`, while the code sets class names, inline styles or styles written in script, or the contract declares `styles` nothing was compared with. Only a `.css` or `.scss` file the contract names is read. A component that sets no styling of its own, or only passes on what its caller gives it, is not reported.",
+  },
+  {
     id: "styles/design-binding-missing",
     surface: "styles",
     defaultSeverity: "review",
@@ -1128,6 +1135,52 @@ export function styledNodes(anatomy) {
     }
   }
   return nodes
+}
+
+/**
+ * Report every contract whose component's styling this run did not read
+ * (issue #216): no stylesheet to compare, and either the code sets styling
+ * or the contract declares some. Silence there read as a clean component.
+ *
+ * @param {Array<{id: string, contract: object}>} contracts
+ * @param {{files: Array<{file: string, styling: string[], stylesheets: string[]}>}} stylingCensus
+ *   the framework adapter's `censusStyling(...)` result
+ * @param {object} [config] the project's (unresolved) config
+ * @returns {object[]} findings, one per component at most
+ */
+export function runUnreadStylingCheck(contracts, stylingCensus, config = {}) {
+  const { rules: rulesConfig } = resolveConfig(config)
+  const findings = []
+  const emit = createEmitter(findings, {
+    rulesConfig,
+    registry,
+    subjectKeys: SUBJECT_KEYS,
+    side: "code",
+  })
+  const byFile = new Map(stylingCensus.files.map(entry => [entry.file, entry]))
+
+  for (const { id, contract } of sortById(contracts)) {
+    const code = contract.sources?.code
+    if (code?.styles) continue
+    const { styling = [], stylesheets = [] } = byFile.get(code?.path) ?? {}
+    const declared = Object.keys(contract.styles ?? {}).length > 0
+    if (styling.length === 0 && !declared) continue
+
+    const why = [
+      ...(styling.length > 0 ? [`the code sets ${styling.join(" and ")}`] : []),
+      ...(declared ? ["the contract declares styles"] : []),
+    ].join(" and ")
+    const imported =
+      stylesheets.length > 0
+        ? `; the code imports ${stylesheets.join(", ")}`
+        : ""
+    emit("styles/styling-unread", {
+      entity: id,
+      message: `the styling of "${id}" was not checked: its contract names no stylesheet, but ${why}${imported}`,
+      data: { styling, stylesheets, declared },
+    })
+  }
+  return findings
 }
 
 /**
