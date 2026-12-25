@@ -383,6 +383,32 @@
           "description": "Name of the framework adapter (see FRAMEWORKS in src/sources/frameworks.mjs)."
         }
       }
+    },
+    "rendered": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^_": {}
+      },
+      "required": ["components"],
+      "description": "Pages to read rendered styles from (design-delta's ADR-007). `design-delta observe` opens each one in a headless browser and saves what it finds; `audit` compares that with the contracts. Absent means no page is read.",
+      "properties": {
+        "baseUrl": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Where the pages are served, e.g. `http://localhost:3000`. Each component's `url` is resolved against it; `observe --base-url` overrides it for one run."
+        },
+        "components": {
+          "type": "object",
+          "description": "The page that renders each component, keyed by contract id.",
+          "patternProperties": {
+            "^_": {}
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/renderedComponent"
+          }
+        }
+      }
     }
   },
   "$defs": {
@@ -567,6 +593,43 @@
               "$ref": "#/$defs/aliasFoldingRule"
             }
           }
+        }
+      }
+    },
+    "renderedComponent": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^_": {}
+      },
+      "required": ["url", "elements"],
+      "properties": {
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A plain page URL, absolute or relative to `baseUrl`."
+        },
+        "elements": {
+          "type": "object",
+          "required": ["root"],
+          "patternProperties": {
+            "^_": {}
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "A CSS selector for each anatomy element to read, by the element's name in the contract. `root`, the component's outermost element, is required. The first match on the page is read."
+        },
+        "props": {
+          "type": "object",
+          "patternProperties": {
+            "^_": {}
+          },
+          "additionalProperties": {
+            "type": ["string", "number", "boolean"]
+          },
+          "description": "The props the page renders the component with, where they differ from the contract's defaults. They decide which `styles` variants apply."
         }
       }
     }

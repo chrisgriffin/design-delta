@@ -16,6 +16,7 @@ The authoritative shape of a consuming project's config (default location `desig
 - [`report`](#report)
 - [`lint`](#lint)
 - [`code`](#code)
+- [`rendered`](#rendered)
 
 ## `$schema`
 
@@ -146,3 +147,14 @@ Which UI framework the audited code is written in. One active framework at a tim
 | Field | Type | Description |
 | --- | --- | --- |
 | `framework` | enum: `"react"` | Name of the framework adapter (see FRAMEWORKS in src/sources/frameworks.mjs). |
+
+## `rendered`
+
+Pages to read rendered styles from (design-delta's ADR-007). `design-delta observe` opens each one in a headless browser and saves what it finds; `audit` compares that with the contracts. Absent means no page is read.
+
+**Type:** object
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `baseUrl` | string | Where the pages are served, e.g. `http://localhost:3000`. Each component's `url` is resolved against it; `observe --base-url` overrides it for one run. |
+| `components` | object | The page that renders each component, keyed by contract id. |
