@@ -155,29 +155,41 @@ const unique = values => [...new Set(values)]
  * to follow the token, except under `font`: a token there may hold only some
  * of its parts.
  *
- * @returns {{outcome: "bound"|"raw"|"mismatch"|"unchecked", detail?: string}}
+ * @returns {Array<{outcome: "bound"|"raw"|"mismatch"|"unchecked", detail?: string}>}
  */
 function judgeSlot(key, cssVar, observed, variables) {
   if (observed.length === 0)
-    return { outcome: "unchecked", detail: "no border is drawn" }
+    return [{ outcome: "unchecked", detail: "no border is drawn" }]
   const others = observed.filter(style => !style.follows.includes(cssVar))
   if (
     others.length === 0 ||
     (key === "font" && others.length < observed.length)
   )
-    return { outcome: "bound" }
+    return [{ outcome: "bound" }]
   if (!variables.includes(cssVar))
-    return {
-      outcome: "unchecked",
-      detail: `the page has no custom property "${cssVar}"`,
-    }
+    return [
+      {
+        outcome: "unchecked",
+        detail: `the page has no custom property "${cssVar}"`,
+      },
+    ]
+  // A side that follows another variable and a side that follows none are
+  // two findings: neither hides the other.
   const followed = unique(others.flatMap(style => style.follows)).sort()
-  if (followed.length > 0)
-    return { outcome: "mismatch", detail: followed.join(", ") }
-  return {
-    outcome: "raw",
-    detail: unique(others.map(style => style.value)).join(" "),
-  }
+  const fixed = others.filter(style => style.follows.length === 0)
+  return [
+    ...(followed.length > 0
+      ? [{ outcome: "mismatch", detail: followed.join(", ") }]
+      : []),
+    ...(fixed.length > 0
+      ? [
+          {
+            outcome: "raw",
+            detail: unique(fixed.map(style => style.value)).join(" "),
+          },
+        ]
+      : []),
+  ]
 }
 
 function judgeElement(
@@ -203,16 +215,23 @@ function judgeElement(
       if (value.kind === "raw") continue // sanctioned by the contract
       const cssVar = candidateVarName(value.tokenId, cssVarPrefix)
       if (!cssVar) continue // the id names no custom property, as in `styles`
-      const { outcome, detail } = judgeSlot(
+      const judgements = judgeSlot(
         key,
         cssVar,
         longhands.map(longhand => styles.get(longhand)).filter(Boolean),
         variables,
       )
-      const line = `${outcome}\n${value.tokenId}\n${detail}`
-      if (!outcomes.has(line))
-        outcomes.set(line, { outcome, detail, token: value.tokenId, slots: [] })
-      outcomes.get(line).slots.push(slot)
+      for (const { outcome, detail } of judgements) {
+        const line = `${outcome}\n${value.tokenId}\n${detail}`
+        if (!outcomes.has(line))
+          outcomes.set(line, {
+            outcome,
+            detail,
+            token: value.tokenId,
+            slots: [],
+          })
+        outcomes.get(line).slots.push(slot)
+      }
     }
 
     for (const { outcome, detail, token, slots } of outcomes.values()) {
@@ -310,7 +329,10 @@ export function runRenderedCheck(contracts, observations, config) {
         variables,
       )
     for (const name of Object.keys(contract.styles ?? {}))
-      if (!elements.some(element => element.name === name))
+      if (
+        !name.startsWith("_") && // a comment, as in `styles`
+        !elements.some(element => element.name === name)
+      )
         emit("styles/rendered-unchecked", {
           entity: `${id}.${name}`,
           message: `"${name}" declares styles, which were not checked on the page: the config gives no selector for it`,

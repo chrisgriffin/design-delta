@@ -898,6 +898,8 @@ export async function runAudit(cmdArgv, ctx) {
     readsPages && stagedScope ? STAGED_RENDERED_REASON : null
   let renderedCounts = {}
   let everyPageRead = false
+  // What a read page could not answer, per binding (ADR-007).
+  let renderedUnchecked = []
   // The components whose styling is the page's to answer for. Under --staged
   // no page is read, and the skip above already says so.
   let styledOnPage = new Set(
@@ -953,6 +955,9 @@ export async function runAudit(cmdArgv, ctx) {
       styleFindings = styleFindings.concat(renderedFindings)
       renderedSkipped = unread
       everyPageRead = judged.size === observations.length
+      renderedUnchecked = renderedFindings.filter(
+        finding => finding.ruleId === "styles/rendered-unchecked",
+      )
       styledOnPage = new Set([...judged.keys()].filter(id => judged.get(id)))
       renderedCounts = {
         renderedComponents: judged.size,
@@ -1087,6 +1092,21 @@ export async function runAudit(cmdArgv, ctx) {
   // `resolvedConfig` is the same value validated above — every module reads
   // it when it decides a severity.
   const evaluatedRuleIds = new Set()
+  // A read page can still leave one binding unchecked, and an exemption on
+  // it then has no evidence either way: the unchecked finding's entity and
+  // subject say which. Each names its element: one whose whole page went
+  // unread leaves no rendered rule evaluated at all.
+  const renderedRuleIds = new Set(
+    renderedRules
+      .map(rule => rule.id)
+      .filter(id => id !== "styles/rendered-unchecked"),
+  )
+  const covers = (finding, entry) =>
+    entry.entity === finding.entity &&
+    Object.entries(finding.data.subject).every(
+      ([key, value]) =>
+        entry.subject?.[key] === undefined || entry.subject[key] === value,
+    )
   const collectRules = (ran, moduleRules, moduleRegistry) => {
     if (!ran) return
     for (const rule of moduleRules) {
@@ -1143,7 +1163,13 @@ export async function runAudit(cmdArgv, ctx) {
           ? "off"
           : resolveRuleConfig(ruleId, resolvedConfig.rules, exemptionsRegistry)
               .severity,
-      wasEvaluated: ruleId => evaluatedRuleIds.has(ruleId),
+      wasEvaluated: (ruleId, entry) =>
+        evaluatedRuleIds.has(ruleId) &&
+        !(
+          entry &&
+          renderedRuleIds.has(ruleId) &&
+          renderedUnchecked.some(finding => covers(finding, entry))
+        ),
     },
   )
   const sortedFindings = sortFindings(afterExemptions)

@@ -9,7 +9,7 @@
 
 import { readFileSync } from "node:fs"
 
-import { loadPeer } from "../peer.mjs"
+import { loadFirstPeer } from "../peer.mjs"
 
 const DRIVERS = ["playwright", "playwright-core"]
 const VIEWPORT = { width: 1280, height: 800 }
@@ -69,7 +69,8 @@ async function observeOne(context, { url, elements }, timeout) {
  * @param {number} [options.timeout] milliseconds one page may take to load,
  *   and again to show every element named
  * @param {(id: string) => void} [options.onPage] called before each page
- * @param {string[]} [options.drivers] the modules to try, in turn
+ * @param {string[]} [options.drivers] the modules to try, in turn, every one
+ *   in the project before any in the engine
  * @returns {Promise<{skipped: string|null, results: Array<{id: string, reason?: string, observed?: object}>}>}
  *   `skipped` says why no page was opened at all; otherwise one result per
  *   target, in the order given, with the probe's `observed` or a `reason`.
@@ -78,7 +79,7 @@ export async function observePages(
   targets,
   { root, timeout = 15000, onPage = () => {}, drivers = DRIVERS },
 ) {
-  const driver = drivers.map(name => loadPeer(name, { root })).find(Boolean)
+  const driver = loadFirstPeer(drivers, { root })
   if (!driver)
     return {
       skipped:

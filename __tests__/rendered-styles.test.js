@@ -10,7 +10,7 @@ import { join } from "node:path"
 
 import { runObserve } from "../src/cli/commands/observe.mjs"
 import { runRenderedCheck } from "../src/modules/rendered.mjs"
-import { loadPeer } from "../src/sources/peer.mjs"
+import { loadFirstPeer, loadPeer } from "../src/sources/peer.mjs"
 import { observePages } from "../src/sources/rendered/browser.mjs"
 import { probe } from "../src/sources/rendered/probe.mjs"
 import { runCommand, runMain } from "./helpers/cli-capture.mjs"
@@ -405,6 +405,17 @@ describe("observe, without a page to read", () => {
     expect(none.skipped).toMatch(/^install playwright-core to observe pages/)
     expect(loadPeer("not-a-driver")).toBeNull()
   })
+
+  // The engine resolves `ajv` itself; the project has only the second name.
+  it("takes any driver the project has before one only the engine has", () => {
+    root = makeTempRoot("dd-rendered-", {
+      "node_modules/own-driver/index.js": "module.exports = { own: true }",
+    })
+    expect(loadFirstPeer(["ajv", "own-driver"], { root })).toEqual({
+      own: true,
+    })
+    expect(loadFirstPeer(["ajv", "not-a-driver"], { root })).toBeTruthy()
+  })
 })
 
 describe("a snapshot that does not answer for the code", () => {
@@ -511,9 +522,51 @@ describe("a snapshot that does not answer for the code", () => {
     )
     expect(await stale()).toEqual([false, ["styles/rendered-unchecked"]])
     await run("observe")
+    // Read, but with no element for "root": still no evidence either way.
     const [isStale, rules] = await stale()
-    expect(isStale).toBe(true)
+    expect(isStale).toBe(false)
     expect(rules).toHaveLength(4)
+  })
+
+  // A page read in full can still leave one binding unchecked.
+  it("leaves an exemption alone on a binding the page could not answer", async () => {
+    const SHOWS = `async options => {
+      if (!options) throw new Error("no chromium")
+      const follows = JSON.parse(require("node:fs").readFileSync(
+        require("node:path").join(__dirname, "../../follows.json"), "utf8"))
+      return {
+        close: async () => {},
+        newContext: async () => ({ newPage: async () => ({
+          goto: async () => null, waitForFunction: async () => {}, close: async () => {},
+          evaluate: async () => ({ variables: [], elements: [{ name: "root", styles: [
+            { property: "background-color", value: "red", set: true, follows },
+          ] }] }),
+        }) }),
+      }
+    }`
+    const subject = { element: "root", property: "background" }
+    project(
+      { save: page("/up") },
+      {
+        config: {
+          exemptions: {
+            "styles/rendered-raw-value": [
+              { entity: "save.root", subject, reason: "r" },
+            ],
+          },
+        },
+        files: { ...driver(SHOWS), "follows.json": "[]" },
+      },
+    )
+    const stale = async () => {
+      await run("observe")
+      const { findings } = await json("audit", "--styles")
+      return findings.some(f => f.ruleId === "coverage/stale-exemption")
+    }
+    // A typed colour, and the page has no "--primary" to try it with.
+    expect(await stale()).toBe(false)
+    writeFileSync(join(root, "follows.json"), '["--primary"]')
+    expect(await stale()).toBe(true)
   })
 
   it("is not read under --staged, which does not fail for it", async () => {
@@ -633,6 +686,29 @@ describe("judging what a page showed", () => {
         'unchecked: "root" declares the token "nowhere" for "background", which was not checked on the page: the page has no custom property "--nowhere"',
       ],
       1,
+    ])
+  })
+
+  it("passes over a comment key among the styles", () => {
+    const styles = { _note: "why", root: { base: { color: token("ink") } } }
+    const shown = { root: [style("color", "red", ["--ink"])] }
+    expect(judge(styles, shown)).toEqual([[], 1])
+  })
+
+  it("reports a hardcoded side beside one that follows another variable", () => {
+    const styles = { root: { base: { border: { color: token("line") } } } }
+    const shown = {
+      root: [
+        style("border-top-color", "red", ["--other"]),
+        style("border-bottom-color", "rgb(200, 0, 0)"),
+      ],
+    }
+    expect(judge(styles, shown)).toEqual([
+      [
+        'raw-value: "root" declares the token "line" for "border.color", but the page shows a hardcoded rgb(200, 0, 0): no custom property moves it',
+        'token-mismatch: "root" declares the token "line" for "border.color", but on the page it follows --other',
+      ],
+      2,
     ])
   })
 
