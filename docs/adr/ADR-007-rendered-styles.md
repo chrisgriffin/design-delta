@@ -1,0 +1,155 @@
+---
+status: accepted
+date: 2026-12-24
+---
+
+# ADR-007: Styles are also checked in the rendered page
+
+## Context
+
+The styles check reads one stylesheet per contract, as text. That covers plain
+CSS, CSS Modules and SCSS written close to CSS. It does not cover:
+
+- **Utility classes.** There is no stylesheet to name. On shadcn/ui's Button a
+  hardcoded red background and a 37px height both passed.
+- **CSS-in-JS**, for the same reason.
+- **Preprocessor features.** A Sass mixin's output is not in the source, so
+  the check reports bindings as missing that are there.
+- **The cascade.** A later rule can override a bound value with a literal, and
+  the text of one file cannot show it.
+
+A parser per styling technology would close these one at a time, and each
+would stay a guess about what the browser does. The browser already resolves
+all of them to one thing: the computed style of an element. A computed value
+alone is not enough, though. `rgb(23, 23, 23)` may come from a token or be
+typed by hand, and the two look the same.
+
+Two earlier decisions bound the answer. An audit reads a tool's output and
+never runs the tool, the shape ADR-003 set for the design side: gather, save a
+snapshot, audit the snapshot. And no check compares pictures (ADR-001 D1).
+
+## Decision
+
+### 1. Change a token, and watch what moves
+
+A token reaches the page as a CSS custom property. Set it to an improbable
+value on the elements around the component and read the component's computed
+styles again. A style that changed **follows** that token. One that changes
+for no custom property the page has is **fixed**: somebody typed it.
+
+The test is only "changed or not". The value a style changes to is never
+compared, so rounding, color spaces and units cannot cause a finding. A
+hardcoded color equal to the token's value is still caught, because it does
+not move.
+
+The details that make this honest:
+
+- The property is set on the component's **ancestors**, never on the component.
+  A component that redeclares a token as its own literal then reads as fixed,
+  which it is.
+- Several values are tried, a color, a length, two numbers and a word that is
+  valid nowhere, so a style whose value happens to equal one of them, or that
+  falls back to its initial value, is not missed.
+- Values are read as **computed**, not as laid out, so a height that grows with
+  its padding does not read as following the padding's token.
+- Transitions and animations are off during the test. A color that takes 150ms
+  to change would otherwise read as fixed.
+- Everything happens in one synchronous step in the page, and every change is
+  undone.
+
+### 2. `observe` opens the browser, `audit` does not
+
+`design-delta observe` opens each page the config names in a headless browser
+and writes `rendered-styles.json` beside the design snapshots. `audit`,
+`verify` and `report` read that file. They never open a browser, run a build or
+start a server; the project starts its own pages.
+
+The snapshot holds facts about the page, not judgments: for each element, each
+style's value and the custom properties it follows. The contract is compared
+at audit time, so editing a contract does not need a new observation.
+
+### 3. A page is a plain URL
+
+The config maps a contract to a URL and to a selector per anatomy element. The
+engine names no component workshop. A workshop's page works because it is a
+URL, the same as any route.
+
+### 4. The driver is an optional peer
+
+`playwright-core` (or `playwright`) is loaded from the project when `observe`
+runs, the way `typescript` already is. Nothing is added to the runtime
+dependencies, and a project that never observes installs nothing.
+
+### 5. What is reported
+
+A declared binding is judged as follows, using the base styles plus the
+variants that match the rendered props.
+
+| What the page shows                              | Rule                               | Severity |
+| ------------------------------------------------ | ---------------------------------- | -------- |
+| The style follows the declared token             | none                               |          |
+| No custom property moves it: a hardcoded value   | `styles/rendered-raw-value`        | warn     |
+| It follows other custom properties, not this one | `styles/rendered-token-mismatch`   | warn     |
+| It cannot be judged, with the reason             | `styles/rendered-unchecked`        | review   |
+| A fixed value on a style the contract leaves out | `styles/rendered-undeclared-value` | review   |
+
+**"No token can move it" and "the token is not there" are different facts.**
+When the page has no custom property for the declared token, nothing could have
+moved the style, so it is `rendered-unchecked`, never a hardcoded value. The
+same holds for an element the config gives no selector for, and for a component
+whose code file changed since it was observed.
+
+The last row exists because a contract cannot declare every style; a height is
+the common case. Values that carry no design decision are left out: zero,
+`auto`, `none`, a percentage, transparent, a border that is not drawn, and
+anything the element inherits or the browser gives it by default.
+
+**A page that was not read is never a pass.** A navigation error, an error
+status, a selector that matches nothing, and a missing or invalid snapshot each
+put the reason under `skipped.rendered`. `verify` fails on that unless
+`--allow-skipped` is given, and each component is also named by
+`styles/rendered-unchecked`. `observe` itself exits 1 when any component could
+not be read.
+
+**Only judged bindings are scored.** They join Value Discipline's denominator
+one by one. An unchecked binding is in neither half of the fraction, so a run
+where every page failed has no score rather than 100/100.
+
+### 6. The first slice
+
+Resting styles, one page per component, the browser's default color scheme and
+one viewport.
+
+## Alternatives considered
+
+- **Map each utility class to a property.** It needs the utility framework's
+  own resolver or a copy of it, covers one technology, and still cannot see the
+  cascade.
+- **Read the built CSS.** It covers preprocessors, but not which rules apply to
+  which element, which is the question.
+- **Compare the computed value with the token's value.** It passes a hardcoded
+  value that equals the token, and fails a bound one over rounding or a color
+  space.
+- **An agent runs the browser from a printed plan**, as the design side does.
+  That exists because only an agent can reach that tool. A browser can be
+  driven from a command, so CI can run it.
+
+## Consequences
+
+- Utility classes, CSS-in-JS, preprocessors and the cascade are read by one
+  mechanism, and no styling technology is named in the engine.
+- It covers the first two items of #142 and most of #161 once a project
+  configures its pages.
+- A project has to have a page that renders the component, and tokens that
+  reach the browser as custom properties. Tokens compiled away to literals read
+  as `rendered-unchecked`.
+- A snapshot can be old. The component's code file is hashed, so an edit there
+  is noticed; an edit to a shared stylesheet is not, until the next `observe`.
+- A component with both a stylesheet and a page is checked by both. They answer
+  different questions and can both report.
+
+## Not in this slice
+
+Hover, focus and other states; dark mode and other themes; several pages or
+variants per component; shadows and other composite tokens; a typography token
+the page spells as separate properties, which reads as unchecked.
