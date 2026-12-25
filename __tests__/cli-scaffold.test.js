@@ -1524,3 +1524,40 @@ export function APIButton({ label }: APIButtonProps) {
     })
   })
 })
+
+describe("design-delta scaffold — several style suffixes (#223)", () => {
+  const SUFFIXES = {
+    conventions: { stylesSuffix: [".module.css", ".styles.scss"] },
+  }
+  const writeStyle = (project, suffix, text) =>
+    writeFileSync(
+      join(project.paths.components["icon-button"].dir, `icon-button${suffix}`),
+      text,
+    )
+
+  it("drafts styles from a file on the second suffix", async () => {
+    await withSyntheticProject(
+      customComponents([uncontracted("icon-button", STYLED_ICON_BUTTON_TSX)]),
+      async project => {
+        writeStyle(project, ".styles.scss", STYLED_ICON_BUTTON_STYLES)
+        const payload = await scaffoldJson(project, "IconButton")
+        expect(payload.stylesFile).toMatch(/icon-button\.styles\.scss$/)
+        expect(payload.styleElementCount).toBe(1)
+      },
+      SUFFIXES,
+    )
+  })
+
+  it("reads the first listed suffix when both files exist", async () => {
+    await withSyntheticProject(
+      customComponents([uncontracted("icon-button", STYLED_ICON_BUTTON_TSX)]),
+      async project => {
+        writeStyle(project, ".styles.scss", STYLED_ICON_BUTTON_STYLES)
+        writeStyle(project, ".module.css", STYLED_ICON_BUTTON_STYLES)
+        const payload = await scaffoldJson(project, "IconButton")
+        expect(payload.stylesFile).toMatch(/icon-button\.module\.css$/)
+      },
+      SUFFIXES,
+    )
+  })
+})

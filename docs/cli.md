@@ -730,7 +730,8 @@ confirm which contract it should point at.
 a declared `anatomy` element (schema-enforced), so with no anatomy there is
 nothing to key a `styles` block off. It reads the component's style file at
 `<component-basename><conventions.stylesSuffix>` (the co-location convention
-this repo's own fixtures use), maps each anatomy element to a selector with
+this repo's own fixtures use; with a list of suffixes, the first listed whose
+file exists), maps each anatomy element to a selector with
 the SAME rule `styles/element-unmapped` enforces (`modules/styles.mjs`'s
 `locateElementSelector`/`locateVariantSelector`), and drafts each mapped
 element's `base` and, per declared `enum` prop value, `variants`. An element
@@ -1196,7 +1197,8 @@ Lists every literal CSS declaration in the project's stylesheets, and says
 for each whether any token carries that exact value.
 
 Scans every file under the configured `paths.componentsDir` and
-`paths.styleRoots` whose name ends in `conventions.stylesSuffix` — the same
+`paths.styleRoots` whose name ends in `conventions.stylesSuffix`, or in any
+suffix when it is a list — the same
 config-driven scan `censusCssVars` uses, and the same one the removed
 `styles/raw-value-uncontracted` rule used to run. An unconfigured
 `stylesSuffix` means nothing to scan, which is an empty listing, not an error.

@@ -108,8 +108,16 @@
       "description": "Directory/file naming conventions the code-side component inventory applies. See DEFAULT_CONVENTIONS in src/core/config.mjs — every default here is either an ecosystem-wide convention (e.g. Storybook/test file suffixes) or empty; no consumer-specific naming ships as a default.",
       "properties": {
         "stylesSuffix": {
-          "$ref": "#/$defs/stringValue",
-          "description": "Style-module file suffix (e.g. \".module.scss\", \".module.css\"). No default — projects vary in how they author component styles."
+          "oneOf": [
+            { "$ref": "#/$defs/stringValue" },
+            {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          ],
+          "description": "Style-module file suffix: a string (e.g. \".module.css\") or, for a project whose components use more than one kind of style module, an array of them (e.g. [\".module.css\", \".module.scss\"]). `query raw-values` reads every file on any listed suffix; `scaffold` reads the first listed whose file sits beside the component. No default — projects vary in how they author component styles."
         },
         "codeConnectSuffix": {
           "$ref": "#/$defs/stringValue",

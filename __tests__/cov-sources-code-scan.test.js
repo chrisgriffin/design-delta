@@ -127,6 +127,31 @@ describe("findStyleFiles", () => {
   })
 })
 
+describe("findStyleFiles — several suffixes (#223)", () => {
+  it("lists a file on any configured suffix", () => {
+    const dir = mkdtempSync(join(tmpdir(), "dd-cov-suffixes-"))
+    try {
+      mkdirSync(join(dir, "components"))
+      for (const name of ["a.module.css", "b.module.scss", "c.css"])
+        writeFileSync(join(dir, "components", name), ".x {}")
+      expect(
+        findStyleFiles(
+          {
+            paths: { componentsDir: "components" },
+            conventions: { stylesSuffix: [".module.scss", ".module.css"] },
+          },
+          { root: dir },
+        ),
+      ).toEqual([
+        join(dir, "components", "a.module.css"),
+        join(dir, "components", "b.module.scss"),
+      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe("censusComponentUsage", () => {
   it("defaults to the working directory", () => {
     const result = inRoot(() =>

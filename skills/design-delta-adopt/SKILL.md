@@ -74,7 +74,8 @@ in the written `design-delta.json` to the owner, with where it came from:
   prefix, where every group shares a shorter one) makes every token outside
   it read as never emitted;
 - `conventions.stylesSuffix`: `init` never writes it. When components keep
-  their styles in a file beside them, it is that file's suffix, and without
+  their styles in a file beside them, it is that file's suffix (a list when
+  components use more than one kind of style module), and without
   it `scaffold` drafts no `styles` and the audit compares no bindings;
 - `design.provider`: which design tool, if any. Adoption works without one:
   the code side needs no design tool, and the design side is

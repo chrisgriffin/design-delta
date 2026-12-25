@@ -57,7 +57,11 @@ import { Logger, defineConfig, lintRunner, parse } from "@terrazzo/parser"
 import { transformCSSValue } from "@terrazzo/token-tools/css"
 
 import { compareEntities } from "../core/findings.mjs"
-import { resolveConventions, resolvePaths } from "../core/config.mjs"
+import {
+  listStylesSuffixes,
+  resolveConventions,
+  resolvePaths,
+} from "../core/config.mjs"
 import {
   formatList,
   compareStrings,
@@ -2115,7 +2119,7 @@ export function censusCssVars(
 
 /**
  * Every style file under the configured `componentsDir`/`styleRoots` whose
- * name ends in `conventions.stylesSuffix` — absolute, sorted. Config-driven,
+ * name ends in any `conventions.stylesSuffix` — absolute, sorted. Config-driven,
  * same two roots `censusCssVars` scans (a project's generated token
  * stylesheets normally sit outside the component tree). Empty when
  * `stylesSuffix` isn't configured — nothing to match, not an error.
@@ -2137,15 +2141,15 @@ export function findStyleFiles(
   { root = process.cwd(), fs = defaultFs, diagnostics = [] } = {},
 ) {
   const { componentsDir, styleRoots, ignore } = resolvePaths(config)
-  const { stylesSuffix } = resolveConventions(config)
-  if (!stylesSuffix) return []
+  const stylesSuffixes = listStylesSuffixes(config)
+  if (stylesSuffixes.length === 0) return []
 
   const scanRoots = [componentsDir, ...(styleRoots || [])]
   const files = []
   scanRoots.forEach((scanRoot, index) => {
     const dirAbs = isAbsolute(scanRoot) ? scanRoot : join(root, scanRoot)
     files.push(
-      ...collectFilesSorted(dirAbs, [stylesSuffix], fs, {
+      ...collectFilesSorted(dirAbs, stylesSuffixes, fs, {
         root,
         ignore,
         key: index === 0 ? "paths.componentsDir" : "paths.styleRoots",

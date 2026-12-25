@@ -46,7 +46,8 @@
  * name a declared `anatomy` element (schema-enforced), so with no anatomy
  * there is nothing to key a `styles` block off. It reads the component's
  * style file at `<component-basename><conventions.stylesSuffix>` (the same
- * co-location convention this repo's own fixtures use), maps each anatomy
+ * co-location convention this repo's own fixtures use; with several
+ * suffixes, the first listed whose file exists), maps each anatomy
  * element to a selector via `modules/styles.mjs`'s OWN
  * `locateElementSelector`/`locateVariantSelector` — the same mapping rule
  * `styles/element-unmapped` enforces, reused rather than reimplemented so a
@@ -74,6 +75,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 import {
+  listStylesSuffixes,
   resolveConventions,
   resolvePaths,
   resolveRunConfig,
@@ -451,32 +453,32 @@ function draftContractForComponent({
   // Styles (issue #236) — see the module docblock. Never a refusal reason,
   // same as anatomy: no configured suffix, no style file on disk, or no
   // anatomy to key off all just mean `styles` is omitted.
-  const { stylesSuffix } = resolveConventions(config)
   let stylesPath
   let styles = null
   let styleUnmappedCount = 0
   let styleTokenBindingCount = 0
-  if (stylesSuffix) {
-    const styleFileAbs = absFile.replace(/\.tsx$/, "") + stylesSuffix
-    const styleCensus = censusStyles([styleFileAbs], { root })
-    if (styleCensus.files.length === 1) {
-      const fileCensus = styleCensus.files[0]
-      stylesPath = fileCensus.file
-      if (anatomyNodeMap) {
-        // The same node set the styles check compares (base plus every
-        // variant-only node), or a node only one branch renders is drafted no
-        // styles and the scaffolded contract fails its own first audit.
-        const drafted = draftStyles(
-          Object.fromEntries(styledNodes(loadedAnatomy)),
-          buildFileIndex(fileCensus),
-          component.props,
-          resolveTokenBinding,
-        )
-        styles = drafted.styles
-        styleUnmappedCount = drafted.unmappedCount
-        styleTokenBindingCount = drafted.tokenBindingCount
-      }
+  // The first suffix, in the listed order, whose file exists (#223).
+  const styleBase = absFile.replace(/\.tsx$/, "")
+  for (const suffix of listStylesSuffixes(config)) {
+    const styleCensus = censusStyles([styleBase + suffix], { root })
+    if (styleCensus.files.length !== 1) continue
+    const fileCensus = styleCensus.files[0]
+    stylesPath = fileCensus.file
+    if (anatomyNodeMap) {
+      // The same node set the styles check compares (base plus every
+      // variant-only node), or a node only one branch renders is drafted no
+      // styles and the scaffolded contract fails its own first audit.
+      const drafted = draftStyles(
+        Object.fromEntries(styledNodes(loadedAnatomy)),
+        buildFileIndex(fileCensus),
+        component.props,
+        resolveTokenBinding,
+      )
+      styles = drafted.styles
+      styleUnmappedCount = drafted.unmappedCount
+      styleTokenBindingCount = drafted.tokenBindingCount
     }
+    break
   }
 
   const contract = buildScaffoldContract({

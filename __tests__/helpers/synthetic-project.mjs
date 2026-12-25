@@ -492,11 +492,10 @@ export function createSyntheticProject(overrides = {}) {
     writeText(tsxPath, component.tsx)
 
     let stylesPath = null
-    if (merged.conventions.stylesSuffix && component.styles) {
-      stylesPath = join(
-        compDir,
-        `${component.name}${merged.conventions.stylesSuffix}`,
-      )
+    // A list of suffixes writes the fixture at the first one (#223).
+    const [stylesSuffix] = [merged.conventions.stylesSuffix].flat()
+    if (stylesSuffix && component.styles) {
+      stylesPath = join(compDir, `${component.name}${stylesSuffix}`)
       writeText(stylesPath, component.styles)
     }
 
