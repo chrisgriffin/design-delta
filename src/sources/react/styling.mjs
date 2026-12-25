@@ -327,12 +327,17 @@ export function censusStyling(files, { root, ts: injectedTs, tsModuleName }) {
 
   const censused = []
   for (const file of [...new Set(files)].sort(compareStrings)) {
-    const sourceFile = parseFile(
-      ts,
-      join(root, file),
-      { ...compilerOptions(ts), allowJs: true },
-      root,
-    )
+    let sourceFile
+    try {
+      sourceFile = parseFile(
+        ts,
+        join(root, file),
+        { ...compilerOptions(ts), allowJs: true },
+        root,
+      )
+    } catch {
+      continue // unreadable (EACCES, ENAMETOOLONG): the props census reports it
+    }
     if (!sourceFile) continue
     const styling = stylingOf(ts, sourceFile)
     const stylesheets = stylesheetImports(ts, sourceFile)
