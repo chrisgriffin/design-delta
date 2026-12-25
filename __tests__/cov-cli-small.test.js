@@ -21,7 +21,6 @@ import { gatherHealthScore } from "../src/cli/gather-health-score.mjs"
 import { markIsNew } from "../src/cli/is-new.mjs"
 import { stagedFileScope } from "../src/cli/staged.mjs"
 import { resolveRunConfig } from "../src/core/config.mjs"
-import { PILLAR_MAX } from "../src/core/health-score.mjs"
 import { createProgress } from "../src/core/progress.mjs"
 import { loadContracts } from "../src/spec/contracts.mjs"
 import { buildEntityStates } from "../src/cli/commands/snapshot.mjs"
@@ -94,7 +93,7 @@ describe("stagedFileScope", () => {
 })
 
 describe("gatherHealthScore over an audit payload with no findings or counts", () => {
-  it("reads the missing lists as empty and awards every pillar in full", async () => {
+  it("reads the missing lists as empty and has no score", async () => {
     const project = createSyntheticProject()
     try {
       const stderr = capture()
@@ -110,8 +109,14 @@ describe("gatherHealthScore over an audit payload with no findings or counts", (
       )
       expect(stderr.text()).toBe("")
       expect(score).toEqual({
-        total: 100,
-        pillars: { ...PILLAR_MAX },
+        total: null,
+        pillars: {
+          valueDiscipline: null,
+          tokenHealth: null,
+          consistency: null,
+          criticalIssues: null,
+        },
+        reason: "no style was compared with a contract",
       })
     } finally {
       project.cleanup()

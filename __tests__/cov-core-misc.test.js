@@ -100,9 +100,7 @@ describe("countBySeverity", () => {
 describe("computeHealthScore defaults", () => {
   it("scores a run with no findings and no counts the same with or without an argument", () => {
     expect(computeHealthScore()).toEqual(computeHealthScore({}))
-    expect(computeHealthScore().total).toBe(
-      Object.values(computeHealthScore().pillars).reduce((a, b) => a + b, 0),
-    )
+    expect(computeHealthScore().total).toBeNull()
   })
 })
 

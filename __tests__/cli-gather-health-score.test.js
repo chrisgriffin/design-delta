@@ -15,12 +15,10 @@
  * of what this module does; a literal there would test nothing.
  *
  * The case that matters most is the last one. An inner `lint` run producing
- * unparseable output is swallowed and read as "no lint findings" — a
- * documented leniency, on the grounds that config is already known-valid by
- * the time this runs. Swallowed, the Consistency pillar's zero denominator
- * awards FULL marks, so a regression there does not fail: it reports a
- * healthier project. That result is pinned here against a genuinely clean
- * lint surface to show the two are indistinguishable.
+ * unparseable output does not throw, on the grounds that config is already
+ * known-valid by the time this runs. It must not read as a clean lint
+ * surface either: the Consistency pillar is left ungraded (issue #216), and
+ * that is pinned here against a genuinely clean run.
  */
 
 import { runLint } from "../src/cli/commands/lint.mjs"
@@ -48,11 +46,13 @@ const AUDIT_RESULT = {
   ],
   counts: {
     styleDeclarations: 4,
+    styleBindings: 4,
     tokens: 3,
     components: 2,
     styleFiles: 2,
     anatomyComponents: 2,
   },
+  evaluatedRules: ["styles/raw-value", "tokens/token-unreferenced"],
 }
 
 function capture() {
@@ -145,7 +145,7 @@ describe("gatherHealthScore — both surfaces reach the score (#561)", () => {
             // The AUDIT finding arrived, and so did `counts`: 1
             // `styles/raw-value` over 4 style declarations is a quarter of
             // the surface, so 60 → 45. Without `counts.styleDeclarations`
-            // the zero denominator would award the full 60.
+            // the pillar would be ungraded, and there would be no score.
             valueDiscipline: 45,
             // No token-health finding on either side.
             tokenHealth: PILLAR_MAX.tokenHealth,
@@ -156,6 +156,7 @@ describe("gatherHealthScore — both surfaces reach the score (#561)", () => {
             // Neither finding is error-severity.
             criticalIssues: PILLAR_MAX.criticalIssues,
           },
+          reason: null,
         })
       })
     } finally {
@@ -180,14 +181,14 @@ describe("gatherHealthScore — both surfaces reach the score (#561)", () => {
   })
 })
 
-describe("gatherHealthScore — an unparseable lint run is swallowed (#561)", () => {
+describe("gatherHealthScore — an unparseable lint run is not a clean one (#561, #216)", () => {
   // The inner run is broken for real rather than stubbed: a `--config` that
   // names a file which does not exist makes `runLint` fail before it writes
   // anything, so the captured stdout is "" and `JSON.parse` throws — the
   // exact path the module's `catch` covers.
   const MISSING_CONFIG = "no-such-design-delta.json"
 
-  it("returns the audit-only score instead of throwing", async () => {
+  it("scores the audit side alone instead of throwing", async () => {
     const project = createSyntheticProject({ lint: VIOLATING_VOCABULARY })
     try {
       await inProject(project, async () => {
@@ -202,18 +203,17 @@ describe("gatherHealthScore — an unparseable lint run is swallowed (#561)", ()
         )
 
         expect(score).toEqual({
-          total: 85,
+          // 75 of the 90 points left to earn.
+          total: 83,
           pillars: {
             // Unchanged: the audit side is untouched by the inner failure.
             valueDiscipline: 45,
             tokenHealth: PILLAR_MAX.tokenHealth,
-            // THE HAZARD. No lint findings means a zero numerator, which
-            // `pillarScore` reads as "nothing to grade" and awards in full —
-            // so the pillar reports BETTER than the 7 the same project
-            // scores when its lint surface is actually read.
-            consistency: PILLAR_MAX.consistency,
+            // Nothing read the lint surface, so it earns no points.
+            consistency: null,
             criticalIssues: PILLAR_MAX.criticalIssues,
           },
+          reason: null,
         })
       })
     } finally {
@@ -221,10 +221,7 @@ describe("gatherHealthScore — an unparseable lint run is swallowed (#561)", ()
     }
   })
 
-  it("is indistinguishable from a genuinely clean lint surface", async () => {
-    // Why the leniency needs a test and not just a comment: the degraded
-    // result carries no marker at all, so a caller cannot tell a lint
-    // surface that came back clean from one that never parsed.
+  it("differs from a genuinely clean lint surface", async () => {
     const violating = createSyntheticProject({ lint: VIOLATING_VOCABULARY })
     const clean = createSyntheticProject()
     try {
@@ -235,7 +232,8 @@ describe("gatherHealthScore — an unparseable lint run is swallowed (#561)", ()
         gatherHealthScore(AUDIT_RESULT, ctxFor(clean.configPath).ctx),
       )
 
-      expect(degraded).toEqual(genuinelyClean)
+      expect(degraded.pillars.consistency).toBeNull()
+      expect(genuinelyClean.pillars.consistency).toBe(PILLAR_MAX.consistency)
     } finally {
       violating.cleanup()
       clean.cleanup()

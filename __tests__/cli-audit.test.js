@@ -350,6 +350,7 @@ describe("design-delta audit — styles surface, end to end (issue #103)", () =>
         contracts: 2,
         styleFiles: 2,
         styleDeclarations: 3,
+        styleBindings: 3,
         findings: 0,
         // Always present, never conditional — see `counts.exempted` in audit.mjs.
         exempted: 0,
@@ -431,6 +432,7 @@ describe("design-delta audit — no scope flag runs every surface", () => {
         cssVars: 2,
         styleFiles: 2,
         styleDeclarations: 3,
+        styleBindings: 3,
         anatomyComponents: 2,
         findings: 2,
         // Always present, never conditional — see `counts.exempted` in audit.mjs.
