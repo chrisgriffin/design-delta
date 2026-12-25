@@ -897,7 +897,12 @@ export async function runAudit(cmdArgv, ctx) {
   let renderedSkipped =
     readsPages && stagedScope ? STAGED_RENDERED_REASON : null
   let renderedCounts = {}
-  let judgedOnPage = new Map()
+  let everyPageRead = false
+  // The components whose styling is the page's to answer for. Under --staged
+  // no page is read, and the skip above already says so.
+  let styledOnPage = new Set(
+    renderedSkipped ? Object.keys(config.rendered.components) : [],
+  )
 
   if (scopes.styles) {
     // Every loaded contract's own declared style file, deduplicated — a
@@ -947,7 +952,8 @@ export async function runAudit(cmdArgv, ctx) {
       )
       styleFindings = styleFindings.concat(renderedFindings)
       renderedSkipped = unread
-      judgedOnPage = judged
+      everyPageRead = judged.size === observations.length
+      styledOnPage = new Set([...judged.keys()].filter(id => judged.get(id)))
       renderedCounts = {
         renderedComponents: judged.size,
         renderedBindings: [...judged.values()].reduce((sum, n) => sum + n, 0),
@@ -957,7 +963,7 @@ export async function runAudit(cmdArgv, ctx) {
     // The components whose styling none of the above could read (#216).
     const scoped = contractsResult.contracts.filter(
       ({ id, contract }) =>
-        inScope(contract?.sources?.code?.path ?? "") && !judgedOnPage.get(id),
+        inScope(contract?.sources?.code?.path ?? "") && !styledOnPage.has(id),
     )
     const stylingCensus = framework.censusStyling(
       isDisabled("styles/styling-unread", resolvedConfig.rules, styleRegistry)
@@ -1100,7 +1106,15 @@ export async function runAudit(cmdArgv, ctx) {
   )
   collectRules(scopes.tokens && tokenCensus.ok, tokenRules, tokenRegistry)
   collectRules(scopes.styles, styleRules, styleRegistry)
-  collectRules(readsPages && !stagedScope, renderedRules, renderedRegistry)
+  // One page left unread leaves an exemption on its component with no evidence
+  // either way, so only the rule that says so counts as evaluated.
+  collectRules(
+    readsPages && !stagedScope,
+    everyPageRead
+      ? renderedRules
+      : renderedRules.filter(rule => rule.id === "styles/rendered-unchecked"),
+    renderedRegistry,
+  )
   collectRules(
     scopes.anatomy && !jsxCensus.skipped,
     anatomyRules,

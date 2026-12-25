@@ -317,7 +317,8 @@ an unreadable `--config` target, or an unknown rule id in `rules`/`exemptions`.
   decided: DecidedFinding[],  // always present; every exempted finding, see
                               // docs/report-structure.md § `decided`
   evaluatedRules: string[],   // the rules this run evaluated: a rule absent
-                              // here reported nothing because it never ran
+                              // here reported nothing because it never ran, or
+                              // is a rendered rule and a page was not read
   diagnostics: Diagnostic[],  // deduplicated across surfaces
   skipped?: {                 // present only if something did not run
     components?: string,      // reason (e.g. no `typescript` install)

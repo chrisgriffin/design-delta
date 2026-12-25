@@ -33,7 +33,8 @@ const TOKENS = `
   button { all: unset; box-sizing: border-box; transition: all 1s }`
 
 // The same button three times: `/bound` follows every token, `/fixed` types
-// most of them in, `/late` is drawn by script and styles only its background.
+// most of them in, `/late` is drawn by script, its icon after the button, and
+// styles only its background. `/borders` has the reset most sites start from.
 const PAGES = {
   "/bound": `<style>${TOKENS}
     .button { background-color: var(--primary); color: hsl(var(--channels));
@@ -48,7 +49,18 @@ const PAGES = {
   </style><main><button class="button" style="height: 37px">Save</button></main>`,
   "/late": `<style>${TOKENS} .button { background-color: var(--primary) }</style><main></main>
     <script>setTimeout(() => { document.querySelector("main").innerHTML =
-      '<button class="button">Save</button>' }, 200)</script>`,
+      '<button class="button">Save</button>' }, 100)
+      setTimeout(() => { document.querySelector("button").innerHTML =
+      '<i class="icon">+</i>' }, 300)</script>`,
+  "/borders": `<style>
+    :root { --line: rgb(10 20 30); --thin: 2px; --type: 500 14px/20px Inter }
+    * { border: 0 solid #e5e7eb }
+    .card { font: var(--type) }
+    .top { border: 5px solid red; border-top: var(--thin) solid var(--line) }
+    .typed { border: 2px solid var(--line) }
+    .bound { border: var(--thin) solid var(--line) }
+  </style><main><div class="card"><button class="top">A</button>
+    <button class="typed">B</button><button class="bound">C</button></div></main>`,
 }
 
 const token = id => ({ token: id })
@@ -85,12 +97,24 @@ afterEach(() => {
 
 const titled = id => id[0].toUpperCase() + id.slice(1)
 
+const anatomyOf = parts =>
+  Object.fromEntries(
+    ["root", ...parts].map(name => [
+      name,
+      {
+        type: "container",
+        element: "button",
+        ...(name === "root" ? { children: parts } : {}),
+      },
+    ]),
+  )
+
 const contract = (id, styles) => ({
   schemaVersion: 1,
   id,
   title: titled(id),
   sources: { code: { path: `components/${id}.tsx` } },
-  anatomy: { root: { type: "container", element: "button" } },
+  anatomy: anatomyOf(Object.keys(styles ?? {}).filter(name => name !== "root")),
   props: {},
   ...(styles ? { styles } : {}),
 })
@@ -154,12 +178,25 @@ const NO_BROWSER = driver(
   `async options => { throw new Error((options ? "no chrome" : "no chromium") + "\\nmore") }`,
 )
 
+// One that opens `/up` and finds nothing there, and refuses the rest.
+const OPENS = `async options => {
+      if (!options) throw new Error("no chromium")
+      return {
+        close: async () => {},
+        newContext: async () => ({ newPage: async () => ({
+          goto: async url => { if (!url.endsWith("/up")) throw new Error("refused " + url); return null },
+          waitForFunction: async () => {}, close: async () => {},
+          evaluate: async () => ({ variables: [], elements: [] }),
+        }) }),
+      }
+    }`
+
 describe("read in a real browser", () => {
   it("reports each hardcoded style, and none that follows its token", async () => {
     project({
       bound: page("/bound", { root: ".button", icon: ".icon" }),
       fixed: page("/fixed"),
-      late: page(`${baseUrl}/late`),
+      late: page(`${baseUrl}/late`, { root: ".button", icon: ".icon" }),
     })
     expect(await run("observe")).toEqual({
       code: 0,
@@ -195,6 +232,34 @@ describe("read in a real browser", () => {
       audit.findings.filter(f => f.ruleId === "styles/styling-unread"),
     ).toEqual([])
     expect((await json("verify")).unchecked).toEqual([])
+  }, 60000)
+
+  it("judges a border side by side, and only where one is drawn", async () => {
+    const border = { width: token("thin"), color: token("line") }
+    project(
+      {
+        card: page("/borders", {
+          root: ".card",
+          top: ".top",
+          typed: ".typed",
+          bound: ".bound",
+        }),
+      },
+      {
+        styles: {
+          top: { base: { border } },
+          typed: { base: { borderWidth: { all: token("thin") } } },
+          bound: { base: { border } },
+        },
+      },
+    )
+    await run("observe")
+    expect(lines((await json("audit", "--styles")).findings)).toEqual([
+      'raw-value: "top" declares the token "line" for "border.color", but the page shows a hardcoded rgb(255, 0, 0): no custom property moves it',
+      'raw-value: "top" declares the token "thin" for "border.width", but the page shows a hardcoded 5px: no custom property moves it',
+      // The width a browser gives every button, typed in all the same.
+      'raw-value: "typed" declares the token "thin" for "borderWidth" [blockStart, blockEnd, inlineStart, inlineEnd], but the page shows a hardcoded 2px: no custom property moves it',
+    ])
   }, 60000)
 
   it("says why each page it could not read was not", async () => {
@@ -257,17 +322,6 @@ describe("observe, without a page to read", () => {
   })
 
   it("writes the reason in place of what the page showed", async () => {
-    const launch = `async options => {
-      if (!options) throw new Error("no chromium")
-      return {
-        close: async () => {},
-        newContext: async () => ({ newPage: async () => ({
-          goto: async url => { if (!url.endsWith("/up")) throw new Error("refused " + url); return null },
-          waitForFunction: async () => {}, close: async () => {},
-          evaluate: async () => ({ variables: [], elements: [] }),
-        }) }),
-      }
-    }`
     project(
       {
         _comment: "a note",
@@ -276,7 +330,7 @@ describe("observe, without a page to read", () => {
         up: page("/up"),
         bad: page("http://"),
       },
-      { files: driver(launch, "playwright-core") },
+      { files: driver(OPENS, "playwright-core") },
     )
     const flags = ["--base-url", "http://other.test"]
     expect(await json("observe", ...flags)).toEqual({
@@ -432,6 +486,36 @@ describe("a snapshot that does not answer for the code", () => {
     ])
   })
 
+  it("leaves an exemption alone while a page is unread", async () => {
+    const exempt = {
+      exemptions: {
+        "styles/rendered-raw-value": [{ entity: "save.root", reason: "r" }],
+      },
+    }
+    const stale = async () => {
+      const { findings, evaluatedRules } = await json("audit", "--styles")
+      return [
+        findings.some(f => f.ruleId === "coverage/stale-exemption"),
+        evaluatedRules.filter(id => id.startsWith("styles/rendered")),
+      ]
+    }
+    project(
+      { save: page("/up") },
+      {
+        config: {
+          rendered: { baseUrl, components: { save: page("/up") } },
+          ...exempt,
+        },
+        files: driver(OPENS),
+      },
+    )
+    expect(await stale()).toEqual([false, ["styles/rendered-unchecked"]])
+    await run("observe")
+    const [isStale, rules] = await stale()
+    expect(isStale).toBe(true)
+    expect(rules).toHaveLength(4)
+  })
+
   it("is not read under --staged, which does not fail for it", async () => {
     project({ save: page("/bound") })
     const { execFileSync } = await import("node:child_process")
@@ -440,6 +524,10 @@ describe("a snapshot that does not answer for the code", () => {
     const audit = await json("audit", "--styles", "--staged")
     expect(audit.skipped.rendered).toMatch(/^not compared under --staged/)
     expect(lines(audit.findings)).toEqual([])
+    // `skipped.rendered` says it; "styling not read" would repeat it wrongly.
+    expect(audit.findings.map(f => f.ruleId)).not.toContain(
+      "styles/styling-unread",
+    )
     expect(
       (await json("verify", "--staged")).unchecked.map(u => u.surface),
     ).not.toContain("rendered pages")
@@ -486,7 +574,7 @@ describe("judging what a page showed", () => {
               property =>
                 given.find(s => s.property === property) ??
                 style(property, "auto", [], false),
-            ),
+            ).filter(s => s.set || !s.property.startsWith("border-")),
           })),
         },
       ],
@@ -576,6 +664,53 @@ describe("judging what a page showed", () => {
     ])
   })
 
+  it("lets a variant replace a style the base spells another way", () => {
+    const styles = {
+      root: {
+        base: {
+          border: { width: token("line") },
+          font: token("ink"),
+          lineHeight: "raw(1)",
+        },
+        variants: [
+          { when: { size: "lg" }, borderWidth: { all: token("gap") } },
+          { when: { size: "lg" }, fontSize: token("other") },
+        ],
+      },
+    }
+    const shown = {
+      root: [
+        ...["top", "right", "bottom", "left"].map(side =>
+          style(`border-${side}-width`, "4px", ["--gap"]),
+        ),
+        style("font-size", "20px", ["--other"]),
+        style("font-family", "Inter", ["--ink"]),
+        style("line-height", "1"),
+      ],
+    }
+    const props = { size: { type: "enum", default: "lg" } }
+    expect(judge(styles, shown, { props })).toEqual([[], 3])
+  })
+
+  it("says nothing of a token id that names no custom property", () => {
+    const { findings } = runRenderedCheck(
+      [
+        {
+          id: "save",
+          contract: contract("save", {
+            root: { base: { color: token("acme") } },
+          }),
+        },
+      ],
+      [{ id: "save", variables: [], elements: [{ name: "root", styles: [] }] }],
+      {
+        conventions: { cssVarPrefix: "--acme-" },
+        rendered: { components: { save: {} } },
+      },
+    )
+    expect(findings).toEqual([])
+  })
+
   it("reports an undeclared value only when it is a decision", () => {
     const quiet = [
       ["width", "100%"],
@@ -614,6 +749,9 @@ describe("the probe, on a stand-in for the page", () => {
       color: v => v("--ink"),
       "padding-top": v => v("--gap"),
       "border-top-style": "solid",
+      "border-top-width": "1px",
+      "border-right-style": "solid",
+      "border-right-width": "0px",
       "border-top-color": v => (v("--ink") === "?" ? "none" : "red"),
       "border-left-style": "none",
       "border-left-width": "3px",
@@ -646,10 +784,14 @@ describe("the probe, on a stand-in for the page", () => {
       color: [true, ["--ink"]],
       "padding-top": [true, ["--gap"]],
       "border-top-color": [true, []],
-      "border-left-width": [false, []],
       height: [true, []],
       width: [false, []],
     })
+    // Neither a side of zero width nor one with no style is drawn.
+    expect(Object.keys(first).filter(p => /^border-.*-color/.test(p))).toEqual([
+      "border-top-color",
+      "border-bottom-color",
+    ])
     expect(second.width).toEqual([true, []])
     expect([html, main, button, icon].map(e => e.style.cssText)).toEqual(inline)
   })

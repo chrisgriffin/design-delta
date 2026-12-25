@@ -39,7 +39,7 @@ export const RULES = [
     surface: "styles",
     defaultSeverity: "review",
     description:
-      "On the rendered page, an element sets a hardcoded value for a style its contract does not declare, such as a height of 37px. Zero, `auto`, `none`, percentages, transparent colors, borders that are not drawn, and anything inherited or given by the browser are left out.",
+      "On the rendered page, an element sets a hardcoded value for a style its contract does not declare, such as a height of 37px. Zero, `auto`, `none`, percentages, transparent colors, borders that are not drawn, and anything inherited or given by the browser are left out. The page gives lengths in pixels, so `100vh` reads as the pixels it came to.",
   },
   {
     id: "styles/rendered-unchecked",
@@ -90,10 +90,6 @@ const LONGHANDS = {
   lineHeight: only("line-height"),
 }
 
-// A border's own styles mean nothing on a side that draws none, and there a
-// color follows the text's.
-const DRAWN_ONLY = new Set(["borderWidth", "border.width", "border.color"])
-
 // Styles no contract property names; a hardcoded one is still worth seeing.
 const UNDECLARABLE = {
   width: ["width"],
@@ -116,24 +112,35 @@ const REPORTED = [
 const NO_DECISION =
   /^(?:-?0(?:\.0+)?[a-z%]*|auto|none|normal|transparent|-?[\d.]+%|(?:min|max|fit)-content|rgba\(.*, 0\)|[a-z]+\(.*\/ 0\))$/
 
-// The declared value of every slot for the props the page renders: the base,
-// then each variant that matches them, a later one winning slot by slot.
-function declaredSlots(elementStyles, props) {
+// `font`, `border.width` and `border.color` cover several longhands with one
+// value, so within one layer a narrower property is read after them and wins.
+const BROAD = ["border.width", "border.color", "font"]
+const BROAD_FIRST = [
+  ...PROPERTY_DEFS.filter(({ key }) => BROAD.includes(key)),
+  ...PROPERTY_DEFS.filter(({ key }) => !BROAD.includes(key)),
+]
+
+// What the contract declares for each longhand, for the props the page
+// renders: the base, then each variant that matches them, a later one winning
+// longhand by longhand, whichever spelling either uses.
+function declaredLonghands(elementStyles, props) {
   const layers = [
     elementStyles.base,
     ...(elementStyles.variants ?? []).filter(({ when }) =>
       Object.keys(when).every(name => props[name] === when[name]),
     ),
   ]
-  const slots = new Map()
-  for (const def of PROPERTY_DEFS)
-    for (const layer of layers) {
-      const raw = def.path.reduce((value, key) => value?.[key], layer)
-      const finest = resolveContractFinest(raw, def.finestSlots, def.fallbacks)
-      for (const slot of def.finestSlots)
-        if (finest[slot]) slots.set(`${def.key} ${slot}`, finest[slot])
+  const declared = new Map()
+  for (const layer of layers)
+    for (const { key, path, finestSlots, fallbacks } of BROAD_FIRST) {
+      const raw = path.reduce((value, name) => value?.[name], layer)
+      const finest = resolveContractFinest(raw, finestSlots, fallbacks)
+      for (const slot of finestSlots)
+        if (finest[slot])
+          for (const longhand of LONGHANDS[key](slot))
+            declared.set(longhand, { key, slot, value: finest[slot] })
     }
-  return slots
+  return declared
 }
 
 const defaultsOf = props =>
@@ -144,26 +151,32 @@ const defaultsOf = props =>
 const unique = values => [...new Set(values)]
 
 /**
- * Judge one declared slot against the longhands that carry it.
+ * Judge one declared slot against the longhands that carry it. Every one has
+ * to follow the token, except under `font`: a token there may hold only some
+ * of its parts.
  *
  * @returns {{outcome: "bound"|"raw"|"mismatch"|"unchecked", detail?: string}}
  */
-function judgeSlot(cssVar, observed, variables) {
+function judgeSlot(key, cssVar, observed, variables) {
   if (observed.length === 0)
     return { outcome: "unchecked", detail: "no border is drawn" }
-  if (observed.some(style => style.follows.includes(cssVar)))
+  const others = observed.filter(style => !style.follows.includes(cssVar))
+  if (
+    others.length === 0 ||
+    (key === "font" && others.length < observed.length)
+  )
     return { outcome: "bound" }
   if (!variables.includes(cssVar))
     return {
       outcome: "unchecked",
       detail: `the page has no custom property "${cssVar}"`,
     }
-  const followed = unique(observed.flatMap(style => style.follows)).sort()
+  const followed = unique(others.flatMap(style => style.follows)).sort()
   if (followed.length > 0)
     return { outcome: "mismatch", detail: followed.join(", ") }
   return {
     outcome: "raw",
-    detail: unique(observed.map(style => style.value)).join(" "),
+    detail: unique(others.map(style => style.value)).join(" "),
   }
 }
 
@@ -174,24 +187,26 @@ function judgeElement(
   variables,
 ) {
   const styles = new Map(observed.map(style => [style.property, style]))
-  const declared = declaredSlots(contract.styles?.[name] ?? {}, props)
+  const declared = declaredLonghands(contract.styles?.[name] ?? {}, props)
   const entity = `${id}.${name}`
-  const covered = new Set()
   let judged = 0
 
   for (const { key, finestSlots } of PROPERTY_DEFS) {
     const outcomes = new Map()
     for (const slot of finestSlots) {
-      const value = declared.get(`${key} ${slot}`)
-      if (!value) continue
-      const longhands = LONGHANDS[key](slot)
-      longhands.forEach(longhand => covered.add(longhand))
+      const longhands = LONGHANDS[key](slot).filter(longhand => {
+        const owner = declared.get(longhand)
+        return owner?.key === key && owner.slot === slot
+      })
+      if (longhands.length === 0) continue
+      const { value } = declared.get(longhands[0])
       if (value.kind === "raw") continue // sanctioned by the contract
+      const cssVar = candidateVarName(value.tokenId, cssVarPrefix)
+      if (!cssVar) continue // the id names no custom property, as in `styles`
       const { outcome, detail } = judgeSlot(
-        candidateVarName(value.tokenId, cssVarPrefix),
-        longhands
-          .map(longhand => styles.get(longhand))
-          .filter(style => style.set || !DRAWN_ONLY.has(key)),
+        key,
+        cssVar,
+        longhands.map(longhand => styles.get(longhand)).filter(Boolean),
         variables,
       )
       const line = `${outcome}\n${value.tokenId}\n${detail}`
@@ -229,11 +244,13 @@ function judgeElement(
 
   for (const [property, longhands] of REPORTED) {
     const fixed = longhands
-      .filter(longhand => !covered.has(longhand))
+      .filter(longhand => !declared.has(longhand))
       .map(longhand => styles.get(longhand))
       .filter(
-        ({ set, follows, value }) =>
-          set && follows.length === 0 && !NO_DECISION.test(value),
+        style =>
+          style?.set &&
+          style.follows.length === 0 &&
+          !NO_DECISION.test(style.value),
       )
     if (fixed.length === 0) continue
     const value = unique(fixed.map(style => style.value)).join(" ")

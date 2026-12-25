@@ -43,11 +43,11 @@ async function observeOne(context, { url, elements }, timeout) {
     const response = await page.goto(url, { timeout })
     if (response && response.status() >= 400)
       return { reason: `${url} answered ${response.status()}` }
-    // A page drawn by script has no component yet when it loads. The probe
+    // A page drawn by script may lack a part when it loads. The probe
     // says what is missing, so running out of time here is not the answer.
     await page
       .waitForFunction(
-        `document.querySelector(${JSON.stringify(elements.root)}) !== null`,
+        `${JSON.stringify(Object.values(elements))}.every(selector => document.querySelector(selector))`,
         undefined,
         { timeout },
       )
@@ -67,7 +67,7 @@ async function observeOne(context, { url, elements }, timeout) {
  * @param {object} options
  * @param {string} options.root the project, whose own driver is used
  * @param {number} [options.timeout] milliseconds one page may take to load,
- *   and again to show the component
+ *   and again to show every element named
  * @param {(id: string) => void} [options.onPage] called before each page
  * @param {string[]} [options.drivers] the modules to try, in turn
  * @returns {Promise<{skipped: string|null, results: Array<{id: string, reason?: string, observed?: object}>}>}

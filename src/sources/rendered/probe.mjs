@@ -18,8 +18,8 @@
  * @returns {{error: string} | {variables: string[], elements: Array<{name: string, styles: Array<{property: string, value: string, set: boolean, follows: string[]}>}>}}
  *   `variables` are the custom properties the page gives the component.
  *   `set` says the element's own rules decide the value, rather than the
- *   browser's defaults or an ancestor; a border's width and color count only
- *   when the border is drawn. `follows` are the custom properties that move it.
+ *   browser's defaults or an ancestor. `follows` are the custom properties
+ *   that move it. A border side that draws nothing has no width or color here.
  */
 export function probe(selectors) {
   const sides = ["top", "right", "bottom", "left"]
@@ -63,6 +63,8 @@ export function probe(selectors) {
     "0.37",
     "137",
     "design-delta-probe",
+    // A whole `font`, so a token that holds one moves its family too.
+    "137 1237px design-delta-probe",
   ]
 
   // The computed value as specified, never the laid-out one: an `auto` height
@@ -151,31 +153,29 @@ export function probe(selectors) {
 
     const styles = targets.map(({ element }) => {
       const parent = element.parentElement
-      const now = properties.map(property => ({
-        property,
-        value: read(element, property),
-        parentValue: inherited.includes(property) && read(parent, property),
-      }))
-      const drawn = property => {
-        const side = /^border-(top|right|bottom|left)-(width|color)$/.exec(
+      // A reset can leave `border: 0 solid gray` on every element, so a style
+      // alone does not draw a border, and neither does a width.
+      const undrawn = sides
+        .filter(
+          side =>
+            ["none", "hidden"].includes(
+              read(element, `border-${side}-style`),
+            ) || parseFloat(read(element, `border-${side}-width`)) === 0,
+        )
+        .flatMap(side => [`border-${side}-width`, `border-${side}-color`])
+      const now = properties
+        .filter(property => !undrawn.includes(property))
+        .map(property => ({
           property,
-        )
-        return (
-          !side ||
-          !["none", "hidden"].includes(read(element, `border-${side[1]}-style`))
-        )
-      }
-      const shown = new Map(
-        now.map(({ property }) => [property, drawn(property)]),
-      )
+          value: read(element, property),
+          parentValue: inherited.includes(property) && read(parent, property),
+        }))
       // `all` replaces every inline style, so they are put back from text.
       const inlined = element.style.cssText
       element.style.setProperty("all", "revert", "important")
       const set = now.map(
         ({ property, value, parentValue }) =>
-          shown.get(property) &&
-          value !== parentValue &&
-          value !== read(element, property),
+          value !== parentValue && value !== read(element, property),
       )
       element.style.cssText = inlined
       return now.map(({ property, value }, i) => ({

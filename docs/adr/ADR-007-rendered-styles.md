@@ -146,6 +146,10 @@ one viewport.
 - A project has to have a page that renders the component, and tokens that
   reach the browser as custom properties. Tokens compiled away to literals read
   as `rendered-unchecked`.
+- The page gives lengths in pixels. A height of `100vh` is reported as the
+  pixels it came to, because nothing in one reading tells the two apart.
+- An exemption is called stale only when every configured page was read. One
+  unread page is no evidence that the difference is gone.
 - A snapshot can be old. The component's code file is hashed, so an edit there
   is noticed, as is one to the stylesheet its contract names; an edit to a
   shared stylesheet is not, until the next `observe`.
