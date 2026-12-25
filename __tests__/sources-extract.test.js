@@ -18,6 +18,10 @@ import {
   findComponentFiles,
   loadTypeScript,
 } from "../src/sources/react/extract.mjs"
+import {
+  expectTypeScriptMissing,
+  MISSING_TS_MODULE,
+} from "./helpers/typescript-missing.mjs"
 
 const FIXTURES = join(process.cwd(), "__tests__", "fixtures", "extract")
 const WIDGET = join(FIXTURES, "widget.tsx")
@@ -139,7 +143,13 @@ describe("extractComponent — a discriminated union as an intersection arm (#38
       values: ["icon", "text"],
       required: true,
     })
-    expect(byName.icon).toEqual({ name: "icon", type: "slot", required: false })
+    // `Glyph` is an object type, not renderable content: a type the
+    // classifier has no word for is `unknown`, never `slot` (issue #131).
+    expect(byName.icon).toEqual({
+      name: "icon",
+      type: "unknown",
+      required: false,
+    })
     expect(byName.text).toEqual({
       name: "text",
       type: "string",
@@ -174,7 +184,7 @@ describe("extractComponent — a discriminated union as an intersection arm (#38
 describe("extractComponent — never throws", () => {
   it("degrades to ok:false with a clear diagnostic when typescript cannot load", () => {
     const result = extractComponent(WIDGET, {
-      tsModuleName: "definitely-not-a-real-module-xyz",
+      tsModuleName: MISSING_TS_MODULE,
     })
     expect(result.ok).toBe(false)
     expect(result.component).toBeNull()
@@ -258,13 +268,9 @@ describe("extractComponents", () => {
 
   it("degrades to ok:false, skipped:true when typescript cannot load — never one diagnostic per file", () => {
     const result = extractComponents([WIDGET, KINDS, PANEL], {
-      tsModuleName: "definitely-not-a-real-module-xyz",
+      tsModuleName: MISSING_TS_MODULE,
     })
-    expect(result.ok).toBe(false)
-    expect(result.skipped).toBe(true)
-    expect(result.components).toEqual([])
-    expect(result.diagnostics).toHaveLength(1)
-    expect(result.diagnostics[0].code).toBe("typescript-not-installed")
+    expectTypeScriptMissing(result)
   })
 
   it("is deterministic — the same file set extracts to byte-identical JSON twice", () => {
@@ -285,10 +291,8 @@ describe("loadTypeScript", () => {
   })
 
   it("returns null, never throws, for an unresolvable module name", () => {
-    expect(() =>
-      loadTypeScript("definitely-not-a-real-module-xyz"),
-    ).not.toThrow()
-    expect(loadTypeScript("definitely-not-a-real-module-xyz")).toBeNull()
+    expect(() => loadTypeScript(MISSING_TS_MODULE)).not.toThrow()
+    expect(loadTypeScript(MISSING_TS_MODULE)).toBeNull()
   })
 })
 
@@ -468,6 +472,13 @@ describe("extractComponent — path-aliased imported types", () => {
 const BARREL = join(FIXTURES, "barrel.tsx")
 const UNTYPED_PROPS = join(FIXTURES, "untyped-props.tsx")
 
+// A component found, but its props parameter carries no type to read.
+function expectUntypedPropsRefused(result) {
+  expect(result.ok).toBe(false)
+  expect(result.componentConfirmed).toBe(true)
+  expect(result.diagnostics[0].code).toBe("untyped-props-parameter")
+}
+
 describe("extractComponent — component confirmed vs. absent", () => {
   it("reports no-component-found for a file that declares no component", () => {
     const result = extractComponent(BARREL)
@@ -477,10 +488,7 @@ describe("extractComponent — component confirmed vs. absent", () => {
   })
 
   it("confirms a component whose props parameter is untyped", () => {
-    const result = extractComponent(UNTYPED_PROPS)
-    expect(result.ok).toBe(false)
-    expect(result.componentConfirmed).toBe(true)
-    expect(result.diagnostics[0].code).toBe("untyped-props-parameter")
+    expectUntypedPropsRefused(extractComponent(UNTYPED_PROPS))
   })
 
   it("succeeds with zero props for a component that takes none", () => {
@@ -677,10 +685,7 @@ describe("extractComponent — non-destructured props parameter (#154)", () => {
   it("still reports a component whose parameter carries no type at all", () => {
     // Dropping the pattern requirement must never turn an untyped parameter
     // into a silent zero-prop answer — that would assert something false.
-    const result = extractComponent(UNTYPED_PROPS)
-    expect(result.ok).toBe(false)
-    expect(result.componentConfirmed).toBe(true)
-    expect(result.diagnostics[0].code).toBe("untyped-props-parameter")
+    expectUntypedPropsRefused(extractComponent(UNTYPED_PROPS))
   })
 })
 

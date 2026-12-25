@@ -38,6 +38,9 @@ describe("pileOf", () => {
     expect(
       pileOf(finding("tokens/var-unresolved", { severity: "error" })),
     ).toBe("code")
+    expect(
+      pileOf(finding("tokens/var-fallback-only", { severity: "warn" })),
+    ).toBe("code")
   })
 
   it("puts code-side error and warn findings on the code surfaces in the code pile", () => {

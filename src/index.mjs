@@ -109,6 +109,12 @@ export {
 } from "./modules/styles.mjs"
 
 export {
+  RULES as renderedRules,
+  registry as renderedRuleRegistry,
+  runRenderedCheck,
+} from "./modules/rendered.mjs"
+
+export {
   RULES as anatomyRules,
   registry as anatomyRuleRegistry,
   runAnatomyCheck,

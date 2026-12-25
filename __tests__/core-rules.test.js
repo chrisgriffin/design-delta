@@ -1,5 +1,6 @@
 import {
   defineRule,
+  createEmitter,
   createRegistry,
   normalizeRuleEntry,
   validateRuleIds,
@@ -213,8 +214,9 @@ describe("normalizeRuleEntry", () => {
   })
 })
 
-describe("validateRuleIds", () => {
-  const registry = createRegistry([
+// A fresh registry of two tokens rules and one lint rule.
+function threeRuleRegistry() {
+  return createRegistry([
     validDef(),
     validDef({
       id: "tokens/code-only",
@@ -226,6 +228,10 @@ describe("validateRuleIds", () => {
       description: "A token name is not camelCase.",
     }),
   ])
+}
+
+describe("validateRuleIds", () => {
+  const registry = threeRuleRegistry()
 
   it("returns [] for an empty or absent rules block", () => {
     expect(validateRuleIds({}, registry)).toEqual([])
@@ -297,18 +303,7 @@ describe("validateRuleIds", () => {
 })
 
 describe("validateExemptionRuleIds", () => {
-  const registry = createRegistry([
-    validDef(),
-    validDef({
-      id: "tokens/code-only",
-      description: "A token exists in code but not in the contract.",
-    }),
-    validDef({
-      id: "lint/camel-case",
-      surface: "lint",
-      description: "A token name is not camelCase.",
-    }),
-  ])
+  const registry = threeRuleRegistry()
 
   it("returns [] for an empty or absent exemptions block", () => {
     expect(validateExemptionRuleIds({}, registry)).toEqual([])
@@ -540,5 +535,69 @@ describe("resolveAll", () => {
       severity: "warn",
       options: {},
     })
+  })
+})
+
+describe("createEmitter (#189)", () => {
+  const registry = createRegistry([
+    validDef(),
+    validDef({ id: "components/prop-missing", surface: "components" }),
+  ])
+
+  test("pushes a finding with the rule's surface, resolved severity and subject", () => {
+    const findings = []
+    const emit = createEmitter(findings, {
+      rulesConfig: { "tokens/value-mismatch": "error" },
+      registry,
+      subjectKeys: ["prop"],
+      side: "code",
+    })
+    emit("tokens/value-mismatch", {
+      entity: "button",
+      message: "m",
+      data: { prop: "size" },
+    })
+    expect(findings).toEqual([
+      {
+        ruleId: "tokens/value-mismatch",
+        severity: "error",
+        surface: "tokens",
+        side: "code",
+        entity: "button",
+        message: "m",
+        data: { prop: "size", subject: { prop: "size" } },
+      },
+    ])
+  })
+
+  test("a call's own side wins over the default, and no data means no data key", () => {
+    const findings = []
+    const emit = createEmitter(findings, {
+      rulesConfig: {},
+      registry,
+      subjectKeys: [],
+      side: "code",
+    })
+    emit("components/prop-missing", {
+      side: "design",
+      entity: "b",
+      message: "m",
+    })
+    expect(findings).toHaveLength(1)
+    expect(findings[0].side).toBe("design")
+    expect(findings[0].severity).toBe("warn")
+    expect(Object.keys(findings[0])).not.toContain("data")
+  })
+
+  test("a rule configured off raises nothing", () => {
+    const findings = []
+    const emit = createEmitter(findings, {
+      rulesConfig: { "tokens/value-mismatch": "off" },
+      registry,
+      subjectKeys: [],
+      side: "code",
+    })
+    emit("tokens/value-mismatch", { entity: "b", message: "m" })
+    expect(findings).toEqual([])
   })
 })

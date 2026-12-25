@@ -49,7 +49,13 @@
  * object and an in-memory registry.
  */
 
-import { SEVERITIES, CONFIGURABLE_SEVERITIES, SURFACES } from "./findings.mjs"
+import {
+  SEVERITIES,
+  CONFIGURABLE_SEVERITIES,
+  SURFACES,
+  makeFinding,
+  withSubject,
+} from "./findings.mjs"
 
 const isPlainObject = v =>
   v != null && typeof v === "object" && !Array.isArray(v)
@@ -368,4 +374,37 @@ export function resolveAll(rulesConfig, registry) {
   for (const id of registry.ids())
     resolved.set(id, resolveRuleConfig(id, rulesConfig, registry))
   return resolved
+}
+
+/**
+ * The `emit` a check raises its findings through: resolve the rule's
+ * severity, drop it when `"off"`, and push one finding carrying the rule's own
+ * surface. `side` is a FIELD of a finding, never part of a rule id (ADR-001
+ * D5): a call's own `side` wins over the default given here, so one emitter
+ * serves a check that raises findings on more than one side. `subjectKeys`
+ * names which `data` fields identify the finding's subject (`withSubject`).
+ *
+ * @param {object[]} findings the array each finding is pushed onto
+ * @param {{rulesConfig: object, registry: object, subjectKeys: string[], side?: string}} options
+ * @returns {(ruleId: string, fields: {side?: string, entity: string, message: string, data?: object}) => void}
+ */
+export function createEmitter(
+  findings,
+  { rulesConfig, registry, subjectKeys, side: defaultSide },
+) {
+  return function emit(ruleId, { side = defaultSide, entity, message, data }) {
+    const { severity } = resolveRuleConfig(ruleId, rulesConfig, registry)
+    if (severity === "off") return
+    findings.push(
+      makeFinding({
+        ruleId,
+        severity,
+        surface: registry.get(ruleId).surface,
+        side,
+        entity,
+        message,
+        data: withSubject(data, subjectKeys),
+      }),
+    )
+  }
 }

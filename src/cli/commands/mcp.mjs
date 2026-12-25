@@ -24,9 +24,8 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createInterface } from "node:readline"
 
-import { resolveRunConfig } from "../../core/config.mjs"
 import { createMcpServer } from "../mcp-server.mjs"
-import { parseFlags } from "../flags.mjs"
+import { parseCommandFlags } from "../flags.mjs"
 
 const PACKAGE_ROOT = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -49,21 +48,12 @@ function packageVersion() {
  */
 export function runMcp(cmdArgv, ctx) {
   const { io, globalOpts = {} } = ctx
-  const { errors } = parseFlags(cmdArgv, FLAG_SPEC)
-  if (errors.length > 0) {
-    for (const error of errors) io.stderr.write(`design-delta mcp: ${error}\n`)
-    return 1
-  }
+  if (!parseCommandFlags("mcp", cmdArgv, FLAG_SPEC, io.stderr)) return 1
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
-  if (error) {
-    io.stderr.write(`design-delta mcp: ${error}\n`)
-    return 1
-  }
-
+  // No config is resolved here (issue #140): the server reads it on every
+  // call, so an edit mid-session reaches every tool, and a missing config is
+  // an error result the agent can read rather than a silent exit.
   const server = createMcpServer({
-    config,
-    root: process.cwd(),
     packageVersion: packageVersion(),
     globalOpts,
   })
@@ -71,10 +61,23 @@ export function runMcp(cmdArgv, ctx) {
 
   return new Promise(resolve => {
     const lines = createInterface({ input, crlfDelay: Infinity })
+    // A closed pipe on stdout surfaces as an `error` EVENT (EPIPE), not a
+    // throw from `write`; unheard, it crashes the process. Heard, it ends
+    // the session with exit 1: nobody is left to answer.
+    let transportBroken = false
+    io.stdout.on?.("error", err => {
+      transportBroken = true
+      io.stderr.write(
+        `design-delta mcp: stdout write failed: ${err?.code || err?.message || err}\n`,
+      )
+      lines.close()
+      // Stop reading too: an open stdin would keep the process alive after
+      // the session has ended.
+      input.destroy?.()
+    })
     // Requests are answered in arrival order — one at a time, so two calls
     // that both re-read the project never interleave their responses.
     let chain = Promise.resolve()
-    let transportBroken = false
     lines.on("line", line => {
       const text = line.trim()
       if (text === "") return

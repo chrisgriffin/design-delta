@@ -48,7 +48,17 @@ The work happens in five layers inside `src/`, and they only ever flow one way:
   **census**: a plain, sorted list of what is there. `src/sources/react/` is the
   framework **adapter** — the module that knows one UI framework's syntax and
   translates it into the neutral census shape. React is the only adapter today,
-  and it is the only place in the repo allowed to say "React" or "JSX".
+  and it is the only place in the repo allowed to say "React" or "JSX". Its
+  readers share one parse of each source file (`program.mjs`), read again only
+  when the file changes on disk. Both
+  stylesheet readers — the selector census (`styles.mjs`) and the
+  custom-property census (`code.mjs`) — read text through
+  `src/sources/css-tokenizer.mjs`, so a brace, a `var(` or a `--name` inside a
+  comment, a string or a `url()` is never mistaken for CSS.
+  `src/sources/rendered/` reads styles from a page instead: `probe.mjs` runs
+  inside it and finds which custom properties move each style, `browser.mjs`
+  opens it, and `snapshot.mjs` holds the saved shape
+  ([ADR-007](adr/ADR-007-rendered-styles.md)).
 - `src/providers/` — the design side, by the same trick. A design tool is a
   **provider**: a module behind a five-member interface that censuses that
   tool's components and tokens. `src/providers/figma/` is the only one, and
@@ -57,7 +67,7 @@ The work happens in five layers inside `src/`, and they only ever flow one way:
   so an unreadable one is skipped with a stated reason rather than reported as
   agreement.
 - `src/modules/` — the checkers themselves: `tokens`, `components`, `styles`,
-  `anatomy` and `lint`. Each is a pure function that takes two already-loaded
+  `rendered`, `anatomy` and `lint`. Each is a pure function that takes two already-loaded
   censuses and returns findings. It may not reach the filesystem, which is what
   lets every one of them be driven by fixture data in a test.
 
@@ -72,13 +82,16 @@ the checkers, resolve each finding's severity against the project's config, and
 print the result. `verify` is `audit` composed into a CI gate — it also runs the
 `lint` pass to compute the run's health score, and it exits non-zero on an
 invalid contract, on a finding at or above `--fail-on`'s threshold (`error` by
-default), or on a score below `--fail-below` when that is given. `report` writes
+default), on a score below `--fail-below`, or none, when that is given, or on a run that
+checked nothing: no contract loaded, or a configured surface skipped. `report` writes
 the same findings out as markdown, SARIF or a PR comment.
 
 The design side takes an extra step, because the engine has no agent inside it
 and never calls a design tool. `gather` prints a plan — which tool to call, for
 which targets, where to put each raw response — an agent carries it out, and
 `ingest` normalizes the results into the snapshots `audit` reads as plain data.
+Rendered styles work the same way with a browser in the agent's place: `observe`
+opens the pages and saves a snapshot, and `audit` never opens one.
 
 The rest of the top level supports that core:
 
@@ -89,22 +102,32 @@ The rest of the top level supports that core:
   records and `docs/spikes/` for the investigations behind them. Two files here
   are generated and never hand-edited: `docs/config-reference.md` and
   `docs/rules.md`.
-- `scripts/` — the two generators for those files, plus `scripts/ci/`, the
-  guards CI runs over the published package, `action.yml` and the schemas, and
+- `scripts/` — the two generators for those files and `write-or-check.mjs`,
+  their shared write-or-`--check` tail; `sync-server-json.mjs`, which the
+  release PR runs to set `server.json`'s versions; `scripts/action/verify-summary.mjs`,
+  the composite Action's verify step, which writes its outputs and job
+  summary; plus `scripts/ci/`, the
+  guards CI runs over the published package, `action.yml` and the schemas (the
+  first two install the packed tarball through `pack-install.sh`), and
   `check-ruleset.mjs`, run by hand, which compares the required-check record
   against the live branch rulesets ([`docs/ci.md`](ci.md)).
 - `skills/` — the tool's own Claude Code instructions, versioned with the engine
   and shipped in the package so a consuming agent reads the behaviour the
   installed version actually has.
+- `.claude-plugin/marketplace.json` — makes the repo its own Claude Code plugin
+  marketplace, so the consumer-facing skills install as a plugin without npm;
+  `__tests__/plugin-marketplace.test.js` fails when a skill is left off it.
 - `__tests__/` — the Jest suite, with its fixtures and helpers. It carries the
   layering test that fails the build when a module imports across a boundary it
   shouldn't, which keeps the layers above a fact rather than a habit.
-- `specs/` — the Spec Kit spec folder for each piece of work, written before
-  the code.
+- `specs/` — only while work is in flight: the Spec Kit folder for a piece of
+  work, written before the code and removed once the work is done, so `develop`
+  usually has none.
 - `.github/` — the workflows.
 
-At the repo root, `action.yml` wraps `verify` as a composite GitHub Action, and
-`package.json` declares what ships: `src`, `schema`, `docs` and `skills`, with
+At the repo root, `action.yml` wraps `verify` as a composite GitHub Action,
+`server.json` describes the `design-delta mcp` server to the MCP registry
+([`docs/releasing.md`](releasing.md)), and `package.json` declares what ships: `src`, `schema`, `docs` and `skills`, with
 one `design-delta` bin.
 
 ## How it connects
@@ -120,16 +143,18 @@ nothing.
 
 **Inward.** Runtime dependencies are few and all public: `@terrazzo/parser` and
 `@terrazzo/token-tools` for reading a DTCG tokens file, `ajv` and `ajv-formats`
-for schema validation, `@clack/prompts` for the `init` wizard. `typescript` is
-an optional peer, loaded lazily for the code-side prop census. Every dependency
+for schema validation, `@clack/prompts` for the `init` wizard. Two
+optional peers are loaded only when needed: `typescript` for the code-side prop
+census, and `playwright-core` for `observe`. Every dependency
 being public is what lets CI run with no registry auth.
 
-**The build loop.** Six of the seven workflows in `.github/workflows/` are thin
-stubs that call a reusable workflow in the public
-[chrisgriffin/workflows](https://github.com/chrisgriffin/workflows) repo,
-pinned at its `v1` tag. The seventh, `publish.yml`, runs its own steps: it is
-the manual fallback that publishes the package by hand when
-`create-github-release.yml`'s own publish step failed. This repo carries no
+**The build loop.** Every workflow in `.github/workflows/` is a thin stub
+that calls a reusable workflow in the public
+[chrisgriffin/workflows](https://github.com/chrisgriffin/workflows) repo
+at its `develop` branch, since that repo cuts no releases. A publish that
+failed is retried by running Create GitHub Release from `main` in the Actions
+tab: the called workflow publishes `main`'s version, and skips one the
+registry already has. This repo carries no
 agent harness of its own and never commits `.agents/`: the build loop that
 runs it lays its role protocols over a checkout at run time. The flow is one
 way — that loop drives this repo, this repo drives its consumers, and nothing
@@ -139,13 +164,15 @@ here reaches back into either.
 
 ```bash
 npm ci                    # Node 22 or newer
-npm run verify            # `npm run checks`, then `npm test`: all of CI but the CLAUDE.md budget
+npm run verify            # `npm run checks`, then `npm test`: all of CI but the CLAUDE.md budget and Knip
+npx --yes knip@6.46.1     # Knip, as CI's `build` job runs it
 ```
 
-`npm run checks` is the `checks` job's chain — formatting, ESLint and the
+`npm run checks` is the `build` job's chain — formatting, ESLint and the
 integrity checks, listed once in `package.json`, with no build, browser or
-token needed. `CLAUDE.md`'s byte budget is the one step it lacks: only CI's
-`checks` job holds it (`claude_md_budget` in `ci.yml`). `npm test` is the whole Jest suite.
+token needed (`npm test` opens headless Chrome for one suite). It lacks two steps CI's `build` job adds: `CLAUDE.md`'s byte
+budget (`claude_md_budget` in `ci.yml`) and Knip (`knip: true`). `npm test`
+is the whole Jest suite. Which checks a merge requires: [`docs/ci.md`](ci.md).
 
 Run the CLI from the checkout with `node src/cli/main.mjs <subcommand>`, or
 `--help` for the full list. Releases are automated from Conventional Commits —
@@ -153,8 +180,7 @@ never hand-bump `version`.
 
 ## Where to look next
 
-- [`README.md`](../README.md) — the model, the subcommand tour and the contract
-  shape; [`CLAUDE.md`](../CLAUDE.md) is the rulebook for working in this repo.
+- [`README.md`](../README.md) — the subcommand tour and the contract shape; [`CLAUDE.md`](../CLAUDE.md) is the rulebook for working in this repo.
 - [`docs/cli.md`](./cli.md) — every subcommand, flag and output in detail.
 - [`docs/rules.md`](./rules.md) and [`docs/deferred-rules.md`](./deferred-rules.md)
   — what the engine checks, and what it deliberately does not.

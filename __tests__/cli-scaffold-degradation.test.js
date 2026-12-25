@@ -18,11 +18,7 @@ import { join } from "node:path"
 
 import * as realFrameworks from "../src/sources/frameworks.mjs"
 import * as realStyles from "../src/modules/styles.mjs"
-import {
-  createSyntheticProject,
-  SYNTHETIC_PATHS,
-} from "./helpers/synthetic-project.mjs"
-
+import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
 // `(real, files, options) => census` — `real` is the adapter's own
 // `extractComponents`, so an override can reshape a genuine census.
 let extractComponentsOverride = null
@@ -52,6 +48,13 @@ jest.unstable_mockModule("../src/modules/styles.mjs", () => ({
 }))
 
 const { runScaffold } = await import("../src/cli/commands/scaffold.mjs")
+// Imported after the mocks: the helper loads `main.mjs`, which would load the
+// real modules first.
+const { runCommand, withSyntheticProject: withProject } =
+  await import("./helpers/cli-capture.mjs")
+
+const runCapture = (argv, opts) => runCommand(runScaffold, argv, opts)
+const withSyntheticProject = (components, fn) => withProject(fn, { components })
 
 afterEach(() => {
   extractComponentsOverride = null
@@ -114,34 +117,7 @@ const TYPESCRIPT_DIAGNOSTIC = {
   message: "install typescript to run the components check",
 }
 
-function fakeStream() {
-  const writes = []
-  return { stream: { write: chunk => writes.push(chunk) }, writes }
-}
-
-async function runCapture(cmdArgv, { config } = {}) {
-  const { stream: stdout, writes: stdoutWrites } = fakeStream()
-  const { stream: stderr, writes: stderrWrites } = fakeStream()
-  const code = await runScaffold(cmdArgv, {
-    globalOpts: { config },
-    io: { stdout, stderr },
-    bus: undefined,
-  })
-  return { code, stdout: stdoutWrites.join(""), stderr: stderrWrites.join("") }
-}
-
 // Awaiting `fn` inside `try` is load-bearing — see `cli-scaffold.test.js`.
-async function withSyntheticProject(components, fn) {
-  const project = createSyntheticProject({ components })
-  const originalCwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn(project)
-  } finally {
-    process.chdir(originalCwd)
-    project.cleanup()
-  }
-}
 
 function contractPath(project, id) {
   return join(project.root, SYNTHETIC_PATHS.contractsDir, `${id}.spec.json`)

@@ -189,7 +189,7 @@ import {
   censusCssVars,
   censusTokens,
 } from "../../sources/code.mjs"
-import { censusStyles } from "../../sources/styles.mjs"
+import { censusStyles, uncensusedStyleFiles } from "../../sources/styles.mjs"
 import { buildFullRuleRegistry } from "../rule-registry.mjs"
 import {
   RULES as componentRules,
@@ -203,9 +203,16 @@ import {
   runTokensCheck,
 } from "../../modules/tokens.mjs"
 import {
+  RULES as renderedRules,
+  registry as renderedRegistry,
+  runRenderedCheck,
+} from "../../modules/rendered.mjs"
+import { readObservations } from "../rendered-pages.mjs"
+import {
   RULES as styleRules,
   registry as styleRegistry,
   runStylesCheck,
+  runUnreadStylingCheck,
   runDesignBindingsCheck,
 } from "../../modules/styles.mjs"
 import {
@@ -214,8 +221,10 @@ import {
   runAnatomyCheck,
   runDesignAnatomyCheck,
 } from "../../modules/anatomy.mjs"
-import { parseFlags } from "../flags.mjs"
+import { componentTitles } from "../component-titles.mjs"
+import { parseCommandFlags } from "../flags.mjs"
 import { stagedFileScope } from "../staged.mjs"
+import { parseJson } from "../../core/text.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = {
@@ -271,7 +280,7 @@ function failedContractFiles(contractsResult, id, root) {
       continue
     let declared
     try {
-      declared = JSON.parse(readFileSync(join(root, file), "utf8"))?.id
+      declared = parseJson(readFileSync(join(root, file), "utf8"))?.id
     } catch {
       declared = undefined
     }
@@ -299,6 +308,8 @@ const STAGED_SKIPPED_RULES = [
   "coverage/design-missing",
   "tokens/design-value-untracked",
 ]
+const STAGED_RENDERED_REASON =
+  "not compared under --staged: the saved pages show the code before this change"
 const STAGED_SKIP_REASON =
   "requires full-codebase visibility, incompatible with --staged"
 
@@ -331,7 +342,7 @@ export { readDesignSnapshot } from "../design-snapshot.mjs"
 // property set on every selector in every censused file. The unit
 // `counts.styleDeclarations` reports (see the styles surface below).
 function countDeclarations(census) {
-  return (census?.files || []).reduce(
+  return census.files.reduce(
     (sum, file) =>
       sum +
       file.selectors.reduce(
@@ -427,15 +438,10 @@ function renderJson(result) {
  */
 export async function runAudit(cmdArgv, ctx) {
   const { io, globalOpts = {}, bus } = ctx
-  const { opts, errors } = parseFlags(cmdArgv, FLAG_SPEC)
+  const opts = parseCommandFlags("audit", cmdArgv, FLAG_SPEC, io.stderr)
+  if (!opts) return 1
 
-  if (errors.length > 0) {
-    for (const error of errors)
-      io.stderr.write(`design-delta audit: ${error}\n`)
-    return 1
-  }
-
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta audit: ${error}\n`)
     return 1
@@ -465,7 +471,6 @@ export async function runAudit(cmdArgv, ctx) {
     return 1
   }
 
-  const root = process.cwd()
   const scopes = resolveScopes(opts)
 
   // `--staged` — see the module docblock. A `null` scope means "everything",
@@ -490,7 +495,7 @@ export async function runAudit(cmdArgv, ctx) {
     snapshotDir,
   } = resolvePaths(config)
   // Which framework the code is in — the only place audit names one, and it
-  // names it by reading config, never by import (issue #117).
+  // names it by reading config, never by import (the framework-adapter change).
   const framework = resolveFramework(config)
 
   // -------------------------------------------------------------------
@@ -548,9 +553,10 @@ export async function runAudit(cmdArgv, ctx) {
   // Both the components and anatomy surfaces walk the SAME `.tsx` files
   // under `paths.componentsDir` — discovered once here rather than twice.
   const needsComponentFiles = scopes.components || scopes.anatomy
-  const componentFiles = needsComponentFiles
-    ? framework.findComponentFiles(config, { root }).files.filter(inScope)
-    : []
+  const componentWalk = needsComponentFiles
+    ? framework.findComponentFiles(config, { root })
+    : { files: [], diagnostics: [] }
+  const componentFiles = componentWalk.files.filter(inScope)
 
   // -------------------------------------------------------------------
   // Design side (ADR-003 Phase 5.1 components + Phase 5.3 tokens) — feeds
@@ -607,13 +613,21 @@ export async function runAudit(cmdArgv, ctx) {
     }
   }
 
+  // A configured provider whose snapshot is not there compared nothing on the
+  // design side. That is said, as a diagnostic and a skip, never left to read
+  // as a design side with no drift (issue #130).
+  const missingSnapshot = (file, flag) =>
+    `no ${file} under ${snapshotDir}: the "${configuredProviderName}" provider is configured, so the design side was not compared — run \`design-delta gather${flag}\` then \`design-delta ingest${flag}\` to write it`
   let designSnapshotResult = { present: false, snapshot: null }
+  let designSnapshotMissing = null
   if (needsDesignComponents && designProvider) {
     designSnapshotResult = readDesignSnapshot(
       join(root, snapshotDir, "design-components.json"),
       designProvider.validateDesignComponents,
     )
     designReason = designReason || designSnapshotResult.reason
+    if (!designSnapshotResult.present)
+      designSnapshotMissing = missingSnapshot("design-components.json", "")
   }
   // The provider's private components (issue #460) are censused — a
   // contract may still address one, and prop parity still runs — but flagged
@@ -683,12 +697,18 @@ export async function runAudit(cmdArgv, ctx) {
 
   let designTokenSnapshotResult = { present: false, snapshot: null }
   let designTokensReason
+  let designTokenSnapshotMissing = null
   if (scopes.tokens && designProvider) {
     designTokenSnapshotResult = readDesignSnapshot(
       join(root, snapshotDir, "design-tokens.json"),
       designProvider.validateDesignTokens,
     )
     designTokensReason = designTokenSnapshotResult.reason
+    if (!designTokenSnapshotResult.present)
+      designTokenSnapshotMissing = missingSnapshot(
+        "design-tokens.json",
+        " --tokens",
+      )
   }
   // A snapshot normalized by an engine older than the provider's
   // `normalizationSince` for that snapshot (issue #458): its stored values
@@ -739,14 +759,17 @@ export async function runAudit(cmdArgv, ctx) {
   // Components surface (Phase 1, #98).
   // -------------------------------------------------------------------
   let census = { ok: true, components: [], diagnostics: [], skipped: false }
+  let usageDiagnostics = []
   let componentFindings = []
 
   if (scopes.components) {
     census = framework.extractComponents(componentFiles, {
       root,
       onProgress: bus,
+      titles: componentTitles(contractsResult.contracts),
     })
     const usageCensus = censusComponentUsage(config, { root, onProgress: bus })
+    usageDiagnostics = usageCensus.diagnostics
 
     // A missing `typescript` install means NOTHING in the census could
     // extract — skip the whole check with one stated reason rather than
@@ -779,7 +802,7 @@ export async function runAudit(cmdArgv, ctx) {
     // has to match it (issue #453). Keyed the way `runComponentsCheck` keys
     // it: by the contract's `sources.code.path`.
     const componentsByFile = new Map(
-      (census.components || []).map(component => [component.file, component]),
+      census.components.map(component => [component.file, component]),
     )
     const bindingEntries = []
     for (const { id, contract } of contractsResult.contracts) {
@@ -860,11 +883,28 @@ export async function runAudit(cmdArgv, ctx) {
   let styleCensus = { ok: true, files: [], diagnostics: [] }
   let styleFindings = []
   let designBindingsSkipped = null
+  let stylingUnreadSkipped = null
   // Total CSS declarations censused across the contracted style files. This
   // is the "style bindings" denominator issue #219's health score normalizes
   // `styles/raw-value` findings against: how many declarations this run
   // actually looked at, not how many FILES.
   let styleDeclarationsCount = 0
+  // Contract bindings compared with a stylesheet: at zero, nothing was graded
+  // however many declarations the stylesheets hold (#216).
+  let styleBindingsCount = 0
+  // What the rendered pages showed (ADR-007), when the config names any.
+  const readsPages = Boolean(config.rendered) && scopes.styles
+  let renderedSkipped =
+    readsPages && stagedScope ? STAGED_RENDERED_REASON : null
+  let renderedCounts = {}
+  let everyPageRead = false
+  // What a read page could not answer, per binding (ADR-007).
+  let renderedUnchecked = []
+  // The components whose styling is the page's to answer for. Under --staged
+  // no page is read, and the skip above already says so.
+  let styledOnPage = new Set(
+    renderedSkipped ? Object.keys(config.rendered.components) : [],
+  )
 
   if (scopes.styles) {
     // Every loaded contract's own declared style file, deduplicated — a
@@ -886,7 +926,64 @@ export async function runAudit(cmdArgv, ctx) {
       contractsResult.contracts,
       styleCensus,
       config,
+      { onCompared: () => (styleBindingsCount += 1) },
     )
+    styleCensus = {
+      ...styleCensus,
+      diagnostics: [
+        ...styleCensus.diagnostics,
+        ...uncensusedStyleFiles(
+          contractsResult.contracts.filter(({ contract }) =>
+            inScope(contract?.sources?.code?.styles ?? ""),
+          ),
+          styleCensus,
+        ),
+      ],
+    }
+
+    if (readsPages && !stagedScope) {
+      const { skipped: unread, observations } = readObservations(config, {
+        root,
+        snapshotDir,
+        contracts: contractsResult.contracts,
+      })
+      const { findings: renderedFindings, judged } = runRenderedCheck(
+        contractsResult.contracts,
+        observations,
+        config,
+      )
+      styleFindings = styleFindings.concat(renderedFindings)
+      renderedSkipped = unread
+      everyPageRead = judged.size === observations.length
+      renderedUnchecked = renderedFindings.filter(
+        finding => finding.ruleId === "styles/rendered-unchecked",
+      )
+      styledOnPage = new Set([...judged.keys()].filter(id => judged.get(id)))
+      renderedCounts = {
+        renderedComponents: judged.size,
+        renderedBindings: [...judged.values()].reduce((sum, n) => sum + n, 0),
+      }
+    }
+
+    // The components whose styling none of the above could read (#216).
+    const scoped = contractsResult.contracts.filter(
+      ({ id, contract }) =>
+        inScope(contract?.sources?.code?.path ?? "") && !styledOnPage.has(id),
+    )
+    const stylingCensus = framework.censusStyling(
+      isDisabled("styles/styling-unread", resolvedConfig.rules, styleRegistry)
+        ? []
+        : scoped
+            .filter(({ contract }) => !contract.sources?.code?.styles)
+            .map(({ contract }) => contract.sources?.code?.path)
+            .filter(Boolean),
+      { root },
+    )
+    stylingUnreadSkipped = stylingCensus.skipped
+    if (!stylingUnreadSkipped)
+      styleFindings = styleFindings.concat(
+        runUnreadStylingCheck(scoped, stylingCensus, config),
+      )
 
     // Design-side bindings (issue #401): needs the design component census
     // (for `usedVars`), the token census (as the candidate match set), and
@@ -934,6 +1031,7 @@ export async function runAudit(cmdArgv, ctx) {
     jsxCensus = framework.extractJsxComponents(componentFiles, {
       root,
       onProgress: bus,
+      titles: componentTitles(contractsResult.contracts),
     })
 
     // Same "surface skips, it doesn't fail the run" principle as the
@@ -994,6 +1092,21 @@ export async function runAudit(cmdArgv, ctx) {
   // `resolvedConfig` is the same value validated above — every module reads
   // it when it decides a severity.
   const evaluatedRuleIds = new Set()
+  // A read page can still leave one binding unchecked, and an exemption on
+  // it then has no evidence either way: the unchecked finding's entity and
+  // subject say which. Each names its element: one whose whole page went
+  // unread leaves no rendered rule evaluated at all.
+  const renderedRuleIds = new Set(
+    renderedRules
+      .map(rule => rule.id)
+      .filter(id => id !== "styles/rendered-unchecked"),
+  )
+  const covers = (finding, entry) =>
+    entry.entity === finding.entity &&
+    Object.entries(finding.data.subject).every(
+      ([key, value]) =>
+        entry.subject?.[key] === undefined || entry.subject[key] === value,
+    )
   const collectRules = (ran, moduleRules, moduleRegistry) => {
     if (!ran) return
     for (const rule of moduleRules) {
@@ -1001,6 +1114,7 @@ export async function runAudit(cmdArgv, ctx) {
       // evidence either way — the same reasoning as the scoped-out and
       // `"off"` cases above.
       if (stagedSkipped.has(rule.id)) continue
+      if (stylingUnreadSkipped && rule.id === "styles/styling-unread") continue
       if (isDisabled(rule.id, resolvedConfig.rules, moduleRegistry)) continue
       evaluatedRuleIds.add(rule.id)
     }
@@ -1012,6 +1126,15 @@ export async function runAudit(cmdArgv, ctx) {
   )
   collectRules(scopes.tokens && tokenCensus.ok, tokenRules, tokenRegistry)
   collectRules(scopes.styles, styleRules, styleRegistry)
+  // One page left unread leaves an exemption on its component with no evidence
+  // either way, so only the rule that says so counts as evaluated.
+  collectRules(
+    readsPages && !stagedScope,
+    everyPageRead
+      ? renderedRules
+      : renderedRules.filter(rule => rule.id === "styles/rendered-unchecked"),
+    renderedRegistry,
+  )
   collectRules(
     scopes.anatomy && !jsxCensus.skipped,
     anatomyRules,
@@ -1040,7 +1163,13 @@ export async function runAudit(cmdArgv, ctx) {
           ? "off"
           : resolveRuleConfig(ruleId, resolvedConfig.rules, exemptionsRegistry)
               .severity,
-      wasEvaluated: ruleId => evaluatedRuleIds.has(ruleId),
+      wasEvaluated: (ruleId, entry) =>
+        evaluatedRuleIds.has(ruleId) &&
+        !(
+          entry &&
+          renderedRuleIds.has(ruleId) &&
+          renderedUnchecked.some(finding => covers(finding, entry))
+        ),
     },
   )
   const sortedFindings = sortFindings(afterExemptions)
@@ -1069,9 +1198,17 @@ export async function runAudit(cmdArgv, ctx) {
     ...(scopes.anatomy && jsxCensus.skipped
       ? { anatomy: jsxCensus.diagnostics[0]?.message }
       : {}),
-    ...(designReason ? { design: designReason } : {}),
+    ...(designReason || designSnapshotMissing
+      ? { design: designReason || designSnapshotMissing }
+      : {}),
     ...(designBindingsSkipped ? { designBindings: designBindingsSkipped } : {}),
-    ...(designTokensReason ? { designTokens: designTokensReason } : {}),
+    ...(stylingUnreadSkipped
+      ? { "styles/styling-unread": stylingUnreadSkipped }
+      : {}),
+    ...(renderedSkipped ? { rendered: renderedSkipped } : {}),
+    ...(designTokensReason || designTokenSnapshotMissing
+      ? { designTokens: designTokensReason || designTokenSnapshotMissing }
+      : {}),
     ...(designAnatomyReason ? { designAnatomy: designAnatomyReason } : {}),
     ...Object.fromEntries(
       [...stagedSkipped].map(ruleId => [ruleId, STAGED_SKIP_REASON]),
@@ -1161,6 +1298,8 @@ export async function runAudit(cmdArgv, ctx) {
         ? {
             styleFiles: styleCensus.files.length,
             styleDeclarations: styleDeclarationsCount,
+            styleBindings: styleBindingsCount,
+            ...renderedCounts,
           }
         : {}),
       ...(scopes.anatomy
@@ -1193,7 +1332,11 @@ export async function runAudit(cmdArgv, ctx) {
     // either phase knows that the other does not still survives.
     diagnostics: dedupeDiagnostics([
       ...(needsContracts ? contractsResult.diagnostics : []),
+      // A walk problem (an unreadable folder, a link) is said once, though
+      // both surfaces walk the same tree.
+      ...(needsComponentFiles ? componentWalk.diagnostics : []),
       ...(scopes.components ? census.diagnostics : []),
+      ...(scopes.components ? usageDiagnostics : []),
       ...(scopes.tokens
         ? [...tokenCensus.diagnostics, ...cssVarCensus.diagnostics]
         : []),
@@ -1216,6 +1359,24 @@ export async function runAudit(cmdArgv, ctx) {
                   file: globalOpts.config || DEFAULT_CONFIG_PATH,
                   message: designReason,
                 },
+          ]
+        : []),
+      ...(designSnapshotMissing && !designReason
+        ? [
+            {
+              code: "design-snapshot-missing",
+              file: join(snapshotDir, "design-components.json"),
+              message: designSnapshotMissing,
+            },
+          ]
+        : []),
+      ...(designTokenSnapshotMissing
+        ? [
+            {
+              code: "design-token-snapshot-missing",
+              file: join(snapshotDir, "design-tokens.json"),
+              message: designTokenSnapshotMissing,
+            },
           ]
         : []),
       ...(designOptionsReason

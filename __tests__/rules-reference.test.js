@@ -25,7 +25,7 @@
  * included.
  */
 
-import { readdirSync, readFileSync, statSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -38,6 +38,7 @@ import {
 } from "../src/core/findings.mjs"
 import { ruleArraysOf } from "./helpers/rule-arrays.mjs"
 import { linesCitingIssues } from "./helpers/tracker-citations.mjs"
+import { walkModules } from "./helpers/walk-files.mjs"
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const SRC = join(ROOT, "src")
@@ -45,15 +46,7 @@ const DOC = join(ROOT, "docs", "rules.md")
 
 const doc = readFileSync(DOC, "utf8")
 
-function walk(dir) {
-  let out = []
-  for (const name of readdirSync(dir)) {
-    const full = join(dir, name)
-    if (statSync(full).isDirectory()) out = out.concat(walk(full))
-    else if (name.endsWith(".mjs")) out.push(full)
-  }
-  return out
-}
+const walk = walkModules
 
 const exportedRules = ruleArraysOf(index).flat()
 const exportedIds = [...new Set(exportedRules.map(rule => rule.id))].sort()

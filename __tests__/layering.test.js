@@ -27,9 +27,11 @@
  * refusing, now for stray paths rather than legacy ones.
  */
 
-import { readdirSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+
+import { walkModules } from "./helpers/walk-files.mjs"
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "..", "src")
 
@@ -45,21 +47,8 @@ const ALLOWED = {
   cli: ["core", "sources", "spec", "providers", "modules"],
 }
 
-function walk(dir) {
-  let out = []
-  let entries
-  try {
-    entries = readdirSync(dir)
-  } catch {
-    return out // layer dir not created yet — vacuously fine
-  }
-  for (const name of entries) {
-    const full = join(dir, name)
-    if (statSync(full).isDirectory()) out = out.concat(walk(full))
-    else if (name.endsWith(".mjs")) out.push(full)
-  }
-  return out
-}
+// A layer dir not created yet has no modules — vacuously fine.
+const walk = dir => (existsSync(dir) ? walkModules(dir) : [])
 
 // Every static `import ... from "x"` / `export ... from "x"` specifier, plus
 // dynamic `import("x")` with a literal argument. Deliberately regex-based: the
@@ -155,15 +144,12 @@ describe("module layering (ADR-001 D4)", () => {
   const FRAMEWORK_TERMS = /(jsx|react|angular|vue|svelte|tsx)/i
 
   // The one permanent exemption, by exact line content rather than line
-  // number so it cannot drift onto a different line. `core/config.mjs` must
-  // name the DEFAULT framework (`code.framework`), and that default cannot
-  // come from `sources/`: `ALLOWED.core` is empty, so core imports nothing
-  // internal outside itself. The second line is the comment pointing at the
-  // adapter that now owns the non-component file suffixes (#117). Anything
-  // else framework-flavoured in the file is reported like anywhere else.
+  // number so it cannot drift onto a different line: the `core/config.mjs`
+  // comment pointing at the adapter that owns the non-component file
+  // suffixes. The default framework lives in `sources/frameworks.mjs` (#204).
+  // Anything else framework-flavoured in the file is reported as usual.
   const FRAMEWORK_ALLOWED = {
     [join("core", "config.mjs")]: new Set([
-      'export const DEFAULT_CODE = { framework: "react" }',
       "// framework adapter supplies them (sources/react/adapter.mjs) and a project",
     ]),
   }

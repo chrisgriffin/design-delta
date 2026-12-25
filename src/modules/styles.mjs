@@ -128,12 +128,21 @@ import { candidateTokenIds } from "./tokens.mjs"
 import {
   compareEntities,
   makeFinding,
+  sortById,
   sortFindings,
 } from "../core/findings.mjs"
-import { createRegistry, resolveRuleConfig } from "../core/rules.mjs"
+import {
+  createEmitter,
+  createRegistry,
+  resolveRuleConfig,
+} from "../core/rules.mjs"
 import { resolveConfig } from "../core/config.mjs"
 import { candidateVarName } from "./tokens.mjs"
 import { kebabCase } from "../core/text.mjs"
+
+// The `data` fields that name the part of a finding's entity it is about,
+// so an exemption can cover that part alone (issue #137).
+const SUBJECT_KEYS = ["element", "property"]
 
 // ---------------------------------------------------------------------------
 // The rule registry for this module.
@@ -181,6 +190,13 @@ export const RULES = [
     defaultSeverity: "review",
     description:
       "A declared style variant could not be confidently mapped to a stylesheet selector, so none of its bindings were checked — a coverage note, never a style finding.",
+  },
+  {
+    id: "styles/styling-unread",
+    surface: "styles",
+    defaultSeverity: "review",
+    description:
+      "The component's styling was not checked. Either its contract names no stylesheet in `sources.code.styles` while the code sets class names, inline styles or styles written in script, or imports a stylesheet; or the contract names a stylesheet and declares no `styles` to compare with it. Only a `.css` or `.scss` file the contract names is read. A component that sets no styling of its own, or only passes on what its caller gives it, is not reported.",
   },
   {
     id: "styles/design-binding-missing",
@@ -815,7 +831,7 @@ function classifyContractLeaf(value) {
   return undefined
 }
 
-function resolveContractFinest(rawValue, finestSlots, fallbacks) {
+export function resolveContractFinest(rawValue, finestSlots, fallbacks) {
   // A SINGLE-SLOT (non-grammar) property's raw value IS the leaf — there is
   // no `{all, block, …}` wrapper to normalize into, and no fallback chain to
   // walk (the "_value" key never appears as an authored contract key).
@@ -1090,10 +1106,85 @@ function processPropertySet(base, declarations, cssVarPrefix, ctx) {
       // undeclared spelling claims it, so `border-width` with neither
       // spelling declared is not reported twice.
       for (const name of cssNames) addressedCssNames.add(name)
-    }
+    } else ctx.onCompared()
     const outcomes = compareProperty(def, rawValue, declarations, cssVarPrefix)
     for (const outcome of outcomes) emitOutcome(outcome, def, ctx)
   }
+}
+
+// Every node a contract's styles can bind: the base anatomy's, then each node
+// only a `$variants` entry declares (ADR-002 D3), taken from the first variant
+// by name that declares it so the choice is the same on every run. A node the
+// base declares keeps the base's definition — a variant overrides fields for
+// its own branch's structure, not the element's selector. Without the variant
+// nodes a styled node only one branch renders was never compared at all
+// (issue #132), though the loader accepts styles keyed to it. `$`-prefixed
+// keys are structure, not elements, and `^_` keys are already stripped.
+export function styledNodes(anatomy) {
+  const nodes = new Map()
+  for (const name of Object.keys(anatomy)) {
+    if (!name.startsWith("$")) nodes.set(name, anatomy[name])
+  }
+  const variants = isPlainObject(anatomy.$variants) ? anatomy.$variants : {}
+  for (const variantName of Object.keys(variants).sort(compareEntities)) {
+    const variant = variants[variantName]
+    if (!isPlainObject(variant)) continue
+    for (const name of Object.keys(variant)) {
+      if (name === "when" || name.startsWith("$") || nodes.has(name)) continue
+      nodes.set(name, variant[name])
+    }
+  }
+  return nodes
+}
+
+/**
+ * Report every contract whose component's styling this run did not check
+ * (issue #216): its contract names no stylesheet while the code sets or
+ * imports styling, or it names one and declares no styles to compare with
+ * it. Silence there read as a clean component.
+ *
+ * @param {Array<{id: string, contract: object}>} contracts
+ * @param {{files: Array<{file: string, styling: string[], stylesheets: string[]}>}} stylingCensus
+ *   the framework adapter's `censusStyling(...)` result
+ * @param {object} [config] the project's (unresolved) config
+ * @returns {object[]} findings, one per component at most
+ */
+export function runUnreadStylingCheck(contracts, stylingCensus, config = {}) {
+  const { rules: rulesConfig } = resolveConfig(config)
+  const findings = []
+  const emit = createEmitter(findings, {
+    rulesConfig,
+    registry,
+    subjectKeys: SUBJECT_KEYS,
+    side: "code",
+  })
+  const byFile = new Map(stylingCensus.files.map(entry => [entry.file, entry]))
+
+  for (const { id, contract } of sortById(contracts)) {
+    const code = contract.sources?.code
+    if (!code?.path) continue // no component yet, so no styling to check
+    const declared = Object.keys(contract.styles ?? {}).length > 0
+    const { styling = [], stylesheets = [] } = byFile.get(code.path) ?? {}
+    const report = why =>
+      emit("styles/styling-unread", {
+        entity: id,
+        message: `the styling of "${id}" was not checked: its contract ${why}`,
+        data: { styling, stylesheets, declared },
+      })
+
+    if (code.styles) {
+      if (!declared)
+        report(`names "${code.styles}" but declares no styles to compare`)
+      continue
+    }
+    const sets = [
+      ...(styling.length > 0 ? [`sets ${styling.join(" and ")}`] : []),
+      ...(stylesheets.length > 0 ? [`imports ${stylesheets.join(", ")}`] : []),
+    ].join(" and ")
+    if (sets) report(`names no stylesheet, but the code ${sets}`)
+    else if (declared) report("declares styles but names no stylesheet")
+  }
+  return findings
 }
 
 /**
@@ -1107,38 +1198,34 @@ function processPropertySet(base, declarations, cssVarPrefix, ctx) {
  *   `sources/styles.mjs`'s `censusStyles(...)` result (only `.files` is
  *   read; a caller decides what a failed census means for the run)
  * @param {object} [config] the project's (unresolved) config
+ * @param {{onCompared?: () => void}} [hooks] `onCompared` is called once per
+ *   declared binding compared with a selector the stylesheet has
  * @returns {object[]} findings, in `core/findings.mjs`'s deterministic order
  */
-export function runStylesCheck(contracts, styleCensus, config = {}) {
+export function runStylesCheck(
+  contracts,
+  styleCensus,
+  config = {},
+  { onCompared = () => {} } = {},
+) {
   const {
     rules: rulesConfig,
     conventions: { cssVarPrefix },
   } = resolveConfig(config)
   const findings = []
 
-  function emit(ruleId, { entity, message, data }) {
-    const { severity } = resolveRuleConfig(ruleId, rulesConfig, registry)
-    if (severity === "off") return
-    findings.push(
-      makeFinding({
-        ruleId,
-        severity,
-        surface: registry.get(ruleId).surface,
-        side: "code",
-        entity,
-        message,
-        ...(data ? { data } : {}),
-      }),
-    )
-  }
+  const emit = createEmitter(findings, {
+    rulesConfig,
+    registry,
+    subjectKeys: SUBJECT_KEYS,
+    side: "code",
+  })
 
   const filesByPath = new Map(
     (styleCensus?.files || []).map(f => [f.file, buildFileIndex(f)]),
   )
 
-  const sortedContracts = [...(contracts || [])].sort((a, b) =>
-    compareEntities(a.id, b.id),
-  )
+  const sortedContracts = sortById(contracts)
 
   for (const { id, contract } of sortedContracts) {
     const stylesPath = contract?.sources?.code?.styles
@@ -1158,14 +1245,11 @@ export function runStylesCheck(contracts, styleCensus, config = {}) {
       ? locateElementSelector(anatomy.root, "root", fileIndex)
       : null
 
-    // `$`-prefixed keys in `anatomy` are structure, not elements —
-    // `$variants` (ADR-002 D2) is the only one, and it has no selector to map.
-    const elementNames = Object.keys(anatomy)
-      .filter(name => !name.startsWith("$"))
-      .sort(compareEntities)
+    const nodesByName = styledNodes(anatomy)
+    const elementNames = [...nodesByName.keys()].sort(compareEntities)
 
     for (const elementName of elementNames) {
-      const node = anatomy[elementName]
+      const node = nodesByName.get(elementName)
       if (!isPlainObject(node) || node.type === "instance") continue // delegated elsewhere
 
       const elementSelector = locateElementSelector(
@@ -1192,7 +1276,7 @@ export function runStylesCheck(contracts, styleCensus, config = {}) {
         isPlainObject(elementStyles.base) ? elementStyles.base : {},
         baseSelectorEntry.declarations,
         cssVarPrefix,
-        { emit, id, elementName, variantNote: "" },
+        { emit, onCompared, id, elementName, variantNote: "" },
       )
 
       const variants = Array.isArray(elementStyles.variants)
@@ -1234,6 +1318,7 @@ export function runStylesCheck(contracts, styleCensus, config = {}) {
           cssVarPrefix,
           {
             emit,
+            onCompared,
             id,
             elementName,
             variantNote: ` (variant ${describeWhen(variant.when)})`,
@@ -1530,9 +1615,10 @@ export function runDesignBindingsCheck(
     const aliasOrigins = expandThroughAliases(boundFolds, aliasIndex)
 
     const declared = declaredTokenBindings(contract?.styles)
+    // Map keys are unique, so no two entries ever compare equal here.
     for (const [tokenId, { elements, declarations }] of [
       ...declared.entries(),
-    ].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
+    ].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
       const folded = fold(tokenId)
       // A declared id the census does not know (under ANY spelling) cannot
       // be translated into the design side's vocabulary — that is a

@@ -7,6 +7,7 @@ import {
   DEFAULT_CONVENTIONS,
   DEFAULT_PATHS,
   DEFAULT_REPORT,
+  listStylesSuffixes,
   loadConfig,
   resolveConfig,
   resolveConventions,
@@ -251,7 +252,7 @@ describe("core/config — resolve* merge behavior", () => {
       conventions: { groupedDirs: ["only-this-one"] },
     })
     expect(resolved.groupedDirs).toEqual(["only-this-one"])
-    // Since issue #117 the engine ships no default here — the framework
+    // Since the framework-adapter change the engine ships no default here — the framework
     // adapter supplies it (sources/react/adapter.mjs), so `undefined` is the
     // correct resolved value when a project sets none.
     expect(resolved.nonComponentFileSuffixes).toBeUndefined()
@@ -348,7 +349,10 @@ describe("core/config — resolveRunConfig (the CLI's shared config step)", () =
     const cwd = process.cwd()
     process.chdir(dir)
     try {
-      expect(resolveRunConfig(undefined)).toEqual({ config: {} })
+      expect(resolveRunConfig(undefined)).toEqual({
+        config: {},
+        root: process.cwd(),
+      })
     } finally {
       process.chdir(cwd)
       rmSync(dir, { recursive: true, force: true })
@@ -397,5 +401,33 @@ describe("validateConfig — exemption decisions (#565)", () => {
     expect(check([{ entity: "x", decision: "maybe" }]).errors).toEqual([
       `exemptions.${rule}[0].decision must be one of: waived, tracked, accepted`,
     ])
+  })
+})
+
+describe("conventions.stylesSuffix — one suffix or several (#223)", () => {
+  const withSuffix = stylesSuffix => ({ conventions: { stylesSuffix } })
+
+  it("accepts a string and a list of suffixes", () => {
+    expect(validateConfig(withSuffix(".module.css")).valid).toBe(true)
+    expect(
+      validateConfig(withSuffix([".module.css", ".module.scss"])).valid,
+    ).toBe(true)
+  })
+
+  it("refuses an empty list, an empty entry and a repeated entry", () => {
+    expect(validateConfig(withSuffix([])).valid).toBe(false)
+    expect(validateConfig(withSuffix([""])).valid).toBe(false)
+    expect(validateConfig(withSuffix([".a.css", ".a.css"])).valid).toBe(false)
+  })
+
+  it("listStylesSuffixes reads unset, a string and a list as a list", () => {
+    expect(listStylesSuffixes({})).toEqual([])
+    expect(listStylesSuffixes(withSuffix(""))).toEqual([])
+    expect(listStylesSuffixes(withSuffix(".module.css"))).toEqual([
+      ".module.css",
+    ])
+    expect(
+      listStylesSuffixes(withSuffix([".module.css", ".module.scss"])),
+    ).toEqual([".module.css", ".module.scss"])
   })
 })

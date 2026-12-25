@@ -60,6 +60,7 @@ import { runLint } from "./commands/lint.mjs"
 import { runVerify } from "./commands/verify.mjs"
 import { runGather } from "./commands/gather.mjs"
 import { runIngest } from "./commands/ingest.mjs"
+import { runObserve } from "./commands/observe.mjs"
 import { runMcp } from "./commands/mcp.mjs"
 import { isMain } from "./flags.mjs"
 import { levenshtein } from "../core/rules.mjs"
@@ -116,6 +117,12 @@ export const SUBCOMMANDS = {
     summary: "normalize a provider's raw payloads into on-disk snapshots",
     phase: 5,
     run: runIngest,
+  },
+  observe: {
+    summary:
+      "open the configured pages in a headless browser and save their rendered styles",
+    phase: 2,
+    run: runObserve,
   },
   mcp: {
     summary:

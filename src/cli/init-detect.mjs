@@ -27,12 +27,14 @@
  * fake rather than real temp directories where that is cheaper.
  */
 
-import { existsSync, readFileSync, readdirSync } from "node:fs"
-import { isAbsolute, join } from "node:path"
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
+import { isAbsolute, join, resolve } from "node:path"
 
 import { collectFilesSorted } from "../core/paths.mjs"
+import { parseJson } from "../core/text.mjs"
+import { candidateVarNames } from "../modules/tokens.mjs"
 
-const defaultFs = { existsSync, readFileSync, readdirSync }
+const defaultFs = { existsSync, readFileSync, readdirSync, statSync }
 
 // ---------------------------------------------------------------------------
 // tokensFile
@@ -70,7 +72,7 @@ const TOKENS_DIR_CANDIDATES = ["tokens/json", "tokens", "src/tokens"]
 
 function readsAsDtcg(abs, fs) {
   try {
-    return looksLikeDtcg(JSON.parse(fs.readFileSync(abs, "utf8")))
+    return looksLikeDtcg(parseJson(fs.readFileSync(abs, "utf8")))
   } catch {
     return false // unreadable or not JSON at all — not a match
   }
@@ -78,7 +80,7 @@ function readsAsDtcg(abs, fs) {
 
 /**
  * @param {string} root project root
- * @param {{existsSync: Function, readFileSync: Function, readdirSync: Function}} [fs]
+ * @param {{existsSync: Function, readFileSync: Function, readdirSync: Function, statSync?: Function}} [fs]
  * @returns {string|null} a root-relative path (a file, or a directory holding
  *   DTCG `*.json` files), or null when nothing matched
  */
@@ -240,128 +242,142 @@ function collectCssFiles(dirAbs, fs, out) {
 // "tokens/css/", zero under "components/".
 const STYLE_ROOT_CANDIDATES = ["tokens/css", "styles", "src/styles", "css"]
 
-// The leading segment of one declared custom property, e.g.
-// `--acme-color-bg` -> `--acme-`. A single-segment name (`--gap`) has no
-// namespace to extract.
-function prefixOf(name) {
-  const segments = name.split("-").filter(Boolean)
-  return segments.length > 1 ? `--${segments[0]}-` : null
+// Every token in the tokens file (or directory of them), as the census entry
+// `candidateVarNames` reads: the dot-path id, the `$type` (inherited from the
+// nearest group that sets one, as DTCG does) and the raw `$value`. Unreadable
+// or non-JSON files contribute nothing.
+function collectTokens(root, tokensFileRel, fs) {
+  // `resolve`, not `join`: a typed-in or configured path may be absolute.
+  const abs = resolve(root, tokensFileRel)
+  // `detectTokensFile` proposes a `.json` file or a directory of them; the
+  // name says which, so this needs no `statSync` (which an injected fs, like
+  // `init`'s own, may not carry).
+  const files = tokensFileRel.endsWith(".json")
+    ? [abs]
+    : collectFilesSorted(abs, [".json"], fs)
+  const tokens = []
+  const walk = (node, path, inheritedType) => {
+    if (node === null || typeof node !== "object" || Array.isArray(node)) return
+    const $type = typeof node.$type === "string" ? node.$type : inheritedType
+    if (Object.prototype.hasOwnProperty.call(node, "$value")) {
+      tokens.push({ id: path.join("."), $type, value: node.$value })
+      return
+    }
+    for (const [key, child] of Object.entries(node))
+      if (!key.startsWith("$")) walk(child, [...path, key], $type)
+  }
+  for (const file of files) {
+    try {
+      walk(parseJson(fs.readFileSync(file, "utf8")), [], undefined)
+    } catch {
+      continue
+    }
+  }
+  return tokens.filter(token => token.id !== "")
 }
 
-// First segments that name a token CATEGORY, not a namespace: a project whose
-// variables carry no shared prefix (`--color-bg`, `--space-1`) starts every
-// name with one of these, and a color majority must not read as `--color-`
-// (#57). The DTCG `$type` names as a var's first kebab segment, plus the
-// category words token stylesheets commonly use — ecosystem vocabulary, never
-// one project's naming, the same class of knowledge as `tokens.mjs`'s
-// `COMPOSITE_TYPES`. A segment is matched through `categoryWord`, so its
-// camelCase and plural forms (`fontSize`, `colors`, `radii`) count too.
-const TOKEN_CATEGORY_SEGMENTS = new Set([
-  // DTCG `$type`s (`fontFamily` -> `font`, `cubicBezier` -> `cubic`, ...)
-  "border",
-  "color",
-  "cubic",
-  "dimension",
-  "duration",
-  "font",
-  "gradient",
-  "number",
-  "shadow",
-  "stroke",
-  "transition",
-  "typography",
-  // common category words
-  "animation",
-  "breakpoint",
-  "ease",
-  "easing",
-  "elevation",
-  "layer",
-  "leading",
-  "letter",
-  "line",
-  "motion",
-  "opacity",
-  "radius",
-  "size",
-  "sizing",
-  "space",
-  "spacing",
-  "text",
-  "tracking",
-  "z",
-])
-
-// Plurals no suffix rule reaches.
-const IRREGULAR_CATEGORY_PLURALS = new Map([["radii", "radius"]])
-
-// Whether a var's first segment is a token category in any of its common
-// forms: case-folded, cut at its first inner capital (`fontSize` -> `font`,
-// `zIndex` -> `z`), and singular (`colors`, `opacities`, `radii`).
-function isTokenCategorySegment(segment) {
-  const word = segment.split(/(?<=.)(?=[A-Z])/)[0].toLowerCase()
-  const singulars = [
-    word,
-    IRREGULAR_CATEGORY_PLURALS.get(word),
-    word.endsWith("ies") ? `${word.slice(0, -3)}y` : undefined,
-    word.endsWith("es") ? word.slice(0, -2) : undefined,
-    word.endsWith("s") ? word.slice(0, -1) : undefined,
-  ]
-  return singulars.some(form => form && TOKEN_CATEGORY_SEGMENTS.has(form))
+// Every token id some token's value aliases (`{color.blue.500}`), anywhere in
+// the value — a composite's parts included.
+const ALIAS_RE = /\{([^{}]+)\}/g
+function aliasTargets(tokens) {
+  const targets = new Set()
+  const visit = value => {
+    if (typeof value === "string")
+      for (const m of value.matchAll(ALIAS_RE)) targets.add(m[1].trim())
+    else if (value !== null && typeof value === "object")
+      for (const part of Object.values(value)) visit(part)
+  }
+  for (const token of tokens) visit(token.value)
+  return targets
 }
 
-// The MAJORITY prefix among every declared custom property, not a unanimous
-// one — measured against a real design system and corrected because of what
-// that measurement found: a component tree legitimately mixes design-token
-// vars (hundreds of `--system-*` declarations) with component-LOCAL
-// computation vars (`--hero-icon-size`, `--marquee-gap`, an unrelated
-// `--cg-*` grid-utility namespace from a third-party layout system) — an
-// entirely normal pattern, and requiring every declaration to agree returned
-// null on that project despite an overwhelming, obvious dominant prefix.
+// The number of tokens with at least one of their var names declared under
+// `prefix` — the engine's own mapping (`candidateVarNames`), so a prefix
+// counts only for what an audit would then find.
+function tokensDeclaredUnder(prefix, tokens, declared) {
+  return tokens.filter(token =>
+    candidateVarNames(token, prefix).some(name => declared.has(name)),
+  ).length
+}
+
+// The prefix whose `prefix + token path` is declared for MOST tokens (more
+// than half), or null. Evidence is the tokens themselves, never the most
+// common first segment of declared names: a utility framework's vars, a BEM
+// state namespace or one component's locals can outnumber the token vars, and
+// a prefix taken from them made every token read `token-unemitted` (#147).
 //
-// Suggested only when the top prefix accounts for a clear majority (more
-// than half) of every sampled declaration — conservative enough that a
-// genuinely mixed-vocabulary project (no dominant namespace) still offers
-// nothing rather than guess.
-// A majority first segment that is a token category is no namespace either
-// (`isTokenCategorySegment`, #57), and offers nothing too.
-export function detectCssVarPrefix(root, componentsDirRel, fs = defaultFs) {
+// Candidates are only the prefixes that put some declared name exactly on
+// some token's path; each is then counted through `candidateVarNames`, which
+// also folds a token tree rooted at the prefix's own name. A tie goes to the
+// shorter prefix, and a winner of `--` (no namespace) offers nothing, so the
+// engine's default applies.
+export function detectCssVarPrefix(
+  root,
+  componentsDirRel,
+  tokensFileRel,
+  fs = defaultFs,
+) {
+  if (!tokensFileRel) return null
+  const tokens = collectTokens(root, tokensFileRel, fs)
+  if (tokens.length === 0) return null
+
   const roots = [
     ...(componentsDirRel ? [componentsDirRel] : []),
     ...STYLE_ROOT_CANDIDATES.filter(candidate =>
       fs.existsSync(join(root, candidate)),
     ),
   ]
-  if (roots.length === 0) return null
-
-  const files = roots.flatMap(dir => collectCssFiles(join(root, dir), fs, []))
-  const names = []
-  for (const file of files) {
+  const declared = new Set()
+  for (const file of roots.flatMap(dir =>
+    collectCssFiles(join(root, dir), fs, []),
+  )) {
     let content
     try {
       content = fs.readFileSync(file, "utf8")
     } catch {
       continue
     }
-    for (const m of content.matchAll(CSS_VAR_DECL_RE)) names.push(m[1])
+    for (const m of content.matchAll(CSS_VAR_DECL_RE)) declared.add(m[1])
   }
-  if (names.length === 0) return null
+  if (declared.size === 0) return null
 
-  const counts = new Map()
-  for (const name of names) {
-    const prefix = prefixOf(name)
-    if (prefix === null) continue
-    counts.set(prefix, (counts.get(prefix) || 0) + 1)
+  // Every bare token path (`color-bg`, and a composite's parts), as the
+  // suffix a declared name must end on.
+  const paths = new Set(
+    tokens.flatMap(token =>
+      candidateVarNames(token, "--").map(name => name.slice(2)),
+    ),
+  )
+  const candidates = new Set()
+  for (const name of declared) {
+    const body = name.slice(2)
+    for (let i = 0; i < body.length; i++)
+      if ((i === 0 || body[i - 1] === "-") && paths.has(body.slice(i)))
+        candidates.add(`--${body.slice(0, i)}`)
   }
-  if (counts.size === 0) return null
 
-  const [topPrefix, topCount] = [...counts.entries()].sort(
-    (a, b) => b[1] - a[1],
-  )[0]
-  if (topCount <= names.length / 2) return null
-  // A category majority means no namespace: offer nothing, so the engine's
-  // default `--` applies (#57).
-  return isTokenCategorySegment(topPrefix.slice(2, -1)) ? null : topPrefix
+  let best = null
+  let bestCount = 0
+  for (const prefix of [...candidates].sort(
+    (a, b) => a.length - b.length || a.localeCompare(b),
+  )) {
+    const count = tokensDeclaredUnder(prefix, tokens, declared)
+    if (count > bestCount) [best, bestCount] = [prefix, count]
+  }
+  if (best === null) return null
+  // The majority is of the tokens a build can be expected to emit. A token
+  // another token aliases and that is declared under no var is an alias
+  // target inlined at build (a primitive under its semantics), never a var of
+  // its own; counting it let the primitive-plus-semantic layout never reach
+  // more than half.
+  const targets = aliasTargets(tokens)
+  const emittable = tokens.filter(
+    token =>
+      !targets.has(token.id) ||
+      tokensDeclaredUnder(best, [token], declared) > 0,
+  ).length
+  if (bestCount <= emittable / 2) return null
+  return best === "--" ? null : best
 }
 
 // ---------------------------------------------------------------------------
@@ -398,8 +414,10 @@ export function detectStyleRoots(root, fs = defaultFs) {
 /**
  * @param {string} root project root (must be absolute — every detector below
  *   joins root-relative candidates against it)
- * @param {{contractSuffix?: string}} [conventions] only `contractSuffix` is
- *   read, defaulting to `.contract.json` (`core/config.mjs`'s own default) —
+ * @param {{contractSuffix?: string, tokensFile?: string, componentsDir?: string}} [options]
+ *   `tokensFile` and `componentsDir`, when given (an existing config's), are
+ *   what the prefix is measured against instead of the detected ones;
+ *   `contractSuffix` is read, defaulting to `.contract.json` (`core/config.mjs`'s own default) —
  *   not resolving the whole config here keeps this callable before a config
  *   exists at all, which is `init`'s first-run case by definition
  * @param {object} [fs] injectable fs, see individual detectors
@@ -407,7 +425,11 @@ export function detectStyleRoots(root, fs = defaultFs) {
  */
 export function detectProject(
   root,
-  { contractSuffix = ".contract.json" } = {},
+  {
+    contractSuffix = ".contract.json",
+    tokensFile: tokensFileIn,
+    componentsDir: componentsDirIn,
+  } = {},
   fs = defaultFs,
 ) {
   if (!isAbsolute(root))
@@ -420,7 +442,14 @@ export function detectProject(
     componentsDirHasContracts(root, componentsDir, contractSuffix, fs)
       ? componentsDir
       : null
-  const cssVarPrefix = detectCssVarPrefix(root, componentsDir, fs)
+  // The prefix is measured against the tokens and components the config will
+  // actually use: a configured path wins over a detected one.
+  const cssVarPrefix = detectCssVarPrefix(
+    root,
+    componentsDirIn ?? componentsDir,
+    tokensFileIn ?? tokensFile,
+    fs,
+  )
   const styleRoots = detectStyleRoots(root, fs)
 
   return { tokensFile, componentsDir, contractsDir, cssVarPrefix, styleRoots }

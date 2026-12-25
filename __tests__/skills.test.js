@@ -88,6 +88,23 @@ function codeOf(text) {
     .filter(Boolean)
 }
 
+/** Whether some piece of `text`'s code carries `name` as a whole word. */
+const codeNames = (text, name) =>
+  codeOf(text).some(code => code.split(/[^A-Za-z$_]+/).includes(name))
+
+// The contract schema, read once for the suites that check a skill names it.
+const CONTRACT_SCHEMA = JSON.parse(
+  readFileSync(join(ROOT, "schema/contract.schema.json"), "utf8"),
+)
+
+// A skill names every anatomy node field, and the rendered-shape block.
+function expectAnatomyNamed(unnamed) {
+  expect(
+    unnamed(Object.keys(CONTRACT_SCHEMA.$defs.anatomyNode.properties)),
+  ).toEqual([])
+  expect(unnamed(["$variants"])).toEqual([])
+}
+
 /**
  * Each `design-delta <word> …` invocation in a piece of code, as
  * `{ subcommand, flags }`. The package name followed by a space and a word is
@@ -448,13 +465,9 @@ describe("the entity form the build skill filters on", () => {
 // them in a single row, as a binding's property, so a property added to the
 // schema already has its place on the page.
 describe("the docs skill covers what a contract can state", () => {
-  const schema = JSON.parse(
-    readFileSync(join(ROOT, "schema/contract.schema.json"), "utf8"),
-  )
+  const schema = CONTRACT_SCHEMA
   const docs = SKILLS.find(skill => skill.name === "design-delta-docs")
-  /** Whether some piece of the skill's code carries `name` as a whole word. */
-  const names = (text, name) =>
-    codeOf(text).some(code => code.split(/[^A-Za-z$_]+/).includes(name))
+  const names = codeNames
   const unnamed = fields => fields.filter(field => !names(docs.text, field))
 
   it("reads a schema that has the fields to check", () => {
@@ -477,10 +490,7 @@ describe("the docs skill covers what a contract can state", () => {
   })
 
   it("names every anatomy node field, and the rendered-shape block", () => {
-    expect(unnamed(Object.keys(schema.$defs.anatomyNode.properties))).toEqual(
-      [],
-    )
-    expect(unnamed(["$variants"])).toEqual([])
+    expectAnatomyNamed(unnamed)
   })
 
   it("names every intent and codegen field", () => {
@@ -533,14 +543,10 @@ describe("the docs skill covers what a contract can state", () => {
 // deviation markers' values and the rename's keys, every mechanism, and every
 // anatomy node field.
 describe("the design-build skill covers what the design side is compared on", () => {
-  const schema = JSON.parse(
-    readFileSync(join(ROOT, "schema/contract.schema.json"), "utf8"),
-  )
+  const schema = CONTRACT_SCHEMA
   const skill = SKILLS.find(entry => entry.name === "design-delta-build-design")
-  /** Whether some piece of the skill's code carries `name` as a whole word. */
-  const names = name =>
-    codeOf(skill.text).some(code => code.split(/[^A-Za-z$_]+/).includes(name))
-  const unnamed = fields => fields.filter(field => !names(field))
+  const unnamed = fields =>
+    fields.filter(field => !codeNames(skill.text, field))
   const designDeviation = schema.$defs.designDeviation.oneOf
   const rename = designDeviation.find(shape => shape.type === "object")
 
@@ -569,10 +575,7 @@ describe("the design-build skill covers what the design side is compared on", ()
   })
 
   it("names every anatomy node field, and the rendered-shape block", () => {
-    expect(unnamed(Object.keys(schema.$defs.anatomyNode.properties))).toEqual(
-      [],
-    )
-    expect(unnamed(["$variants"])).toEqual([])
+    expectAnatomyNamed(unnamed)
   })
 })
 
@@ -747,10 +750,16 @@ describe("the adopt skill's component names", () => {
     }
   })
 
-  it("is right that a PascalCase basename resolves under no PascalCase name", () => {
-    expect(adopt.text).toContain("`ButtonGroup.tsx`")
+  // A PascalCase basename resolved under no name until issue #131.
+  it("is right that a PascalCase basename resolves under the same name", () => {
+    expect(adopt.text).toContain("so is `ButtonGroup.tsx`")
     const file = "/project/components/ButtonGroup.tsx"
-    expect(matchComponentFiles([file], "ButtonGroup")).toEqual([])
+    expect(matchComponentFiles([file], "ButtonGroup")).toEqual([file])
+  })
+
+  it("is right that an index.tsx answers to its directory's name", () => {
+    const file = "/project/components/button-group/index.tsx"
+    expect(matchComponentFiles([file], "ButtonGroup")).toEqual([file])
   })
 })
 

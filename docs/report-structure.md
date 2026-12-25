@@ -92,6 +92,7 @@ decision: {
   reason: string | null,
   issue: string | null,     // set for `tracked`, optional otherwise
   exemption: string,        // the entity or glob in config that matched
+  subject?: object,         // the entry's subject, when it narrowed by one
 }
 ```
 
@@ -117,7 +118,7 @@ plan, 2026-08-12):
 
 | Pillar           | Points | Findings                                                                                                               | Denominator (the pillar's own "censused surface area")                                                                                                                           |
 | ---------------- | -----: | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Value Discipline |   0-60 | `styles/raw-value`                                                                                                     | `counts.styleDeclarations` — every CSS declaration censused in contracted style files                                                                                            |
+| Value Discipline |   0-60 | `styles/raw-value`, `styles/rendered-raw-value`                                                                        | `counts.styleDeclarations + counts.renderedBindings` — every CSS declaration censused in contracted style files, and every declared binding judged on a rendered page            |
 | Token Health     |   0-20 | `tokens/token-unreferenced`, `tokens/token-unemitted`, `tokens/component-token-unreferenced`, `tokens/token-untracked` | `counts.tokens`                                                                                                                                                                  |
 | Consistency      |   0-10 | `lint/tier-alias-inverted`, `lint/vocabulary-invalid`, `lint/ramp-not-monotonic`                                       | `counts.tokens`                                                                                                                                                                  |
 | Critical Issues  |   0-10 | every `error`-severity finding, any surface                                                                            | `counts.components + counts.tokens + counts.styleFiles + counts.anatomyComponents` — no single surface owns "critical", so this pillar normalizes against the run's overall size |
@@ -128,14 +129,29 @@ pathological count above the denominator floors the pillar at 0 rather than
 going negative. **Density-normalized, deliberately**: every pillar is a RATE,
 never a raw count, so a codebase twice the size with proportionally the same
 drift scores the same — the point of a number meant to be compared release
-over release as a project grows. A denominator of zero (the surface never ran,
-or censused nothing) reads as "nothing to grade" and awards that pillar full
-marks, not zero.
+over release as a project grows.
 
-`healthScorePillars` in `verify --json` (and the score line `report` renders)
-always sums to exactly `healthScore` — each pillar is rounded once, and the
-total is the sum of the already-rounded pillars, never a separately-rounded
-figure that could disagree with them.
+**Only what was checked is scored.** A pillar is `null` in
+`healthScorePillars`, and reads `not checked` in text, when none of its rules
+ran (its surface was skipped, or the rules are `off`) or its denominator is
+zero. The total is the points of the pillars that were graded, as a share of
+the points those pillars can earn, out of 100. With all four graded, that is
+exactly the sum of `healthScorePillars`: each is rounded once, never again in
+the total.
+
+**No score without styles.** Value Discipline is 60 of the 100 points, so a run
+that compared no declared style with a stylesheet (`counts.styleBindings` is 0)
+or a rendered page (`counts.renderedBindings` is 0 or absent) has no score, and
+neither does one with `styles/raw-value` off: `healthScore` is `null`, and
+`healthScoreReason` says why (`no contract loaded`, `no style was compared with
+a contract`, or `styles/raw-value did not run`).
+[`styles/styling-unread`](./rules.md) names each component whose styling was
+not checked: one styled with utility classes, inline styles or styles written
+in script, or one whose contract declares no styles. A component read on its
+page by [`observe`](./cli.md#observe--save-the-rendered-styles-of-each-configured-page)
+is not one of them. A binding the page could not answer is in neither half of
+the fraction. `verify --fail-below`
+fails when there is no score.
 
 The score is computed from the SAME `exempted`/`rules: "off"`-filtered
 findings every other view of a run sees (above: "a clean report and a
@@ -153,11 +169,9 @@ measurement, so `verify --staged` reports no score at all, and rejects
 **Not computed under a narrowed `report` scope, either.** `report
 --components` (or `--tokens`/`--styles`/`--anatomy`) runs a genuine partial
 census, not a staged subset of a full one — a pillar whose surface never ran
-has a zero/missing denominator, which the density rule above reads as
-"nothing to grade" and awards full marks. Left as-is, a narrowed `report`
-invocation would print an inflated score (every un-run pillar maxed out)
-rather than an honest one. Any of the four scope flags skips the score the
-same way `--staged` does; only an unscoped `report` run computes one.
+is not graded, so the total would describe only the part that ran, under the
+same name as the whole. Any of the four scope flags skips the score the same
+way `--staged` does; only an unscoped `report` run computes one.
 
 `verify --fail-below <score>` gates on the total, composing with (never
 replacing) `--fail-on`'s severity gate — see [`docs/cli.md`](./cli.md#verify--the-composed-ci-gate-phase-2).
@@ -259,6 +273,9 @@ a rule can mix sides (`components/prop-unexpected` fires on `code` and
 `design`), and misattributing one side's fix advice to the whole table would
 tell a reader to fix the wrong half.
 
+A part that graded nothing reads `not checked` in that line, and a run with no
+score reads `Health score: none (<why>)`.
+
 The `terminal` format renders the health score line first, then the same
 findings as `audit`'s own human output — a severity summary, then the same
 severity → rule → entity grouping as plain text:
@@ -285,26 +302,60 @@ section — each format's own natural reading order, not a shared one.
 `design-delta report --format sarif` writes `drift-report.sarif` under
 `paths.reportDir`: a [SARIF 2.1.0](https://sarifweb.azurewebsites.net/) log of
 the same findings, for GitHub code-scanning to ingest as inline PR annotations
-(`github/codeql-action/upload-sarif` — the workflow wiring is a separate,
-companion issue; this only emits the file). One `results[]` entry per finding:
+(`github/codeql-action/upload-sarif`; `report` only emits the file, and
+`action.yml`'s `sarif` input runs it and uploads the result,
+[`docs/github-action.md`](github-action.md)). One `results[]` entry per finding,
+`lint`'s findings included: `report` runs the `lint` command for them and
+keeps each one in the scope the run's flags narrow it to, by the surface it
+reads. A token lint (side `code`) needs `--tokens`, a contract lint (side
+`spec`) `--components`, and a design-name lint (side `design`) `--tokens` for
+a variable or `--components` for a component; with no scope flag every kind
+is kept. `--code-only` drops design-name lint, which reads the design side.
 
-| SARIF field                                          | Finding field                                                                                                                          |
-| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `ruleId`                                             | `ruleId`                                                                                                                               |
-| `level`                                              | `severity`, mapped `error`→`error`, `warn`→`warning`, `review`→`note`                                                                  |
-| `message.text`                                       | `message`                                                                                                                              |
-| `locations[0].physicalLocation.artifactLocation.uri` | `data.file` when the finding carries one, else `entity` — the same identifying string a report table renders as the finding's location |
-| `locations[0].physicalLocation.region.startLine`     | `data.line`, **only** alongside `data.file` — omitted otherwise, never invented                                                        |
+| SARIF field                                          | Finding field                                                                   |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `ruleId`                                             | `ruleId`                                                                        |
+| `level`                                              | `severity`, mapped `error`→`error`, `warn`→`warning`, `review`→`note`           |
+| `message.text`                                       | `message`                                                                       |
+| `locations[0].physicalLocation.artifactLocation.uri` | the file the finding came from, resolved in the order below                     |
+| `locations[0].physicalLocation.region.startLine`     | `data.line`, **only** alongside `data.file` — omitted otherwise, never invented |
 
-`data.file`/`data.line` are the one real file position a finding carries, and
-they are emitted together or not at all: a line number under a uri that is not
-a file (a token path, a component id) is not a location a consumer can resolve.
-Today `lint` findings are the pair's only source — the tokens file being linted,
-with the line the violation sits on.
+The uri, first match wins:
 
-`tool.driver.rules` lists every `ruleId` present in the run once, sorted, so a
-consumer's rule reference (GitHub's own UI, or `docs/rules.md`) has an id to
-resolve against.
+1. `data.file`, when the finding carries one (today: `lint` findings, with the
+   line the violation sits on in the tokens file).
+2. A `tokens` finding, or a `lint` finding on the `code` side (a token lint
+   rule, whose entity is a token): when `paths.tokensFile` is a directory,
+   the file its token is authored in, the token looked up by `data.token`,
+   then each of `data.tokens`, then `entity` (a var-name or design-variable
+   finding names its code token in its data); with a single tokens file,
+   that file. A directory is never a uri: a token finding no file accounts
+   for falls to 4.
+3. Any other finding that carries `data.path` (`coverage/uncontracted-component`,
+   whose file no contract owns): that file. Otherwise its contract's
+   `sources.code.path`, or the contract file when it declares none; an
+   `<id>.<element>` entity resolves to the longest contract id it starts with.
+   A `lint` finding on another side than `code` resolves here.
+4. Otherwise `entity`, the same identifying string a report table renders.
+
+`data.file` and `data.path` are made project-relative first, as every other
+file is: `lint` carries the tokens file as the config spells it
+(`./tokens.json`, or an absolute path).
+
+Every file uri is relative to the repository the project sits in (the
+nearest folder at or above the project root holding `.git`), because code
+scanning resolves a uri against the repository checkout: a project whose
+config is `packages/ds/design-delta.json` gets `packages/ds/src/badge.tsx`,
+not `src/badge.tsx`. Outside a repository, uris are relative to the project
+root. An `entity` fallback is never prefixed.
+
+No census records a line for a contract or a token, so those results carry no
+region; a line number is never attached to a uri it was not read from.
+
+`tool.driver.rules` lists every `ruleId` present in the run once, sorted, each
+with the rule's description from the registry (the same text as
+[`docs/rules.md`](./rules.md)) as `fullDescription` and its first sentence as
+`shortDescription`.
 
 ## The `report` command's `pr-comment` artifact
 

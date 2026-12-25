@@ -36,7 +36,7 @@ import {
   censusTokens,
 } from "../../sources/code.mjs"
 import { resolveFramework } from "../../sources/frameworks.mjs"
-import { parseFlags } from "../flags.mjs"
+import { parseCommandFlags } from "../flags.mjs"
 import { matchComponentFiles, TITLE_PATTERN } from "./scaffold.mjs"
 import { toPosixRelative } from "../../core/paths.mjs"
 
@@ -73,7 +73,7 @@ async function tokenImpact(entity, config, root, bus) {
   const tokenCensus = await censusTokens(config, { root, onProgress: bus })
   if (!tokenCensus.ok) {
     return {
-      error: tokenCensus.diagnostics[0]?.message || "the tokens census failed",
+      error: tokenCensus.diagnostics[0].message,
     }
   }
 
@@ -114,13 +114,8 @@ async function tokenImpact(entity, config, root, bus) {
  */
 export async function runImpact(cmdArgv, ctx) {
   const { io, globalOpts = {}, bus } = ctx
-  const { opts, errors } = parseFlags(cmdArgv, FLAG_SPEC)
-
-  if (errors.length > 0) {
-    for (const error of errors)
-      io.stderr.write(`design-delta impact: ${error}\n`)
-    return 1
-  }
+  const opts = parseCommandFlags("impact", cmdArgv, FLAG_SPEC, io.stderr)
+  if (!opts) return 1
 
   if (opts.positional.length !== 1) {
     io.stderr.write(
@@ -143,13 +138,12 @@ export async function runImpact(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta impact: ${error}\n`)
     return 1
   }
 
-  const root = process.cwd()
   const result =
     kind === "component"
       ? componentImpact(entity, config, root, bus)

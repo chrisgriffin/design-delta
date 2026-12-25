@@ -12,7 +12,7 @@
 import {
   HEALTH_SCORE_MAX,
   PILLAR_MAX,
-  computeHealthScore,
+  computeHealthScore as compute,
 } from "../src/core/health-score.mjs"
 
 function finding(ruleId, severity = "warn") {
@@ -31,8 +31,18 @@ const CENSUS = {
   components: 40,
   styleFiles: 20,
   styleDeclarations: 200,
+  styleBindings: 80,
   anatomyComponents: 40,
 }
+
+// One rule per pillar: enough for each to have been graded.
+const EVALUATED = [
+  "styles/raw-value",
+  "tokens/token-unreferenced",
+  "lint/tier-alias-inverted",
+]
+const computeHealthScore = input =>
+  compute({ evaluatedRules: EVALUATED, ...input })
 
 describe("computeHealthScore", () => {
   it("PILLAR_MAX sums to 100 — the score's own contract", () => {
@@ -56,13 +66,87 @@ describe("computeHealthScore", () => {
     })
   })
 
-  it("a project with no census at all (every denominator 0) also scores 100", () => {
-    // Nothing censused is "nothing to grade", not "everything is wrong" — see
-    // the module docblock. A brand-new project with no surfaces wired up yet
-    // must not be graded down for that.
-    const { total } = computeHealthScore({ findings: [], counts: {} })
-    expect(total).toBe(100)
+  it("a run that censused nothing has no score, and no pillar at full marks (#216)", () => {
+    expect(computeHealthScore({ findings: [], counts: {} })).toEqual({
+      total: null,
+      pillars: {
+        valueDiscipline: null,
+        tokenHealth: null,
+        consistency: null,
+        criticalIssues: null,
+      },
+      reason: "no style was compared with a contract",
+    })
   })
+
+  it("names a missing contract as the reason when none was loaded (#216)", () => {
+    // Tokens alone are gradable, and are graded, but 60 of the 100 points
+    // are about styles nothing read.
+    const { total, pillars, reason } = computeHealthScore({
+      counts: { ...CENSUS, contracts: 0, styleBindings: 0 },
+    })
+    expect(total).toBeNull()
+    expect(reason).toBe("no contract loaded")
+    expect(pillars.tokenHealth).toBe(20)
+    expect(pillars.valueDiscipline).toBeNull()
+  })
+
+  it("scores the rest out of 100 when a pillar graded nothing (#216)", () => {
+    // No token census: 70 points are left to earn. Half the declarations
+    // hold a raw value, so 30 + 10 of 70, which is 57 of 100. Full marks
+    // for the two token pillars would have read 70.
+    const { total, pillars, reason } = computeHealthScore({
+      findings: Array.from({ length: 100 }, () => finding("styles/raw-value")),
+      counts: { ...CENSUS, tokens: 0 },
+    })
+    expect(pillars).toEqual({
+      valueDiscipline: 30,
+      tokenHealth: null,
+      consistency: null,
+      criticalIssues: 10,
+    })
+    expect(total).toBe(57)
+    expect(reason).toBeNull()
+  })
+
+  it("has no score when stylesheets were read but no declared style was compared (#216)", () => {
+    const { total, pillars, reason } = computeHealthScore({
+      counts: { ...CENSUS, contracts: 4, styleBindings: 0 },
+    })
+    expect(pillars.valueDiscipline).toBeNull()
+    expect(total).toBeNull()
+    expect(reason).toBe("no style was compared with a contract")
+  })
+
+  it.each([
+    ["styles/raw-value", "valueDiscipline", null],
+    ["tokens/token-unreferenced", "tokenHealth", 100],
+    ["lint/tier-alias-inverted", "consistency", 100],
+  ])("with %s not evaluated, %s is ungraded (#216)", (ruleId, key, total) => {
+    const score = computeHealthScore({
+      counts: CENSUS,
+      evaluatedRules: EVALUATED.filter(id => id !== ruleId),
+    })
+    expect(score.pillars[key]).toBeNull()
+    expect(score.total).toBe(total)
+  })
+
+  it.each([
+    ["with a stylesheet", {}],
+    ["on a rendered page", { styleBindings: 0, renderedBindings: 8 }],
+  ])(
+    "names styles/raw-value when it is off and a style was compared %s",
+    (_, compared) => {
+      // Styles were compared: the score is missing because the rule
+      // that grades them did not run.
+      const { total, reason } = compute({
+        counts: { ...CENSUS, contracts: 5, ...compared },
+        evaluatedRules: EVALUATED.filter(id => id !== "styles/raw-value"),
+      })
+      expect(total).toBeNull()
+      expect(reason).toBe("styles/raw-value did not run")
+    },
+  )
 
   it("findings in each pillar score it lower, proportionally to their density", () => {
     // 20 of the 200 censused style declarations are raw-value findings — a
@@ -119,6 +203,7 @@ describe("computeHealthScore", () => {
         components: 80,
         styleFiles: 40,
         styleDeclarations: 200,
+        styleBindings: 160,
         anatomyComponents: 80,
       },
     }

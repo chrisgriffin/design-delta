@@ -39,7 +39,7 @@ import { resolveRunConfig } from "../../core/config.mjs"
 import { toPosixRelative } from "../../core/paths.mjs"
 import { censusTokens, findStyleFiles } from "../../sources/code.mjs"
 import { censusStyles } from "../../sources/styles.mjs"
-import { parseFlags } from "../flags.mjs"
+import { parseCommandFlags } from "../flags.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = { boolean: ["--json"], value: [], positional: true }
@@ -67,11 +67,10 @@ const SUBJECTS = ["raw-values"]
  */
 function listRawValues(styleCensus, tokenValues) {
   const literals = []
-  for (const { file, selectors } of styleCensus?.files || []) {
+  for (const { file, selectors } of styleCensus.files) {
     for (const { selector, declarations } of selectors) {
       for (const decl of declarations) {
         if (decl.kind !== "literal") continue // var() reference — not a literal
-        if (typeof decl.value !== "string") continue
         literals.push({
           file,
           selector,
@@ -89,13 +88,15 @@ async function queryRawValues(config, root, bus) {
   const tokenCensus = await censusTokens(config, { root, onProgress: bus })
   if (!tokenCensus.ok) {
     return {
-      error: tokenCensus.diagnostics[0]?.message || "the tokens census failed",
+      error: tokenCensus.diagnostics[0].message,
     }
   }
 
-  const stylePaths = findStyleFiles(config, { root }).map(abs =>
-    toPosixRelative(root, abs),
-  )
+  const walkDiagnostics = []
+  const stylePaths = findStyleFiles(config, {
+    root,
+    diagnostics: walkDiagnostics,
+  }).map(abs => toPosixRelative(root, abs))
   const styleCensus = censusStyles(stylePaths, { root, onProgress: bus })
   const tokenValues = new Set(
     tokenCensus.tokens.map(t => t.cssValue).filter(v => typeof v === "string"),
@@ -108,7 +109,8 @@ async function queryRawValues(config, root, bus) {
     // from `files` — so reporting only the count would present an undercount
     // as a complete answer. Carried through and surfaced instead: the listing
     // stays an answer (exit 0), it just says what it could not read.
-    diagnostics: styleCensus.diagnostics,
+    // A folder the walk could not read is the same undercount, one level up.
+    diagnostics: [...walkDiagnostics, ...styleCensus.diagnostics],
   }
 }
 
@@ -152,13 +154,8 @@ function renderText(result) {
  */
 export async function runQuery(cmdArgv, ctx) {
   const { io, globalOpts = {}, bus } = ctx
-  const { opts, errors } = parseFlags(cmdArgv, FLAG_SPEC)
-
-  if (errors.length > 0) {
-    for (const error of errors)
-      io.stderr.write(`design-delta query: ${error}\n`)
-    return 1
-  }
+  const opts = parseCommandFlags("query", cmdArgv, FLAG_SPEC, io.stderr)
+  if (!opts) return 1
 
   if (opts.positional.length !== 1) {
     io.stderr.write(
@@ -179,13 +176,13 @@ export async function runQuery(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta query: ${error}\n`)
     return 1
   }
 
-  const result = await queryRawValues(config, process.cwd(), bus)
+  const result = await queryRawValues(config, root, bus)
   if (result.error) {
     io.stderr.write(`design-delta query: ${result.error}\n`)
     return 1

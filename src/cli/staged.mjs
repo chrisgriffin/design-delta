@@ -43,7 +43,7 @@ export function stagedFileScope(root = process.cwd()) {
       { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     )
   } catch (err) {
-    const detail = String(err?.stderr || err?.message || "")
+    const detail = String(err?.stderr || err?.message)
       .split("\n")
       .map(line => line.trim())
       .filter(Boolean)[0]

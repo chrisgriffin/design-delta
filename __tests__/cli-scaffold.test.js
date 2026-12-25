@@ -16,10 +16,18 @@ import {
   CONTRACT_SCHEMA_VERSION,
   loadContracts,
 } from "../src/spec/contracts.mjs"
+import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
 import {
-  createSyntheticProject,
-  SYNTHETIC_PATHS,
-} from "./helpers/synthetic-project.mjs"
+  runCommand,
+  withSyntheticProject as withProject,
+} from "./helpers/cli-capture.mjs"
+
+const runCapture = (argv, opts) => runCommand(runScaffold, argv, opts)
+const withSyntheticProject = (components, fn, overrides = {}) =>
+  withProject(fn, {
+    ...overrides,
+    components: components ?? customComponents(),
+  })
 
 // A real, typed component — every scalar kind the classifier maps
 // (boolean/number/string/function), plus destructuring defaults, so the
@@ -192,40 +200,46 @@ function customComponents(extra = []) {
   ]
 }
 
-function fakeStream() {
-  const writes = []
-  return { stream: { write: chunk => writes.push(chunk) }, writes }
-}
-
-async function runCapture(cmdArgv, { config } = {}) {
-  const { stream: stdout, writes: stdoutWrites } = fakeStream()
-  const { stream: stderr, writes: stderrWrites } = fakeStream()
-  const code = await runScaffold(cmdArgv, {
-    globalOpts: { config },
-    io: { stdout, stderr },
-    bus: undefined,
-  })
-  return { code, stdout: stdoutWrites.join(""), stderr: stderrWrites.join("") }
-}
-
 // `runScaffold` is async (issue #261 — it censuses `tokens.json` before
 // drafting), so `fn` may return a pending promise: awaiting it INSIDE `try`
 // is load-bearing, not style — a bare `return fn(project)` would let
 // `finally`'s `project.cleanup()` delete the fixture while `fn`'s own
 // `await`ed work was still reading it.
-async function withSyntheticProject(components, fn, overrides = {}) {
-  const project = createSyntheticProject({
-    ...overrides,
-    components: components ?? customComponents(),
+
+// A component directory with no contract yet, the thing `scaffold` drafts
+// one for: `name` is both its id and its directory.
+const uncontracted = (name, tsx, extra = {}) => ({
+  name,
+  dir: name,
+  tsx,
+  contract: undefined,
+  ...extra,
+})
+
+// `scaffold <componentName> --json`, which must exit 0; its parsed summary.
+async function scaffoldJson(project, componentName) {
+  const { code, stdout } = await runCapture([componentName, "--json"], {
+    config: project.configPath,
   })
-  const originalCwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn(project)
-  } finally {
-    process.chdir(originalCwd)
-    project.cleanup()
-  }
+  expect(code).toBe(0)
+  return JSON.parse(stdout)
+}
+
+// The contract `scaffold` drafted for `id`, read back from the contracts dir.
+const readDraft = (project, id) =>
+  JSON.parse(
+    readFileSync(
+      join(project.root, SYNTHETIC_PATHS.contractsDir, `${id}.spec.json`),
+      "utf8",
+    ),
+  )
+
+// Every contract in the project passes real `contracts` validation; the
+// loaded result, for a test that checks more of it.
+function expectValidContracts(project) {
+  const result = loadContracts(project.config, { root: project.root })
+  expect(result.diagnostics).toEqual([])
+  return result
 }
 
 describe("design-delta scaffold — happy path", () => {
@@ -269,19 +283,14 @@ describe("design-delta scaffold — happy path", () => {
       })
 
       // The actual Done-means gate: it passes real `contracts` validation.
-      const result = loadContracts(project.config, { root: project.root })
-      expect(result.diagnostics).toEqual([])
+      const result = expectValidContracts(project)
       expect(result.contracts.map(c => c.id)).toContain("button")
     })
   })
 
   it("--json emits a machine-readable summary instead of the human line", async () => {
     await withSyntheticProject(undefined, async project => {
-      const { code, stdout } = await runCapture(["Button", "--json"], {
-        config: project.configPath,
-      })
-      expect(code).toBe(0)
-      const payload = JSON.parse(stdout)
+      const payload = await scaffoldJson(project, "Button")
       expect(payload).toMatchObject({
         command: "scaffold",
         id: "button",
@@ -298,12 +307,7 @@ describe("design-delta scaffold — happy path", () => {
       })
       expect(code).toBe(0)
 
-      const outputAbs = join(
-        project.root,
-        SYNTHETIC_PATHS.contractsDir,
-        "button.spec.json",
-      )
-      const contract = JSON.parse(readFileSync(outputAbs, "utf8"))
+      const contract = readDraft(project, "button")
       expect(contract.anatomy).toBeUndefined()
       expect(contract.props).toBeDefined()
     })
@@ -366,6 +370,51 @@ export function Close({ label, onClose }: CloseProps) {
 }
 `
 
+describe("design-delta scaffold — a census type with no contract word (issue #131)", () => {
+  // `meta` is an object type and `mode` a union whose members disagree:
+  // both census as `unknown`, which no contract may declare.
+  const GAUGE_TSX = `export type GaugeProps = {
+  label: string
+  meta?: { id: string }
+  mode?: boolean | "auto"
+}
+
+export function Gauge({ label }: GaugeProps) {
+  return null
+}
+`
+
+  it("drafts a schema-valid, unverified prop with a todo instead of copying unknown", async () => {
+    await withSyntheticProject(
+      [{ name: "gauge", dir: "gauge", tsx: GAUGE_TSX, contract: undefined }],
+      async project => {
+        const { code } = await runCapture(["Gauge"], {
+          config: project.configPath,
+        })
+        expect(code).toBe(0)
+        const contract = JSON.parse(
+          readFileSync(
+            join(project.root, SYNTHETIC_PATHS.contractsDir, "gauge.spec.json"),
+            "utf8",
+          ),
+        )
+        for (const name of ["meta", "mode"]) {
+          expect(contract.props[name]).toMatchObject({
+            type: "slot",
+            code: "unverified",
+            required: false,
+            _scaffold: { todo: expect.stringMatching(/set this prop's type/) },
+          })
+        }
+        expect(contract.props.label).toEqual({ type: "string", required: true })
+
+        const result = expectValidContracts(project)
+        expect(result.contracts.map(c => c.id)).toContain("gauge")
+      },
+    )
+  })
+})
+
 describe("design-delta scaffold — its output audits clean (issue #351)", () => {
   async function scaffoldThenAudit(project, componentName) {
     const scaffolded = await runCapture([componentName], {
@@ -387,14 +436,7 @@ describe("design-delta scaffold — its output audits clean (issue #351)", () =>
 
   it("a text-only root scaffolds to a contract with no anatomy findings", async () => {
     await withSyntheticProject(
-      customComponents([
-        {
-          name: "probe",
-          dir: "probe",
-          tsx: TEXT_ONLY_TSX,
-          contract: undefined,
-        },
-      ]),
+      customComponents([uncontracted("probe", TEXT_ONLY_TSX)]),
       async project => {
         const contractPath = join(
           project.root,
@@ -420,14 +462,7 @@ describe("design-delta scaffold — its output audits clean (issue #351)", () =>
 
   it("two content values in one position draft a todo, not a guessed binding", async () => {
     await withSyntheticProject(
-      customComponents([
-        {
-          name: "greeting",
-          dir: "greeting",
-          tsx: MIXED_CONTENT_TSX,
-          contract: undefined,
-        },
-      ]),
+      customComponents([uncontracted("greeting", MIXED_CONTENT_TSX)]),
       async project => {
         const payload = await scaffoldThenAudit(project, "Greeting")
 
@@ -494,14 +529,7 @@ describe("design-delta scaffold — its output audits clean (issue #351)", () =>
 
   it("a nested tree scaffolds to a contract with no anatomy findings", async () => {
     await withSyntheticProject(
-      customComponents([
-        {
-          name: "icon-button",
-          dir: "icon-button",
-          tsx: ICON_BUTTON_TSX,
-          contract: undefined,
-        },
-      ]),
+      customComponents([uncontracted("icon-button", ICON_BUTTON_TSX)]),
       async project => {
         const payload = await scaffoldThenAudit(project, "IconButton")
         expect(
@@ -515,33 +543,17 @@ describe("design-delta scaffold — its output audits clean (issue #351)", () =>
 describe("design-delta scaffold — anatomy (issue #235)", () => {
   it("drafts anatomy from a fully resolvable render tree", async () => {
     await withSyntheticProject(
-      customComponents([
-        {
-          name: "icon-button",
-          dir: "icon-button",
-          tsx: ICON_BUTTON_TSX,
-          contract: undefined,
-        },
-      ]),
+      customComponents([uncontracted("icon-button", ICON_BUTTON_TSX)]),
       async project => {
-        const { code, stdout } = await runCapture(["IconButton", "--json"], {
-          config: project.configPath,
-        })
-        expect(code).toBe(0)
+        const payload = await scaffoldJson(project, "IconButton")
 
-        const payload = JSON.parse(stdout)
         // Three, not four: `{label}` is CONTENT of the span it sits in, so it
         // becomes that node's `content` binding rather than a node of its own
         // — the shape `modules/anatomy.mjs` actually checks (#351).
         expect(payload.anatomyNodeCount).toBe(3)
         expect(payload.anatomyPartial).toBe(false)
 
-        const outputAbs = join(
-          project.root,
-          SYNTHETIC_PATHS.contractsDir,
-          "icon-button.spec.json",
-        )
-        const contract = JSON.parse(readFileSync(outputAbs, "utf8"))
+        const contract = readDraft(project, "icon-button")
         expect(contract.anatomy).toEqual({
           root: {
             type: "container",
@@ -561,37 +573,20 @@ describe("design-delta scaffold — anatomy (issue #235)", () => {
         })
 
         // The Done-means gate: it passes real `contracts` validation.
-        const result = loadContracts(project.config, { root: project.root })
-        expect(result.diagnostics).toEqual([])
+        expectValidContracts(project)
       },
     )
   })
 
   it("drafts the resolved portion of a partial tree with a clearly-marked placeholder for the rest", async () => {
     await withSyntheticProject(
-      customComponents([
-        {
-          name: "toggle",
-          dir: "toggle",
-          tsx: TOGGLE_TSX,
-          contract: undefined,
-        },
-      ]),
+      customComponents([uncontracted("toggle", TOGGLE_TSX)]),
       async project => {
-        const { code, stdout } = await runCapture(["Toggle", "--json"], {
-          config: project.configPath,
-        })
-        expect(code).toBe(0)
+        const payload = await scaffoldJson(project, "Toggle")
 
-        const payload = JSON.parse(stdout)
         expect(payload.anatomyPartial).toBe(true)
 
-        const outputAbs = join(
-          project.root,
-          SYNTHETIC_PATHS.contractsDir,
-          "toggle.spec.json",
-        )
-        const contract = JSON.parse(readFileSync(outputAbs, "utf8"))
+        const contract = readDraft(project, "toggle")
         expect(contract.anatomy.root).toEqual({
           type: "container",
           element: "div",
@@ -611,34 +606,21 @@ describe("design-delta scaffold — anatomy (issue #235)", () => {
           },
         })
 
-        const result = loadContracts(project.config, { root: project.root })
-        expect(result.diagnostics).toEqual([])
+        expectValidContracts(project)
       },
     )
   })
 
   it("never binds content to an identifier that isn't a declared prop", async () => {
     await withSyntheticProject(
-      customComponents([
-        {
-          name: "unbound-text",
-          dir: "unbound-text",
-          tsx: UNBOUND_TEXT_TSX,
-          contract: undefined,
-        },
-      ]),
+      customComponents([uncontracted("unbound-text", UNBOUND_TEXT_TSX)]),
       async project => {
         const { code } = await runCapture(["UnboundText"], {
           config: project.configPath,
         })
         expect(code).toBe(0)
 
-        const outputAbs = join(
-          project.root,
-          SYNTHETIC_PATHS.contractsDir,
-          "unbound-text.spec.json",
-        )
-        const contract = JSON.parse(readFileSync(outputAbs, "utf8"))
+        const contract = readDraft(project, "unbound-text")
         // "greeting" is not in `props` — never guessed as a `$prop` binding.
         // The todo lands on the node that WOULD have carried the binding,
         // since content belongs to its parent now (#351).
@@ -651,8 +633,7 @@ describe("design-delta scaffold — anatomy (issue #235)", () => {
         })
 
         // The actual regression: this must still pass real validation.
-        const result = loadContracts(project.config, { root: project.root })
-        expect(result.diagnostics).toEqual([])
+        expectValidContracts(project)
       },
     )
   })
@@ -661,31 +642,15 @@ describe("design-delta scaffold — anatomy (issue #235)", () => {
 describe("design-delta scaffold — anatomy variants (issue #431)", () => {
   it("drafts a base anatomy plus a `$variants` entry per further branch", async () => {
     await withSyntheticProject(
-      customComponents([
-        {
-          name: "link-cta",
-          dir: "link-cta",
-          tsx: DIVERGENT_ROOTS_TSX,
-          contract: undefined,
-        },
-      ]),
+      customComponents([uncontracted("link-cta", DIVERGENT_ROOTS_TSX)]),
       async project => {
-        const { code, stdout } = await runCapture(["LinkCta", "--json"], {
-          config: project.configPath,
-        })
-        expect(code).toBe(0)
+        const payload = await scaffoldJson(project, "LinkCta")
 
-        const payload = JSON.parse(stdout)
         // `$variants` is a sigil, not a node — it must not inflate the count.
         expect(payload.anatomyNodeCount).toBe(1)
         expect(payload.anatomyVariantCount).toBe(1)
 
-        const outputAbs = join(
-          project.root,
-          SYNTHETIC_PATHS.contractsDir,
-          "link-cta.spec.json",
-        )
-        const contract = JSON.parse(readFileSync(outputAbs, "utf8"))
+        const contract = readDraft(project, "link-cta")
         expect(contract.anatomy).toEqual({
           // The FIRST branch is the base tree; every later one is an override.
           root: {
@@ -717,8 +682,7 @@ describe("design-delta scaffold — anatomy variants (issue #431)", () => {
 
         // The Done-means gate: schema + semantics, `ambiguous-variant-root`
         // included.
-        const result = loadContracts(project.config, { root: project.root })
-        expect(result.diagnostics).toEqual([])
+        expectValidContracts(project)
       },
     )
   })
@@ -726,12 +690,7 @@ describe("design-delta scaffold — anatomy variants (issue #431)", () => {
   it("never drafts two variants claiming the same root element", async () => {
     await withSyntheticProject(
       customComponents([
-        {
-          name: "tracked-link",
-          dir: "tracked-link",
-          tsx: SHARED_ROOT_BRANCHES_TSX,
-          contract: undefined,
-        },
+        uncontracted("tracked-link", SHARED_ROOT_BRANCHES_TSX),
       ]),
       async project => {
         const { code } = await runCapture(["TrackedLink"], {
@@ -739,12 +698,7 @@ describe("design-delta scaffold — anatomy variants (issue #431)", () => {
         })
         expect(code).toBe(0)
 
-        const outputAbs = join(
-          project.root,
-          SYNTHETIC_PATHS.contractsDir,
-          "tracked-link.spec.json",
-        )
-        const contract = JSON.parse(readFileSync(outputAbs, "utf8"))
+        const contract = readDraft(project, "tracked-link")
         // Two branches render a `span`. The first becomes `asSpan`; the second
         // has nothing to tell it apart from that one, so it is reported rather
         // than drafted — a guess here is a contract the loader rejects.
@@ -754,8 +708,7 @@ describe("design-delta scaffold — anatomy variants (issue #431)", () => {
         ])
         expect(contract.anatomy.$variants._scaffold.todo).toContain('"span"')
 
-        const result = loadContracts(project.config, { root: project.root })
-        expect(result.diagnostics).toEqual([])
+        expectValidContracts(project)
       },
     )
   })
@@ -778,21 +731,12 @@ export function Badge({ label }: BadgeProps) {
         },
       ]),
       async project => {
-        const { code, stdout } = await runCapture(["Badge", "--json"], {
-          config: project.configPath,
-        })
-        expect(code).toBe(0)
+        const payload = await scaffoldJson(project, "Badge")
 
-        const payload = JSON.parse(stdout)
         expect(payload.anatomyNodeCount).toBe(0)
         expect(payload.anatomyVariantCount).toBe(0)
 
-        const outputAbs = join(
-          project.root,
-          SYNTHETIC_PATHS.contractsDir,
-          "badge.spec.json",
-        )
-        const contract = JSON.parse(readFileSync(outputAbs, "utf8"))
+        const contract = readDraft(project, "badge")
         // A conditional root carries no `branches`, so the omit-don't-guess
         // rule is untouched by #431 — there is still nothing to draft.
         expect(contract.anatomy).toBeUndefined()
@@ -805,21 +749,13 @@ describe("design-delta scaffold — styles (issue #236)", () => {
   it("drafts base + variant styles for a mapped element, resolving a var() that matches exactly one token (issue #261)", async () => {
     await withSyntheticProject(
       customComponents([
-        {
-          name: "icon-button",
-          dir: "icon-button",
-          tsx: STYLED_ICON_BUTTON_TSX,
+        uncontracted("icon-button", STYLED_ICON_BUTTON_TSX, {
           styles: STYLED_ICON_BUTTON_STYLES,
-          contract: undefined,
-        },
+        }),
       ]),
       async project => {
-        const { code, stdout } = await runCapture(["IconButton", "--json"], {
-          config: project.configPath,
-        })
-        expect(code).toBe(0)
+        const payload = await scaffoldJson(project, "IconButton")
 
-        const payload = JSON.parse(stdout)
         expect(payload.stylesFile).toMatch(/icon-button\.styles\.scss$/)
         expect(payload.styleElementCount).toBe(1)
         // "span" has no matching selector in the stylesheet. (There is no
@@ -829,12 +765,7 @@ describe("design-delta scaffold — styles (issue #236)", () => {
         // fixture comment above.
         expect(payload.styleTokenBindingCount).toBe(1)
 
-        const outputAbs = join(
-          project.root,
-          SYNTHETIC_PATHS.contractsDir,
-          "icon-button.spec.json",
-        )
-        const contract = JSON.parse(readFileSync(outputAbs, "utf8"))
+        const contract = readDraft(project, "icon-button")
         expect(contract.sources.code.styles).toMatch(
           /icon-button\.styles\.scss$/,
         )
@@ -868,8 +799,7 @@ describe("design-delta scaffold — styles (issue #236)", () => {
         expect(contract.styles.label).toBeUndefined()
 
         // The Done-means gate: it passes real `contracts` validation.
-        const result = loadContracts(project.config, { root: project.root })
-        expect(result.diagnostics).toEqual([])
+        expectValidContracts(project)
       },
     )
   })
@@ -891,26 +821,16 @@ describe("design-delta scaffold — styles (issue #236)", () => {
         },
       ]),
       async project => {
-        const { code, stdout } = await runCapture(["IconButton", "--json"], {
-          config: project.configPath,
-        })
-        expect(code).toBe(0)
-        const payload = JSON.parse(stdout)
+        const payload = await scaffoldJson(project, "IconButton")
         expect(payload.styleTokenBindingCount).toBe(0)
 
-        const outputAbs = join(
-          project.root,
-          SYNTHETIC_PATHS.contractsDir,
-          "icon-button.spec.json",
-        )
-        const contract = JSON.parse(readFileSync(outputAbs, "utf8"))
+        const contract = readDraft(project, "icon-button")
         expect(contract.styles.root._scaffold).toEqual({
           todo: "color (var(--acme-color-unknown)) is token-bound — fill in by hand",
         })
         expect(contract.styles.root.base?.color).toBeUndefined()
 
-        const result = loadContracts(project.config, { root: project.root })
-        expect(result.diagnostics).toEqual([])
+        expectValidContracts(project)
       },
     )
   })
@@ -918,28 +838,15 @@ describe("design-delta scaffold — styles (issue #236)", () => {
   it("leaves a var() matching 2+ tokens as a _scaffold todo naming every match, never a guess (issue #261, #191)", async () => {
     await withSyntheticProject(
       customComponents([
-        {
-          name: "icon-button",
-          dir: "icon-button",
-          tsx: STYLED_ICON_BUTTON_TSX,
+        uncontracted("icon-button", STYLED_ICON_BUTTON_TSX, {
           styles: STYLED_ICON_BUTTON_STYLES,
-          contract: undefined,
-        },
+        }),
       ]),
       async project => {
-        const { code, stdout } = await runCapture(["IconButton", "--json"], {
-          config: project.configPath,
-        })
-        expect(code).toBe(0)
-        const payload = JSON.parse(stdout)
+        const payload = await scaffoldJson(project, "IconButton")
         expect(payload.styleTokenBindingCount).toBe(0)
 
-        const outputAbs = join(
-          project.root,
-          SYNTHETIC_PATHS.contractsDir,
-          "icon-button.spec.json",
-        )
-        const contract = JSON.parse(readFileSync(outputAbs, "utf8"))
+        const contract = readDraft(project, "icon-button")
         const todo = contract.styles.root._scaffold.todo
         expect(todo).toMatch(
           /^color \(var\(--acme-color-fg\)\) matches multiple tokens \(/,
@@ -948,8 +855,7 @@ describe("design-delta scaffold — styles (issue #236)", () => {
         expect(todo).toContain("acme.colorFg")
         expect(contract.styles.root.base?.color).toBeUndefined()
 
-        const result = loadContracts(project.config, { root: project.root })
-        expect(result.diagnostics).toEqual([])
+        expectValidContracts(project)
       },
       // `acme.colorFg` and `acme.color.fg` both derive the same candidate CSS
       // var name (`--acme-color-fg`) — several tokens legitimately sharing
@@ -960,20 +866,11 @@ describe("design-delta scaffold — styles (issue #236)", () => {
 
   it("omits styles entirely when no style file exists on disk", async () => {
     await withSyntheticProject(undefined, async project => {
-      const { code, stdout } = await runCapture(["Button", "--json"], {
-        config: project.configPath,
-      })
-      expect(code).toBe(0)
-      const payload = JSON.parse(stdout)
+      const payload = await scaffoldJson(project, "Button")
       expect(payload.stylesFile).toBeUndefined()
       expect(payload.styleElementCount).toBe(0)
 
-      const outputAbs = join(
-        project.root,
-        SYNTHETIC_PATHS.contractsDir,
-        "button.spec.json",
-      )
-      const contract = JSON.parse(readFileSync(outputAbs, "utf8"))
+      const contract = readDraft(project, "button")
       expect(contract.sources.code.styles).toBeUndefined()
       expect(contract.styles).toBeUndefined()
     })
@@ -1007,22 +904,13 @@ describe("design-delta scaffold — styles (issue #236)", () => {
         },
       ]),
       async project => {
-        const { code, stdout } = await runCapture(["IconButton", "--json"], {
-          config: project.configPath,
-        })
-        expect(code).toBe(0)
-        const payload = JSON.parse(stdout)
+        const payload = await scaffoldJson(project, "IconButton")
         // Only "span" counts as unmapped: "icon" is an instance, styled by
         // its own contract, and never looked up here at all.
         expect(payload.styleUnmappedCount).toBe(1)
         expect(payload.styleElementCount).toBe(1)
 
-        const outputAbs = join(
-          project.root,
-          SYNTHETIC_PATHS.contractsDir,
-          "icon-button.spec.json",
-        )
-        const contract = JSON.parse(readFileSync(outputAbs, "utf8"))
+        const contract = readDraft(project, "icon-button")
         expect(contract.styles).toEqual({
           root: {
             base: {
@@ -1044,8 +932,7 @@ describe("design-delta scaffold — styles (issue #236)", () => {
           },
         })
 
-        const result = loadContracts(project.config, { root: project.root })
-        expect(result.diagnostics).toEqual([])
+        expectValidContracts(project)
       },
     )
   })
@@ -1065,26 +952,145 @@ describe("design-delta scaffold — styles (issue #236)", () => {
         },
       ]),
       async project => {
-        const { code, stdout } = await runCapture(["IconButton", "--json"], {
-          config: project.configPath,
-        })
-        expect(code).toBe(0)
-        const payload = JSON.parse(stdout)
+        const payload = await scaffoldJson(project, "IconButton")
         expect(payload.stylesFile).toMatch(/icon-button\.styles\.scss$/)
         expect(payload.styleElementCount).toBe(0)
 
-        const outputAbs = join(
-          project.root,
-          SYNTHETIC_PATHS.contractsDir,
-          "icon-button.spec.json",
-        )
-        const contract = JSON.parse(readFileSync(outputAbs, "utf8"))
+        const contract = readDraft(project, "icon-button")
         // The style file is still named — it was found and read...
         expect(contract.sources.code.styles).toMatch(
           /icon-button\.styles\.scss$/,
         )
         // ...but drafted nothing, so the block is absent, not an empty shell.
         expect(contract).not.toHaveProperty("styles")
+      },
+    )
+  })
+})
+
+// Divergent roots whose second (`<a>`) branch renders a child the first
+// (`<button>`) does not: that child is a node only `$variants` declares. Its
+// selector binds
+// the one token the synthetic `tokens.json` matches, so a draft that skipped
+// it would leave the styles check a bound class with no contract styles.
+const VARIANT_ONLY_STYLED_TSX = `export type LinkCtaProps = {
+  href?: string
+  label: string
+}
+
+export function LinkCta({ href, label }: LinkCtaProps) {
+  if (!href) return <button className="acmeLinkCta">{label}</button>
+  return (
+    <a className="acmeLinkCta" href={href}>
+      <span className="span">{label}</span>
+    </a>
+  )
+}
+`
+
+const VARIANT_ONLY_STYLED_STYLES = `.acmeLinkCta {
+  .span {
+    color: var(--acme-color-fg);
+  }
+}
+`
+
+describe("design-delta scaffold — styles on a variant-only node (issue #132)", () => {
+  it("drafts styles for a node only a variant declares, so its first styles audit is clean", async () => {
+    await withSyntheticProject(
+      customComponents([
+        uncontracted("link-cta", VARIANT_ONLY_STYLED_TSX, {
+          styles: VARIANT_ONLY_STYLED_STYLES,
+        }),
+      ]),
+      async project => {
+        const scaffolded = await runCapture(["LinkCta"], {
+          config: project.configPath,
+        })
+        expect(scaffolded.code).toBe(0)
+
+        const contract = JSON.parse(
+          readFileSync(
+            join(
+              project.root,
+              SYNTHETIC_PATHS.contractsDir,
+              "link-cta.spec.json",
+            ),
+            "utf8",
+          ),
+        )
+        const variantOnly = Object.values(contract.anatomy.$variants).flatMap(
+          variant =>
+            Object.keys(variant).filter(
+              name =>
+                name !== "when" &&
+                !/^[$_]/.test(name) &&
+                !(name in contract.anatomy),
+            ),
+        )
+        expect(variantOnly.length).toBeGreaterThan(0)
+        for (const name of variantOnly) {
+          expect(contract.styles?.[name]?.base?.color).toEqual({
+            token: "acme.color.fg",
+          })
+        }
+
+        const writes = []
+        const code = await run(
+          ["audit", "--styles", "--json", "--config", project.configPath],
+          {
+            stdout: { write: c => writes.push(c) },
+            stderr: { write: () => {} },
+          },
+        )
+        expect(code).toBe(0)
+        const payload = JSON.parse(writes.join(""))
+        expect(
+          payload.findings.filter(f => f.entity.startsWith("link-cta")),
+        ).toEqual([])
+      },
+    )
+  })
+})
+
+describe("design-delta scaffold — a `_scaffold` note is never a style element (issue #132)", () => {
+  // Every drafted variant carries a `_scaffold` todo beside its nodes, and so
+  // may `$variants` itself. The loader strips every `_` key, so the styles
+  // draft and the counts read the anatomy the same way: a note is never a
+  // node, so it is never drafted styles and never counted unmapped.
+  it.each([
+    ["divergent roots, no classes", DIVERGENT_ROOTS_TSX, undefined],
+    [
+      "divergent roots, a variant-only styled node",
+      VARIANT_ONLY_STYLED_TSX,
+      VARIANT_ONLY_STYLED_STYLES,
+    ],
+  ])("%s", async (_, tsx, styles) => {
+    await withSyntheticProject(
+      customComponents([
+        { name: "link-cta", dir: "link-cta", tsx, styles, contract: undefined },
+      ]),
+      async project => {
+        const payload = await scaffoldJson(project, "LinkCta")
+        expect(payload.styleUnmappedCount).toBe(0)
+        expect(payload.anatomyVariantCount).toBe(1)
+
+        const contract = JSON.parse(
+          readFileSync(
+            join(
+              project.root,
+              SYNTHETIC_PATHS.contractsDir,
+              "link-cta.spec.json",
+            ),
+            "utf8",
+          ),
+        )
+        expect(JSON.stringify(contract.anatomy)).toContain("_scaffold")
+        expect(
+          Object.keys(contract.styles ?? {}).filter(name =>
+            name.startsWith("_"),
+          ),
+        ).toEqual([])
       },
     )
   })
@@ -1182,9 +1188,7 @@ describe("design-delta scaffold — refuses rather than guesses", () => {
   // read" — `--uncontracted` skips the file, this path refuses it outright.
   it("refuses with no partial file when the component's props cannot be read", async () => {
     await withSyntheticProject(
-      customComponents([
-        { name: "weird", dir: "weird", tsx: WEIRD_TSX, contract: undefined },
-      ]),
+      customComponents([uncontracted("weird", WEIRD_TSX)]),
       async project => {
         const { code, stdout, stderr } = await runCapture(["Weird"], {
           config: project.configPath,
@@ -1277,12 +1281,7 @@ describe("design-delta scaffold --uncontracted (issue #263)", () => {
   it("drafts a contract for every uncontracted component in one pass, skipping ones already contracted", async () => {
     await withSyntheticProject(
       customComponents([
-        {
-          name: "icon-button",
-          dir: "icon-button",
-          tsx: ICON_BUTTON_TSX,
-          contract: undefined,
-        },
+        uncontracted("icon-button", ICON_BUTTON_TSX),
         {
           name: "widget",
           dir: "widget",
@@ -1347,8 +1346,7 @@ export function Widget({ label }: WidgetProps) {
         expect(widgetContract.props).toBeUndefined()
 
         // Every drafted contract still passes real validation.
-        const result = loadContracts(project.config, { root: project.root })
-        expect(result.diagnostics).toEqual([])
+        expectValidContracts(project)
       },
     )
   })
@@ -1397,14 +1395,7 @@ export function APIButton({ label }: APIButtonProps) {
 
   it("--json emits an array of the same per-component records the single path emits", async () => {
     await withSyntheticProject(
-      customComponents([
-        {
-          name: "icon-button",
-          dir: "icon-button",
-          tsx: ICON_BUTTON_TSX,
-          contract: undefined,
-        },
-      ]),
+      customComponents([uncontracted("icon-button", ICON_BUTTON_TSX)]),
       async project => {
         const { code, stdout } = await runCapture(
           ["--uncontracted", "--json"],
@@ -1450,9 +1441,7 @@ export function APIButton({ label }: APIButtonProps) {
 
   it("drafts every uncontracted component even when one's props are unreadable, and does not abort the pass", async () => {
     await withSyntheticProject(
-      customComponents([
-        { name: "weird", dir: "weird", tsx: WEIRD_TSX, contract: undefined },
-      ]),
+      customComponents([uncontracted("weird", WEIRD_TSX)]),
       async project => {
         const { code, stdout, stderr } = await runCapture(["--uncontracted"], {
           config: project.configPath,
@@ -1472,14 +1461,7 @@ export function APIButton({ label }: APIButtonProps) {
 
   it("skips (never overwrites) a component whose output path collides with an existing file, without aborting the pass", async () => {
     await withSyntheticProject(
-      customComponents([
-        {
-          name: "icon-button",
-          dir: "icon-button",
-          tsx: ICON_BUTTON_TSX,
-          contract: undefined,
-        },
-      ]),
+      customComponents([uncontracted("icon-button", ICON_BUTTON_TSX)]),
       async project => {
         const collidingAbs = join(
           project.root,
@@ -1508,10 +1490,7 @@ export function APIButton({ label }: APIButtonProps) {
 
   it("does not claim nothing is uncontracted when every uncontracted component was skipped", async () => {
     await withSyntheticProject(
-      [
-        ...contractedOnlyComponents(),
-        { name: "weird", dir: "weird", tsx: WEIRD_TSX, contract: undefined },
-      ],
+      [...contractedOnlyComponents(), uncontracted("weird", WEIRD_TSX)],
       async project => {
         const { code, stdout, stderr } = await runCapture(["--uncontracted"], {
           config: project.configPath,
@@ -1543,5 +1522,60 @@ export function APIButton({ label }: APIButtonProps) {
       expect(code).toBe(1)
       expect(stderr).toMatch(/--uncontracted takes no <Component> argument/)
     })
+  })
+})
+
+describe("design-delta scaffold — several style suffixes (#223)", () => {
+  const SUFFIXES = {
+    conventions: { stylesSuffix: [".module.css", ".styles.scss"] },
+  }
+  const writeStyle = (project, suffix, text) =>
+    writeFileSync(
+      join(project.paths.components["icon-button"].dir, `icon-button${suffix}`),
+      text,
+    )
+
+  it("drafts styles from a file on the second suffix", async () => {
+    await withSyntheticProject(
+      customComponents([uncontracted("icon-button", STYLED_ICON_BUTTON_TSX)]),
+      async project => {
+        writeStyle(project, ".styles.scss", STYLED_ICON_BUTTON_STYLES)
+        const payload = await scaffoldJson(project, "IconButton")
+        expect(payload.stylesFile).toMatch(/icon-button\.styles\.scss$/)
+        expect(payload.styleElementCount).toBe(1)
+      },
+      SUFFIXES,
+    )
+  })
+
+  it("reads the first listed suffix when both files exist", async () => {
+    await withSyntheticProject(
+      customComponents([uncontracted("icon-button", STYLED_ICON_BUTTON_TSX)]),
+      async project => {
+        writeStyle(project, ".styles.scss", STYLED_ICON_BUTTON_STYLES)
+        writeStyle(project, ".module.css", STYLED_ICON_BUTTON_STYLES)
+        const payload = await scaffoldJson(project, "IconButton")
+        expect(payload.stylesFile).toMatch(/icon-button\.module\.css$/)
+      },
+      SUFFIXES,
+    )
+  })
+  it("passes a first suffix whose path is a directory to read the next", async () => {
+    await withSyntheticProject(
+      customComponents([uncontracted("icon-button", STYLED_ICON_BUTTON_TSX)]),
+      async project => {
+        mkdirSync(
+          join(
+            project.paths.components["icon-button"].dir,
+            "icon-button.module.css",
+          ),
+        )
+        writeStyle(project, ".styles.scss", STYLED_ICON_BUTTON_STYLES)
+        const payload = await scaffoldJson(project, "IconButton")
+        expect(payload.stylesFile).toMatch(/icon-button\.styles\.scss$/)
+        expect(payload.styleElementCount).toBe(1)
+      },
+      SUFFIXES,
+    )
   })
 })

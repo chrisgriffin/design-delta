@@ -1,8 +1,8 @@
 /**
- * Issue #117 — `code.framework` selects the adapter; the CLI never imports a
- * framework by name. Pins the registry, the config default, the loud error
- * on an unknown name, and that `.tsx` file conventions now belong to the
- * adapter rather than core/.
+ * The framework-adapter change — `code.framework` selects the adapter; the
+ * CLI never imports a framework by name. Pins the registry, the config
+ * default, the loud error on an unknown name, and that `.tsx` file
+ * conventions now belong to the adapter rather than core/.
  */
 import { describe, expect, it } from "@jest/globals"
 import { readFileSync, readdirSync } from "node:fs"
@@ -13,24 +13,24 @@ import {
   DEFAULT_FRAMEWORK,
   resolveFramework,
 } from "../src/sources/frameworks.mjs"
-import {
-  DEFAULT_CODE,
-  DEFAULT_CONVENTIONS,
-  resolveCode,
-  validateConfig,
-} from "../src/core/config.mjs"
+import * as config from "../src/core/config.mjs"
+
+const { DEFAULT_CONVENTIONS, validateConfig } = config
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
 
-describe("sources/frameworks.mjs (issue #117)", () => {
+describe("sources/frameworks.mjs (the framework-adapter change)", () => {
   it("defaults to react and resolves it from config", () => {
     expect(DEFAULT_FRAMEWORK).toBe("react")
-    expect(DEFAULT_CODE).toEqual({ framework: "react" })
-    expect(resolveCode({})).toEqual({ framework: "react" })
     expect(resolveFramework({}).name).toBe("react")
     expect(resolveFramework({ code: { framework: "react" } })).toBe(
       FRAMEWORKS.react,
     )
+  })
+
+  it("declares the framework default once, in sources/ (#204)", () => {
+    expect(config).not.toHaveProperty("DEFAULT_CODE")
+    expect(config).not.toHaveProperty("resolveCode")
   })
 
   it("exposes the whole adapter surface the CLI needs", () => {

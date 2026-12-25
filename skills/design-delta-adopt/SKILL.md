@@ -60,9 +60,10 @@ npx design-delta init
 ```
 
 Use the package manager the project's lockfile says it uses, in its own
-install command. `init` is interactive. When the session cannot answer its
-prompts, run `npx design-delta init --yes`, which writes every value it
-detected without asking. Either way, before the first audit, put each value
+install command. `init` is interactive, and with no terminal it exits 1
+unless `--yes` is passed. When the session cannot answer its prompts, run
+`npx design-delta init --yes`, which writes every value it detected without
+asking. Either way, before the first audit, put each value
 in the written `design-delta.json` to the owner, with where it came from:
 
 - `paths.tokensFile`, `paths.componentsDir`, `paths.contractsDir` and
@@ -73,7 +74,8 @@ in the written `design-delta.json` to the owner, with where it came from:
   prefix, where every group shares a shorter one) makes every token outside
   it read as never emitted;
 - `conventions.stylesSuffix`: `init` never writes it. When components keep
-  their styles in a file beside them, it is that file's suffix, and without
+  their styles in a file beside them, it is that file's suffix (a list when
+  components use more than one kind of style module), and without
   it `scaffold` drafts no `styles` and the audit compares no bindings;
 - `design.provider`: which design tool, if any. Adoption works without one:
   the code side needs no design tool, and the design side is
@@ -99,7 +101,8 @@ exists.
 owner, and carry on from step 3 with whatever they confirm. A config value
 they want changed is their edit, made before step 3. Then lay the stubs an
 older setup lacks with `npx design-delta init --yes`: `init` updates and
-never overwrites, so every value already in the config stays as it is and
+never overwrites (a config it cannot parse it refuses, exit 1, until the
+file is fixed), so every value already in the config stays as it is and
 each missing stub under `.claude/skills/` is written. A field the config
 did not have is filled from what `init` detected: put each one to the owner
 like the rest, and list it in the report.
@@ -144,17 +147,20 @@ npx design-delta map --json
 
 Order it by how much of the codebase each component reaches. `impact` and
 `scaffold` find a component by its file's basename, never by what the file
-exports: the name, kebab-cased, must equal the basename lowercased. So build
+exports: the name must equal the basename with case, hyphens and underscores
+ignored, and an `index.tsx` answers to its directory's name unless a file
+beside it already does (then it is that file's barrel). So build
 `<Component>` from the basename, capitalizing each hyphen-separated word
-(`button-group.tsx` is `ButtonGroup`), and run:
+(`button-group.tsx` is `ButtonGroup`, and so is `ButtonGroup.tsx`), and run:
 
 ```
 npx design-delta impact <Component> --json
 ```
 
-A basename that is not lowercase kebab-case (`ButtonGroup.tsx`), or that
-names no component (`index.tsx`), has no name either command resolves: it
-goes to the end of the list with that as its reason.
+A file whose basename names no component (`utils.tsx`), or an `index.tsx`
+whose directory's name is shared with another file, has no name either
+command resolves to it alone: it goes to the end of the list with that as its
+reason.
 
 `usedBy` counts only imports from inside `paths.componentsDir`, and only
 relative ones (`./`, `../`, a relative dynamic `import()`), each against the
@@ -280,9 +286,10 @@ the gate**: it fails only an invalid contract, so a new `error` merges green.
 Wire it anyway, since it holds every contract valid, but say outright that it
 guards no drift, and make that the first line of the report's Gate section.
 If even `none`
-fails, `contracts.ok` is `false`: fix that contract through the authoring
-skill before wiring anything, since a gate that is red on the day it lands
-is a gate someone turns off.
+fails, `contracts.ok` is `false` or `unchecked` is not empty: fix that
+contract through the authoring skill, or the cause each `unchecked` entry
+names, before wiring anything, since a gate that is red on the day it lands
+is a gate someone turns off. Never add `--allow-skipped` to get it green.
 
 Never pick a stricter level than the one that passed, and never change a
 rule, an exemption or the config to make a stricter one pass.

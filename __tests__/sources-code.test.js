@@ -36,6 +36,7 @@ import {
   findUnresolvableAliases,
 } from "../src/sources/code.mjs"
 import { runTokensCheck } from "../src/modules/tokens.mjs"
+import { deepFreeze } from "./helpers/frozen.mjs"
 import { createSyntheticProject } from "./helpers/synthetic-project.mjs"
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url))
@@ -44,6 +45,60 @@ const FIXTURES_DIR = join(TEST_DIR, "fixtures")
 function writeFile(path, content) {
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, content)
+}
+
+/** A mode set whose `focus` aliases the folded `system.color.border`. */
+function foldableModeSet(border) {
+  return {
+    color: {
+      border: { $type: "color", $value: border },
+      focus: { $type: "color", $value: "{system.color.border}" },
+    },
+  }
+}
+
+/** One authored light set whose alias resolves only once folded. */
+const LIGHT_ONLY_MODE_SET = deepFreeze({
+  "system/light": foldableModeSet("#111111"),
+})
+
+/** Census a synthetic project's tokens from its own root. */
+function censusProject(project) {
+  return censusTokens(project.config, { root: project.root })
+}
+
+/** Lint a synthetic project's tokens with `core/valid-color` on. */
+function lintProjectColors(project) {
+  return censusTokenLint(project.config, {
+    root: project.root,
+    rules: { "core/valid-color": "error" },
+  })
+}
+
+/** Write the project's declared parsed document: raw text, or a document. */
+function writeResolvedTokens(project, content) {
+  writeFileSync(
+    join(project.root, project.config.paths.resolvedTokensFile),
+    typeof content === "string" ? content : JSON.stringify(content),
+  )
+}
+
+function findUnresolvableAlias(result) {
+  return result.diagnostics.find(d => d.code === "unresolvable-alias")
+}
+
+function expectNoUnresolvableAlias(result) {
+  expect(
+    result.diagnostics.filter(d => d.code === "unresolvable-alias"),
+  ).toEqual([])
+}
+
+/** The census kept the AUTHORED mode-scoped ids, light and dark. */
+function expectAuthoredModeIds(result) {
+  const ids = result.tokens.map(t => t.id)
+  expect(ids.some(id => id.startsWith("system/light."))).toBe(true)
+  expect(ids.some(id => id.startsWith("system/dark."))).toBe(true)
+  return ids
 }
 
 // ---------------------------------------------------------------------------
@@ -64,7 +119,7 @@ describe("sources/code — synthetic project (config-driven, nothing hardcoded)"
   })
 
   it("censusTokens loads the synthetic tokens.json, at its synthetic path", async () => {
-    const result = await censusTokens(project.config, { root: project.root })
+    const result = await censusProject(project)
     expect(result.ok).toBe(true)
     expect(result.diagnostics).toEqual([])
     expect(result.tokens.map(t => t.id)).toEqual([
@@ -250,9 +305,11 @@ describe("sources/code — censusTokens flattens composite $values to cssValue (
 })
 
 describe("sources/code — censusTokens never censuses a value nobody wrote", () => {
-  // The legacy string form of a dimension/duration (`"4px"`). DTCG 2025.10
-  // writes it `{value, unit}`, and the CSS transform reads those two fields off
-  // whatever it is handed — a string has neither.
+  // The legacy string form of a duration (`"150ms"`). DTCG 2025.10 writes it
+  // `{value, unit}`, and Terrazzo's duration transform reads those two fields
+  // off whatever it is handed — a string has neither. Its dimension transform
+  // reads the string form as written since 2.11 (#145), so a string dimension,
+  // and a border whose width is one, now get a CSS value and are compared.
   const doc = {
     space: {
       $type: "dimension",
@@ -263,15 +320,36 @@ describe("sources/code — censusTokens never censuses a value nobody wrote", ()
         $extensions: { mode: { dense: "2px" } },
       },
       alias: { $value: "{space.sm}" },
+    },
+    motion: {
+      $type: "duration",
+      fast: { $value: "150ms" },
+      base: { $value: { value: 200, unit: "ms" } },
+      moded: {
+        $value: { value: 200, unit: "ms" },
+        $extensions: { mode: { reduced: "0ms" } },
+      },
+      alias: { $value: "{motion.fast}" },
       aliasModed: {
-        $value: "{space.md}",
-        $extensions: { mode: { dense: "2px" } },
+        $value: "{motion.base}",
+        $extensions: { mode: { reduced: "0ms" } },
       },
     },
-    motion: { $type: "duration", fast: { $value: "150ms" } },
     edge: {
       $type: "border",
       thin: { $value: { color: "#000000", width: "1px", style: "solid" } },
+    },
+    // A composite built on a string duration: unreadable, and with no object
+    // form of its own to point to.
+    fade: {
+      $type: "transition",
+      in: {
+        $value: {
+          duration: "150ms",
+          delay: { value: 0, unit: "ms" },
+          timingFunction: [0, 0, 1, 1],
+        },
+      },
     },
   }
   const fs = {
@@ -280,56 +358,74 @@ describe("sources/code — censusTokens never censuses a value nobody wrote", ()
     statSync: () => ({ isDirectory: () => false, isFile: () => true }),
   }
 
-  it("#53 a string dimension is reported once, by id, and carries no undefined", async () => {
+  it("#53 a string duration is reported once, by id, and carries no undefined", async () => {
     const result = await censusTokens({}, { fs })
     expect(result.ok).toBe(true)
     expect(JSON.stringify(result)).not.toContain("undefined")
 
     const byId = Object.fromEntries(result.tokens.map(t => [t.id, t]))
-    for (const id of ["space.sm", "space.alias", "motion.fast", "edge.thin"])
+    for (const id of ["motion.fast", "motion.alias", "fade.in"])
       expect(byId[id].cssValue).toBeUndefined()
     // The object form is untouched, and a mode that cannot be read loses only
     // that mode's CSS value.
-    expect(byId["space.md"].cssValue).toBe("8px")
-    expect(byId["space.moded"].cssValue).toBe("8px")
-    expect(byId["space.moded"].modeCssValues).toBeUndefined()
-    expect(byId["space.aliasModed"].cssValue).toBe("8px")
+    expect(byId["motion.base"].cssValue).toBe("200ms")
+    expect(byId["motion.moded"].cssValue).toBe("200ms")
+    expect(byId["motion.moded"].modeCssValues).toBeUndefined()
+    expect(byId["motion.aliasModed"].cssValue).toBe("200ms")
 
     const unreadable = result.diagnostics.filter(
       d => d.code === "token-value-unreadable",
     )
     expect(unreadable.map(d => d.tokenId)).toEqual([
-      "edge.thin",
+      "fade.in",
+      "motion.alias",
+      "motion.aliasModed",
       "motion.fast",
-      "space.alias",
-      "space.aliasModed",
-      "space.moded",
-      "space.sm",
+      "motion.moded",
     ])
-    const sm = unreadable.find(d => d.tokenId === "space.sm")
-    expect(sm.message).toContain('"4px"')
-    expect(sm.message).toContain('{"value": 4, "unit": "px"}')
-    expect(sm.file).toBe("tokens.json")
-    expect(sm.message).toMatch(/it has no CSS value and is not compared$/)
+    const fast = unreadable.find(d => d.tokenId === "motion.fast")
+    expect(fast.message).toContain('"150ms"')
+    expect(fast.message).toContain('{"value": 150, "unit": "ms"}')
+    expect(fast.file).toBe("tokens.json")
+    expect(fast.message).toMatch(/it has no CSS value and is not compared$/)
     // A mode-only failure says only that mode is lost; the default is still
     // compared.
-    const moded = unreadable.find(d => d.tokenId === "space.moded").message
-    expect(moded).toContain('"2px" (mode "dense")')
+    const moded = unreadable.find(d => d.tokenId === "motion.moded").message
+    expect(moded).toContain('"0ms" (mode "reduced")')
     expect(moded).toMatch(
       /; that mode has no CSS value; the default value is still compared$/,
     )
     expect(moded).not.toContain("it has no CSS value")
     // The alias note belongs to the value it describes: the default aliases
-    // space.md, the mode's literal aliases nothing.
+    // motion.base, the mode's literal aliases nothing.
     const aliasModed = unreadable.find(
-      d => d.tokenId === "space.aliasModed",
+      d => d.tokenId === "motion.aliasModed",
     ).message
-    expect(aliasModed).toContain('"2px" (mode "dense") could not')
+    expect(aliasModed).toContain('"0ms" (mode "reduced") could not')
     expect(aliasModed).not.toContain("an alias of")
-    expect(unreadable.find(d => d.tokenId === "space.alias").message).toContain(
-      '"4px" (an alias of "space.sm")',
-    )
+    expect(
+      unreadable.find(d => d.tokenId === "motion.alias").message,
+    ).toContain('"150ms" (an alias of "motion.fast")')
+    const fade = unreadable.find(d => d.tokenId === "fade.in").message
+    expect(fade).toMatch(/could not be read as CSS; it has no CSS value/)
+    expect(fade).not.toContain("DTCG writes")
     expect(result.tokens.some(t => "valueDiagnostic" in t)).toBe(false)
+  })
+
+  it("#145 a string dimension, and a border built on one, get a CSS value", async () => {
+    const result = await censusTokens({}, { fs })
+    const byId = Object.fromEntries(result.tokens.map(t => [t.id, t]))
+    expect(byId["space.sm"].cssValue).toBe("4px")
+    expect(byId["space.alias"].cssValue).toBe("4px")
+    expect(byId["space.md"].cssValue).toBe("8px")
+    expect(byId["space.moded"].modeCssValues).toEqual({ dense: "2px" })
+    expect(byId["edge.thin"].cssValue).toBe("1px solid #000")
+    const ids = result.diagnostics
+      .filter(d => d.code === "token-value-unreadable")
+      .map(d => d.tokenId)
+    expect(
+      ids.filter(id => id.startsWith("space.") || id.startsWith("edge.")),
+    ).toEqual([])
   })
 })
 
@@ -351,6 +447,15 @@ describe("sources/code — censusTokens never censuses a value nobody wrote", ()
 
 describe("sources/code — censusTokens with unresolvable aliases", () => {
   const brokenFixture = join(FIXTURES_DIR, "tokens-unresolvable-alias.json")
+
+  /** Census the broken fixture; run `check` on each of its diagnostics. */
+  async function forEachBrokenDiagnostic(check) {
+    const result = await censusTokens({
+      paths: { tokensFile: brokenFixture },
+    })
+    expect(result.diagnostics.length).toBeGreaterThan(0)
+    for (const diagnostic of result.diagnostics) check(diagnostic)
+  }
 
   it("EXCLUDES only the bad leaves and still censuses the rest, naming ALL of them", async () => {
     const result = await censusTokens({
@@ -387,20 +492,15 @@ describe("sources/code — censusTokens with unresolvable aliases", () => {
   })
 
   it("suggests only slash-qualified siblings that actually resolve", async () => {
-    const result = await censusTokens({
-      paths: { tokensFile: brokenFixture },
-    })
-
     // The bare "theme" group EXISTS in the fixture, so a suggestion can't be
     // derived by assuming the head segment is simply absent — each candidate
     // has to be resolved before it is offered.
-    expect(result.diagnostics.length).toBeGreaterThan(0)
-    for (const diagnostic of result.diagnostics) {
+    await forEachBrokenDiagnostic(diagnostic => {
       expect([...diagnostic.suggestions].sort()).toEqual([
         "theme/dark.border.primary",
         "theme/light.border.primary",
       ])
-    }
+    })
   })
 
   it("offers every resolving sibling, in one deterministic order", async () => {
@@ -411,32 +511,22 @@ describe("sources/code — censusTokens with unresolvable aliases", () => {
     // suggestion is one OUTSIDE the mode sets, which has no own group among
     // the candidates. Sorted order is all that is left to pin, and pinning it
     // is what keeps the message reproducible run to run.
-    const result = await censusTokens({
-      paths: { tokensFile: brokenFixture },
-    })
-
-    expect(result.diagnostics.length).toBeGreaterThan(0)
-    for (const diagnostic of result.diagnostics) {
+    await forEachBrokenDiagnostic(diagnostic => {
       expect(diagnostic.suggestions).toEqual([
         "theme/dark.border.primary",
         "theme/light.border.primary",
       ])
-    }
+    })
   })
 
   it("puts the suggestions in the message, not only in the payload", async () => {
     // The suggestions were computed correctly all along and never reached the
     // human-readable message, which stated the problem accurately and gave no
     // way to act on it (issue #171). A consumer reads the message.
-    const result = await censusTokens({
-      paths: { tokensFile: brokenFixture },
-    })
-
-    expect(result.diagnostics.length).toBeGreaterThan(0)
-    for (const diagnostic of result.diagnostics) {
+    await forEachBrokenDiagnostic(diagnostic => {
       expect(diagnostic.message).toContain("did you mean")
       expect(diagnostic.message).toContain(`{${diagnostic.suggestions[0]}}`)
-    }
+    })
   })
 
   it("formats suggestions with proper conjunctions for 3+ candidates", async () => {
@@ -580,9 +670,7 @@ describe("censusTokens — sibling mode sets resolve their own aliases (#564)", 
       paths: { tokensFile: modeSetFixture },
     })
 
-    const ids = result.tokens.map(t => t.id)
-    expect(ids.some(id => id.startsWith("system/light."))).toBe(true)
-    expect(ids.some(id => id.startsWith("system/dark."))).toBe(true)
+    const ids = expectAuthoredModeIds(result)
     expect(ids.some(id => id.startsWith("system.color."))).toBe(false)
   })
 
@@ -635,17 +723,10 @@ describe("censusTokens — sibling mode sets resolve their own aliases (#564)", 
     // `paths.resolvedTokensFile` exists for. Two or more is the signature.
     const project = createSyntheticProject({
       paths: { resolvedTokensFile: "" },
-      tokens: {
-        "system/light": {
-          color: {
-            border: { $type: "color", $value: "#111111" },
-            focus: { $type: "color", $value: "{system.color.border}" },
-          },
-        },
-      },
+      tokens: { "system/light": foldableModeSet("#111111") },
     })
     try {
-      const result = await censusTokens(project.config, { root: project.root })
+      const result = await censusProject(project)
       expect(
         result.diagnostics.some(d => d.code === "unresolvable-alias"),
       ).toBe(true)
@@ -660,28 +741,12 @@ describe("censusTokens — sibling mode sets resolve their own aliases (#564)", 
     const project = createSyntheticProject({
       paths: { resolvedTokensFile: "" },
       tokens: {
-        "system/light": {
-          color: {
-            border: { $type: "color", $value: "#111111" },
-            focus: { $type: "color", $value: "{system.color.border}" },
-          },
-        },
-        "system/dark": {
-          color: {
-            border: { $type: "color", $value: "#eeeeee" },
-            focus: { $type: "color", $value: "{system.color.border}" },
-          },
-        },
+        "system/light": foldableModeSet("#111111"),
+        "system/dark": foldableModeSet("#eeeeee"),
       },
     })
     try {
-      const result = await censusTokenLint(project.config, {
-        root: project.root,
-        rules: { "core/valid-color": "error" },
-      })
-      expect(
-        result.diagnostics.filter(d => d.code === "unresolvable-alias"),
-      ).toEqual([])
+      expectNoUnresolvableAlias(await lintProjectColors(project))
     } finally {
       project.cleanup()
     }
@@ -719,10 +784,8 @@ describe("censusTokens — sibling mode sets resolve their own aliases (#564)", 
       },
     })
     try {
-      const result = await censusTokens(project.config, { root: project.root })
-      expect(
-        result.diagnostics.filter(d => d.code === "unresolvable-alias"),
-      ).toEqual([])
+      const result = await censusProject(project)
+      expectNoUnresolvableAlias(result)
       expect(result.excluded).toEqual([])
       expect(result.tokens.map(t => t.id)).toContain("system/light.color.focus")
     } finally {
@@ -737,33 +800,17 @@ describe("censusTokens — sibling mode sets resolve their own aliases (#564)", 
     try {
       writeFile(
         join(root, "tokens", "light.json"),
-        JSON.stringify({
-          "system/light": {
-            color: {
-              border: { $type: "color", $value: "#111111" },
-              focus: { $type: "color", $value: "{system.color.border}" },
-            },
-          },
-        }),
+        JSON.stringify({ "system/light": foldableModeSet("#111111") }),
       )
       writeFile(
         join(root, "tokens", "dark.json"),
-        JSON.stringify({
-          "system/dark": {
-            color: {
-              border: { $type: "color", $value: "#eeeeee" },
-              focus: { $type: "color", $value: "{system.color.border}" },
-            },
-          },
-        }),
+        JSON.stringify({ "system/dark": foldableModeSet("#eeeeee") }),
       )
       const result = await censusTokens(
         { paths: { tokensFile: "tokens" } },
         { root },
       )
-      expect(
-        result.diagnostics.filter(d => d.code === "unresolvable-alias"),
-      ).toEqual([])
+      expectNoUnresolvableAlias(result)
       expect(result.tokens.map(t => t.id)).toContain("system/dark.color.focus")
     } finally {
       rmSync(root, { recursive: true, force: true })
@@ -1213,6 +1260,18 @@ describe("censusTokenLint", () => {
     return { paths: { tokensFile: "tokens.json" } }
   }
 
+  /** Lint `tokens` in a fresh project with `core/valid-dimension` on. */
+  function lintDimensions(tokens) {
+    return censusTokenLint(project(tokens), {
+      root,
+      rules: { "core/valid-dimension": ["error", {}] },
+    })
+  }
+
+  const BAD_DIMENSION = deepFreeze({
+    base: { bad: { $type: "dimension", $value: "12" } },
+  })
+
   const GOOD = {
     base: {
       c: {
@@ -1277,13 +1336,7 @@ describe("censusTokenLint", () => {
   })
 
   it("reports a violation from a delegated rule", async () => {
-    const config = project({
-      base: { bad: { $type: "dimension", $value: "12" } },
-    })
-    const result = await censusTokenLint(config, {
-      root,
-      rules: { "core/valid-dimension": ["error", {}] },
-    })
+    const result = await lintDimensions(BAD_DIMENSION)
     expect(result.ok).toBe(true)
     expect(result.violations).toHaveLength(1)
     expect(result.violations[0]).toMatchObject({
@@ -1296,13 +1349,7 @@ describe("censusTokenLint", () => {
     // The line alone is not a location: a consumer rendering a file position
     // (a SARIF region, an editor jump) needs the file it is a line IN, and a
     // violation's `entity` is a token id or the rule id, never a path.
-    const config = project({
-      base: { bad: { $type: "dimension", $value: "12" } },
-    })
-    const result = await censusTokenLint(config, {
-      root,
-      rules: { "core/valid-dimension": ["error", {}] },
-    })
+    const result = await lintDimensions(BAD_DIMENSION)
     expect(result.violations[0].file).toBe("tokens.json")
   })
 
@@ -1342,16 +1389,12 @@ describe("censusTokenLint", () => {
     // fix-one-rerun-repeat loop issue #123's alias pre-scan exists to
     // eliminate, reintroduced one layer up. `censusTokenLint` now calls
     // `lintRunner` once PER TOKEN so each gets its own chance to report.
-    const config = project({
+    const result = await lintDimensions({
       base: {
         d1: { $type: "dimension", $value: "1 furlong" },
         d2: { $type: "dimension", $value: "2 furlongs" },
         d3: { $type: "dimension", $value: "3 furlongs" },
       },
-    })
-    const result = await censusTokenLint(config, {
-      root,
-      rules: { "core/valid-dimension": ["error", {}] },
     })
     expect(result.ok).toBe(true)
     expect(result.violations).toHaveLength(3)
@@ -1444,7 +1487,7 @@ describe("censusTokens — alias scan honours paths.resolvedTokensFile (#176)", 
   // to this field. An alias resolvable in its own set would be resolved before
   // it ever reached the `resolvedTokensFile` branch, and these tests would be
   // asserting against a diagnostic that no longer exists.
-  const authored = {
+  const authored = deepFreeze({
     "system/light": {
       color: {
         border: { $type: "color", $value: "#111111" },
@@ -1457,9 +1500,9 @@ describe("censusTokens — alias scan honours paths.resolvedTokensFile (#176)", 
         accent: { $type: "color", $value: "#00ff00" },
       },
     },
-  }
+  })
   // What the parser actually sees: one folded group where the alias resolves.
-  const parsed = {
+  const parsed = deepFreeze({
     system: {
       color: {
         border: { $type: "color", $value: "#111111" },
@@ -1467,7 +1510,7 @@ describe("censusTokens — alias scan honours paths.resolvedTokensFile (#176)", 
         focus: { $type: "color", $value: "{system.color.accent}" },
       },
     },
-  }
+  })
 
   it("reports the alias as unresolvable when judged against the authored file", async () => {
     // The false positive, pinned: without the field, the scan judges the
@@ -1477,7 +1520,7 @@ describe("censusTokens — alias scan honours paths.resolvedTokensFile (#176)", 
       paths: { resolvedTokensFile: "" },
     })
     try {
-      const result = await censusTokens(project.config, { root: project.root })
+      const result = await censusProject(project)
       expect(
         result.diagnostics.filter(d => d.code === "unresolvable-alias").length,
       ).toBeGreaterThan(0)
@@ -1489,14 +1532,9 @@ describe("censusTokens — alias scan honours paths.resolvedTokensFile (#176)", 
   it("reports NO unresolvable alias once the parsed document is declared", async () => {
     const project = createSyntheticProject({ tokens: authored })
     try {
-      writeFileSync(
-        join(project.root, project.config.paths.resolvedTokensFile),
-        JSON.stringify(parsed),
-      )
-      const result = await censusTokens(project.config, { root: project.root })
-      expect(
-        result.diagnostics.filter(d => d.code === "unresolvable-alias"),
-      ).toEqual([])
+      writeResolvedTokens(project, parsed)
+      const result = await censusProject(project)
+      expectNoUnresolvableAlias(result)
     } finally {
       project.cleanup()
     }
@@ -1510,7 +1548,7 @@ describe("censusTokens — alias scan honours paths.resolvedTokensFile (#176)", 
     const project = createSyntheticProject({ tokens: authored })
     try {
       rmSync(join(project.root, project.config.paths.resolvedTokensFile))
-      const result = await censusTokens(project.config, { root: project.root })
+      const result = await censusProject(project)
       expect(
         result.diagnostics.some(d => d.code === "resolved-tokens-file-missing"),
       ).toBe(true)
@@ -1527,11 +1565,8 @@ describe("censusTokens — alias scan honours paths.resolvedTokensFile (#176)", 
     // here" would trade a false positive for a silent gap.
     const project = createSyntheticProject({ tokens: authored })
     try {
-      writeFileSync(
-        join(project.root, project.config.paths.resolvedTokensFile),
-        JSON.stringify(parsed),
-      )
-      const result = await censusTokens(project.config, { root: project.root })
+      writeResolvedTokens(project, parsed)
+      const result = await censusProject(project)
       const reclassified = result.diagnostics.filter(
         d => d.code === "alias-resolved-after-preprocessing",
       )
@@ -1551,14 +1586,8 @@ describe("censusTokens — alias scan honours paths.resolvedTokensFile (#176)", 
     // what a human authors, which is what drift is reported against.
     const project = createSyntheticProject({ tokens: authored })
     try {
-      writeFileSync(
-        join(project.root, project.config.paths.resolvedTokensFile),
-        JSON.stringify(parsed),
-      )
-      const result = await censusTokens(project.config, { root: project.root })
-      const ids = result.tokens.map(t => t.id)
-      expect(ids.some(id => id.startsWith("system/light."))).toBe(true)
-      expect(ids.some(id => id.startsWith("system/dark."))).toBe(true)
+      writeResolvedTokens(project, parsed)
+      expectAuthoredModeIds(await censusProject(project))
     } finally {
       project.cleanup()
     }
@@ -1577,10 +1606,8 @@ describe("censusTokens — a misconfigured resolvedTokensFile is always reported
     })
     try {
       rmSync(join(project.root, project.config.paths.resolvedTokensFile))
-      const result = await censusTokens(project.config, { root: project.root })
-      expect(
-        result.diagnostics.filter(d => d.code === "unresolvable-alias"),
-      ).toEqual([])
+      const result = await censusProject(project)
+      expectNoUnresolvableAlias(result)
       expect(
         result.diagnostics.some(d => d.code === "resolved-tokens-file-missing"),
       ).toBe(true)
@@ -1618,37 +1645,15 @@ describe("censusTokenLint — the SECOND caller of the alias pre-scan (#176)", (
   // `docs/spikes/terrazzo-fit.md` retracts as build-breaking. It did not show
   // up on the consumer that motivated the fix only because that project
   // configures no lint rules — the code path was live the whole time.
-  const authored = {
-    "system/light": {
-      color: {
-        border: { $type: "color", $value: "#111111" },
-        focus: { $type: "color", $value: "{system.color.border}" },
-      },
-    },
-  }
-  const parsed = {
-    system: {
-      color: {
-        border: { $type: "color", $value: "#111111" },
-        focus: { $type: "color", $value: "{system.color.border}" },
-      },
-    },
-  }
+  const authored = LIGHT_ONLY_MODE_SET
+  const parsed = deepFreeze({ system: foldableModeSet("#111111") })
 
   it("reclassifies here too, not only in censusTokens", async () => {
     const project = createSyntheticProject({ tokens: authored })
     try {
-      writeFileSync(
-        join(project.root, project.config.paths.resolvedTokensFile),
-        JSON.stringify(parsed),
-      )
-      const result = await censusTokenLint(project.config, {
-        root: project.root,
-        rules: { "core/valid-color": "error" },
-      })
-      expect(
-        result.diagnostics.filter(d => d.code === "unresolvable-alias"),
-      ).toEqual([])
+      writeResolvedTokens(project, parsed)
+      const result = await lintProjectColors(project)
+      expectNoUnresolvableAlias(result)
       expect(
         result.diagnostics.some(
           d => d.code === "alias-resolved-after-preprocessing",
@@ -1663,14 +1668,8 @@ describe("censusTokenLint — the SECOND caller of the alias pre-scan (#176)", (
     // The reclassification must not become a blanket silence on this surface.
     const project = createSyntheticProject({ tokens: authored })
     try {
-      writeFileSync(
-        join(project.root, project.config.paths.resolvedTokensFile),
-        JSON.stringify({ unrelated: {} }),
-      )
-      const result = await censusTokenLint(project.config, {
-        root: project.root,
-        rules: { "core/valid-color": "error" },
-      })
+      writeResolvedTokens(project, { unrelated: {} })
+      const result = await lintProjectColors(project)
       expect(
         result.diagnostics.some(d => d.code === "unresolvable-alias"),
       ).toBe(true)
@@ -1686,11 +1685,8 @@ describe("resolved-document read errors are distinguished (#176)", () => {
     // real problem is malformed JSON.
     const project = createSyntheticProject()
     try {
-      writeFileSync(
-        join(project.root, project.config.paths.resolvedTokensFile),
-        "{ not json",
-      )
-      const result = await censusTokens(project.config, { root: project.root })
+      writeResolvedTokens(project, "{ not json")
+      const result = await censusProject(project)
       expect(
         result.diagnostics.some(d => d.code === "resolved-tokens-file-invalid"),
       ).toBe(true)
@@ -1715,14 +1711,7 @@ describe("no suggestion when the check could not be performed (#176)", () => {
   // Not a corner case: the missing-file message itself calls absence normal
   // ("usually a build artifact"), so any CI job auditing before the token
   // build lands here.
-  const authored = {
-    "system/light": {
-      color: {
-        border: { $type: "color", $value: "#111111" },
-        focus: { $type: "color", $value: "{system.color.border}" },
-      },
-    },
-  }
+  const authored = LIGHT_ONLY_MODE_SET
 
   it("keeps the suggestion when NO resolved document is declared", () => {
     // The control: with the field unset the engine judged the only document
@@ -1732,8 +1721,8 @@ describe("no suggestion when the check could not be performed (#176)", () => {
       paths: { resolvedTokensFile: "" },
     })
     try {
-      return censusTokens(project.config, { root: project.root }).then(r => {
-        const alias = r.diagnostics.find(d => d.code === "unresolvable-alias")
+      return censusProject(project).then(r => {
+        const alias = findUnresolvableAlias(r)
         expect(alias).toBeDefined()
         expect(alias.suggestions).toBeDefined()
         expect(alias.message).toContain("did you mean")
@@ -1747,8 +1736,8 @@ describe("no suggestion when the check could not be performed (#176)", () => {
     const project = createSyntheticProject({ tokens: authored })
     try {
       rmSync(join(project.root, project.config.paths.resolvedTokensFile))
-      const r = await censusTokens(project.config, { root: project.root })
-      const alias = r.diagnostics.find(d => d.code === "unresolvable-alias")
+      const r = await censusProject(project)
+      const alias = findUnresolvableAlias(r)
       expect(alias).toBeDefined() // the alias may genuinely be broken
       expect(alias.suggestions).toBeUndefined()
       expect(alias.message).not.toContain("did you mean")
@@ -1760,12 +1749,9 @@ describe("no suggestion when the check could not be performed (#176)", () => {
   it("drops it when the declared document is INVALID", async () => {
     const project = createSyntheticProject({ tokens: authored })
     try {
-      writeFileSync(
-        join(project.root, project.config.paths.resolvedTokensFile),
-        "{ not json",
-      )
-      const r = await censusTokens(project.config, { root: project.root })
-      const alias = r.diagnostics.find(d => d.code === "unresolvable-alias")
+      writeResolvedTokens(project, "{ not json")
+      const r = await censusProject(project)
+      const alias = findUnresolvableAlias(r)
       expect(alias.suggestions).toBeUndefined()
       expect(alias.message).not.toContain("did you mean")
     } finally {
@@ -1777,11 +1763,8 @@ describe("no suggestion when the check could not be performed (#176)", () => {
     const project = createSyntheticProject({ tokens: authored })
     try {
       rmSync(join(project.root, project.config.paths.resolvedTokensFile))
-      const r = await censusTokenLint(project.config, {
-        root: project.root,
-        rules: { "core/valid-color": "error" },
-      })
-      const alias = r.diagnostics.find(d => d.code === "unresolvable-alias")
+      const r = await lintProjectColors(project)
+      const alias = findUnresolvableAlias(r)
       expect(alias).toBeDefined()
       expect(alias.message).not.toContain("did you mean")
     } finally {
@@ -1800,7 +1783,7 @@ describe("suggestions are re-validated against the parsed document (#176)", () =
   // A suggestion only EXISTS when the mode-qualified candidate resolves in the
   // authored document, so both fixtures below declare it there; they differ in
   // whether the PARSED document has it too.
-  const authored = {
+  const authored = deepFreeze({
     "system/light": {
       color: {
         missing: { $type: "color", $value: "#222222" },
@@ -1809,20 +1792,15 @@ describe("suggestions are re-validated against the parsed document (#176)", () =
         focus: { $type: "color", $value: "{system.color.missing}" },
       },
     },
-  }
+  })
 
   it("drops a suggestion that does not resolve in the parsed document either", async () => {
     const project = createSyntheticProject({ tokens: authored })
     try {
       // Parsed document has neither the alias target nor the candidate.
-      writeFileSync(
-        join(project.root, project.config.paths.resolvedTokensFile),
-        JSON.stringify({ unrelated: {} }),
-      )
-      const result = await censusTokens(project.config, { root: project.root })
-      const alias = result.diagnostics.find(
-        d => d.code === "unresolvable-alias",
-      )
+      writeResolvedTokens(project, { unrelated: {} })
+      const result = await censusProject(project)
+      const alias = findUnresolvableAlias(result)
       expect(alias).toBeDefined()
       expect(alias.suggestions).toBeUndefined()
       expect(alias.message).not.toContain("did you mean")
@@ -1838,18 +1816,13 @@ describe("suggestions are re-validated against the parsed document (#176)", () =
     try {
       // The candidate resolves here; the alias target itself still does not,
       // so the diagnostic survives rather than being reclassified.
-      writeFileSync(
-        join(project.root, project.config.paths.resolvedTokensFile),
-        JSON.stringify({
-          "system/light": {
-            color: { missing: { $type: "color", $value: "#222222" } },
-          },
-        }),
-      )
-      const result = await censusTokens(project.config, { root: project.root })
-      const alias = result.diagnostics.find(
-        d => d.code === "unresolvable-alias",
-      )
+      writeResolvedTokens(project, {
+        "system/light": {
+          color: { missing: { $type: "color", $value: "#222222" } },
+        },
+      })
+      const result = await censusProject(project)
+      const alias = findUnresolvableAlias(result)
       expect(alias).toBeDefined()
       expect(alias.suggestions).toEqual(["system/light.color.missing"])
       expect(alias.message).toContain("did you mean")

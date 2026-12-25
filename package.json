@@ -1,8 +1,26 @@
 {
   "name": "design-delta",
-  "version": "0.31.0",
+  "version": "0.32.0",
   "type": "module",
   "description": "Deterministic design-delta engine: a component contract is the source of truth, and the engine reports where the code and the design tool disagree with it. Design tools are pluggable providers.",
+  "keywords": [
+    "design-system",
+    "design-systems",
+    "design-tokens",
+    "dtcg",
+    "component-contracts",
+    "design-drift",
+    "figma",
+    "react",
+    "cli",
+    "mcp"
+  ],
+  "homepage": "https://chrisgriffin.io/projects/design-delta",
+  "mcpName": "io.github.chrisgriffin/design-delta",
+  "author": {
+    "name": "Chris Griffin",
+    "url": "https://chrisgriffin.io"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -35,19 +53,24 @@
     "changelog": "conventional-changelog -n ./changelog-preset.config.mjs -i CHANGELOG.md -s",
     "changelog:first": "conventional-changelog -n ./changelog-preset.config.mjs -i CHANGELOG.md -s -r 0",
     "version:recommend": "conventional-recommended-bump -p conventionalcommits",
-    "contracts": "node src/cli/main.mjs contracts"
+    "contracts": "node src/cli/main.mjs contracts",
+    "release:sync-server-json": "node scripts/sync-server-json.mjs"
   },
   "dependencies": {
     "@clack/prompts": "^1.7.0",
-    "@terrazzo/parser": "2.5.0",
-    "@terrazzo/token-tools": "2.5.0",
+    "@terrazzo/parser": "2.11.0",
+    "@terrazzo/token-tools": "2.11.0",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1"
   },
   "peerDependencies": {
+    "playwright-core": ">=1.40.0",
     "typescript": ">=5.0.0 <7.0.0"
   },
   "peerDependenciesMeta": {
+    "playwright-core": {
+      "optional": true
+    },
     "typescript": {
       "optional": true
     }
@@ -59,8 +82,9 @@
     "conventional-recommended-bump": "^11.2.0",
     "eslint": "^9.39.5",
     "globals": "^17.14.0",
-    "jest": "^30.4.2",
+    "jest": "^30.5.2",
     "js-yaml": "^4.3.2",
+    "playwright-core": "^1.66.1",
     "prettier": "^3.8.3",
     "typescript": "^6.0.3"
   },

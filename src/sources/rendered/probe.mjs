@@ -1,0 +1,248 @@
+/**
+ * probe.mjs — the one function that runs inside the page (ADR-007): it
+ * changes each custom property above a component and reports which of the
+ * component's computed styles move.
+ *
+ * SELF-CONTAINED: `browser.mjs` sends this function's text to the page, so it
+ * may use nothing from this file but itself, and nothing from Node. It is one
+ * synchronous step, so the page cannot render or animate halfway through, and
+ * every inline style it sets is put back before it returns.
+ */
+
+/* global document -- the probe runs in the page */
+
+/**
+ * @param {Record<string, string>} selectors anatomy element name → CSS
+ *   selector; `root` is the component's outermost element. The first match of
+ *   each is read.
+ * @returns {{error: string} | {variables: string[], elements: Array<{name: string, styles: Array<{property: string, value: string, set: boolean, follows: string[]}>}>}}
+ *   `variables` are the custom properties the page gives the component.
+ *   `set` says the element's own rules decide the value, rather than the
+ *   browser's defaults or an ancestor. `follows` are the custom properties
+ *   that move it. A border side that draws nothing has no width or color here.
+ */
+export function probe(selectors) {
+  const sides = ["top", "right", "bottom", "left"]
+  const corners = ["top-left", "top-right", "bottom-right", "bottom-left"]
+  const inherited = [
+    "color",
+    "font-family",
+    "font-size",
+    "font-weight",
+    "line-height",
+  ]
+  const properties = [
+    "background-color",
+    ...inherited,
+    ...sides.map(side => `padding-${side}`),
+    ...sides.map(side => `margin-${side}`),
+    ...sides,
+    ...sides.map(side => `border-${side}-width`),
+    ...sides.map(side => `border-${side}-color`),
+    ...corners.map(corner => `border-${corner}-radius`),
+    "row-gap",
+    "column-gap",
+    "width",
+    "min-width",
+    "max-width",
+    "height",
+    "min-height",
+    "max-height",
+  ]
+  // Valid nowhere, so a style that uses it falls back to its reset state.
+  const invalid = "?"
+  // Improbable values, tried in turn: the token's own value with its numbers
+  // changed, which any grammar that took the token takes too, then one of
+  // each kind a style can hold.
+  const improbable = value => [
+    value
+      .replace(/#[0-9a-f]{3,8}\b/gi, "rgb(1, 2, 3)")
+      .replace(/\d*\.?\d+/g, number => String(number * 0.37 + 0.013)),
+    "rgb(1, 2, 3)",
+    "1237px",
+    "0.37",
+    "137",
+    "design-delta-probe",
+    // A whole `font`, so a token that holds one moves its family too.
+    "137 1237px design-delta-probe",
+  ]
+
+  // The computed value as specified, never the laid-out one: an `auto` height
+  // must not appear to follow the padding inside it.
+  const read = (element, property) =>
+    String(element.computedStyleMap().get(property))
+
+  const targets = []
+  for (const name of Object.keys(selectors)) {
+    const selector = selectors[name]
+    let element
+    try {
+      element = document.querySelector(selector)
+    } catch {
+      return { error: `"${selector}" (${name}) is not a valid CSS selector` }
+    }
+    if (!element)
+      return { error: `no element matches "${selector}" (${name}) on the page` }
+    targets.push({ name, element })
+  }
+
+  const root = targets.find(target => target.name === "root").element
+  const above = element => {
+    const chain = []
+    for (let up = element.parentElement; up; up = up.parentElement)
+      chain.push(up)
+    return chain
+  }
+  const chains = targets.map(({ element }) => above(element))
+  // Where a token is changed: around the component, never on it, so a
+  // component that sets a token to its own literal reads as fixed.
+  const hosts = [...new Set(chains.flat())].filter(host => !root.contains(host))
+  if (hosts.length === 0)
+    return { error: `"${selectors.root}" (root) is the whole page` }
+
+  const touched = new Set([...chains.flat(), ...targets.map(t => t.element)])
+  const before = new Map(
+    [...touched].map(element => [
+      element,
+      element.hasAttribute("style") ? element.style.cssText : null,
+    ]),
+  )
+  const setAll = (names, value) => {
+    for (const host of hosts)
+      for (const name of names) host.style.setProperty(name, value, "important")
+  }
+
+  try {
+    for (const element of touched)
+      for (const name of ["transition", "animation"])
+        element.style.setProperty(name, "none", "important")
+
+    // The custom properties the component is given, with their values.
+    const held = new Map(
+      hosts
+        .filter(host => targets.some(t => t.element.parentElement === host))
+        .flatMap(host => [...host.computedStyleMap()])
+        .filter(([name]) => name.startsWith("--"))
+        .map(([name, values]) => [name, String(values[0])]),
+    )
+    const variables = [...held.keys()].sort()
+    // What each host already declares inline, so one variable can be put back
+    // without disturbing the others.
+    const inline = new Map(
+      hosts.map(host => [
+        host,
+        new Map(
+          variables.map(name => [
+            name,
+            [
+              host.style.getPropertyValue(name),
+              host.style.getPropertyPriority(name),
+            ],
+          ]),
+        ),
+      ]),
+    )
+    const putBack = names => {
+      for (const host of hosts)
+        for (const name of names) {
+          const [value, priority] = inline.get(host).get(name)
+          if (value) host.style.setProperty(name, value, priority)
+          else host.style.removeProperty(name)
+        }
+    }
+
+    const styles = targets.map(({ element }) => {
+      const parent = element.parentElement
+      // A reset can leave `border: 0 solid gray` on every element, so a style
+      // alone does not draw a border, and neither does a width.
+      const undrawn = sides
+        .filter(
+          side =>
+            ["none", "hidden"].includes(
+              read(element, `border-${side}-style`),
+            ) || parseFloat(read(element, `border-${side}-width`)) === 0,
+        )
+        .flatMap(side => [`border-${side}-width`, `border-${side}-color`])
+      const now = properties
+        .filter(property => !undrawn.includes(property))
+        .map(property => ({
+          property,
+          value: read(element, property),
+          parentValue: inherited.includes(property) && read(parent, property),
+        }))
+      // `all` replaces every inline style, so they are put back from text.
+      const inlined = element.style.cssText
+      element.style.setProperty("all", "revert", "important")
+      const set = now.map(
+        ({ property, value, parentValue }) =>
+          value !== parentValue && value !== read(element, property),
+      )
+      element.style.cssText = inlined
+      return now.map(({ property, value }, i) => ({
+        property,
+        value,
+        set: set[i],
+        follows: [],
+      }))
+    })
+
+    // Everything at once first: a style that never changes then follows
+    // nothing, and only the others are asked about one variable at a time.
+    const changed = new Set()
+    const noteChanges = () =>
+      targets.forEach(({ element }, i) => {
+        for (const style of styles[i])
+          if (read(element, style.property) !== style.value) changed.add(style)
+      })
+    setAll(variables, invalid)
+    noteChanges()
+    for (let i = 0; i < improbable("").length; i += 1) {
+      for (const name of variables)
+        setAll([name], improbable(held.get(name))[i])
+      noteChanges()
+    }
+    putBack(variables)
+    const candidates = targets.flatMap(({ element }, i) =>
+      styles[i]
+        .filter(style => changed.has(style))
+        .map(style => ({ element, style })),
+    )
+
+    for (const name of variables) {
+      setAll([name], invalid)
+      // One unusable part voids a whole shorthand: in `1px solid var(--c)` the
+      // width resets with the color. A style that only ever resets does not
+      // follow the variable.
+      const reset = new Map(
+        candidates.map(({ element, style }) => [
+          style,
+          read(element, style.property),
+        ]),
+      )
+      let waiting = candidates
+      for (const tried of improbable(held.get(name))) {
+        setAll([name], tried)
+        waiting = waiting.filter(({ element, style }) => {
+          const reading = read(element, style.property)
+          if (reading === style.value || reading === reset.get(style))
+            return true
+          style.follows.push(name)
+          return false
+        })
+      }
+      putBack([name])
+    }
+
+    return {
+      variables,
+      elements: targets.map(({ name }, i) => ({
+        name,
+        styles: styles[i],
+      })),
+    }
+  } finally {
+    for (const [element, style] of before)
+      if (style === null) element.removeAttribute("style")
+      else element.style.cssText = style
+  }
+}

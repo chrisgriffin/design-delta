@@ -9,11 +9,9 @@
  * props AND no component; `jsx.mjs` reported no component, leaving anatomy
  * blind to it. It then vanished from the contract worklist too (issue #132).
  *
- * The two readers stay deliberately parallel — they want different things from
- * the node they find (a props parameter vs. a returned element tree, see
- * `extract.mjs`'s `findComponentPropsParam`) — but WHICH CALLS ARE WRAPPERS is
- * one fact, and two copies of it would drift the first time a third wrapper is
- * added. That is all this module holds.
+ * Both readers now find the component through one finder (`find.mjs`, issue
+ * #131); WHICH CALLS ARE WRAPPERS is this module's one fact, kept apart so a
+ * third wrapper is added in one place.
  *
  * THE INDEX IS THE DANGEROUS PART. `forwardRef<TRef, TProps>` puts the props
  * type SECOND, because the ref type comes first; `memo<TProps>` puts it FIRST.
@@ -35,19 +33,38 @@ const PROPS_TYPE_INDEX = new Map([
 ])
 
 /**
- * Unwrap `forwardRef(fn)` / `memo(fn)` and their `React.`-qualified forms.
+ * Recognize one wrapper call around a component: `forwardRef(x)` /
+ * `memo(x)` and their `React.`-qualified forms, plus `Object.assign(Root,
+ * {...})`, the compound-component idiom, which returns its first argument
+ * with sub-components attached and so IS that component.
+ *
+ * Returns the WRAPPED EXPRESSION, never a function: the argument may be an
+ * inline function, an identifier naming one declared elsewhere in the file
+ * (`forwardRef(Inner)`, `export default memo(Chip)`), or another wrapper
+ * (`memo(forwardRef(...))`). Following it back is `find.mjs`'s job, the one
+ * finder both readers share (issue #131).
  *
  * @param {object} ts the TypeScript module
- * @param {object} node the declaration's initializer
- * @returns {{fn: object, propsTypeNode: object|null}|null} the wrapped
- *   function plus the props type node the wrapper's type arguments name
- *   (null when the wrapper carries no type arguments — the inner parameter may
- *   still be annotated), or null when this is not a recognized wrapper call
+ * @param {object} node an expression
+ * @returns {{inner: object, propsTypeNode: object|null}|null} the wrapped
+ *   expression plus the props type node the wrapper's type arguments name
+ *   (null when it carries none, or for `Object.assign`, which has no props
+ *   type of its own), or null when this is not a recognized wrapper call
  */
 export function unwrapHoc(ts, node) {
   if (!node || !ts.isCallExpression(node)) return null
+  const inner = node.arguments?.[0]
+  if (!inner) return null
 
   const callee = node.expression
+  if (
+    ts.isPropertyAccessExpression(callee) &&
+    ts.isIdentifier(callee.expression) &&
+    callee.expression.text === "Object" &&
+    callee.name.text === "assign"
+  )
+    return { inner, propsTypeNode: null }
+
   const name = ts.isIdentifier(callee)
     ? callee.text
     : ts.isPropertyAccessExpression(callee)
@@ -55,12 +72,8 @@ export function unwrapHoc(ts, node) {
       : undefined
   if (!PROPS_TYPE_INDEX.has(name)) return null
 
-  const inner = node.arguments?.[0]
-  if (!inner || !(ts.isArrowFunction(inner) || ts.isFunctionExpression(inner)))
-    return null
-
   return {
-    fn: inner,
+    inner,
     propsTypeNode: node.typeArguments?.[PROPS_TYPE_INDEX.get(name)] || null,
   }
 }

@@ -20,10 +20,15 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { runMap } from "../src/cli/commands/map.mjs"
+import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
 import {
-  createSyntheticProject,
-  SYNTHETIC_PATHS,
-} from "./helpers/synthetic-project.mjs"
+  runCommand,
+  withSyntheticProject as withProject,
+} from "./helpers/cli-capture.mjs"
+
+const runCapture = (argv, opts) => runCommand(runMap, argv, opts)
+const withSyntheticProject = fn =>
+  withProject(fn, { components: customComponents() })
 
 function customComponents() {
   const dir = SYNTHETIC_PATHS.componentsDir
@@ -99,34 +104,6 @@ export function Badge({ label }: BadgeProps) {
 `,
     },
   ]
-}
-
-function fakeStream() {
-  const writes = []
-  return { stream: { write: chunk => writes.push(chunk) }, writes }
-}
-
-async function runCapture(cmdArgv, { config } = {}) {
-  const { stream: stdout, writes: stdoutWrites } = fakeStream()
-  const { stream: stderr, writes: stderrWrites } = fakeStream()
-  const code = await runMap(cmdArgv, {
-    globalOpts: { config },
-    io: { stdout, stderr },
-    bus: undefined,
-  })
-  return { code, stdout: stdoutWrites.join(""), stderr: stderrWrites.join("") }
-}
-
-async function withSyntheticProject(fn) {
-  const project = createSyntheticProject({ components: customComponents() })
-  const originalCwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn(project)
-  } finally {
-    process.chdir(originalCwd)
-    project.cleanup()
-  }
 }
 
 describe("design-delta map", () => {

@@ -140,13 +140,22 @@
 import {
   compareEntities,
   makeFinding,
+  sortById,
   sortFindings,
 } from "../core/findings.mjs"
-import { createRegistry, resolveRuleConfig } from "../core/rules.mjs"
+import {
+  createEmitter,
+  createRegistry,
+  resolveRuleConfig,
+} from "../core/rules.mjs"
 import { resolveConfig } from "../core/config.mjs"
 import { DESIGN_MECHANISM_TYPES } from "../core/mechanisms.mjs"
 import { contractApiView } from "../spec/contracts.mjs"
 import { hashJson } from "../core/state.mjs"
+
+// The `data` fields that name the part of a finding's entity it is about,
+// so an exemption can cover that part alone (issue #137).
+const SUBJECT_KEYS = ["prop"]
 
 // ---------------------------------------------------------------------------
 // The rule registry for this module (ADR-001 D5's "one registry" — each
@@ -809,21 +818,11 @@ export function runComponentsCheck(
       )
     : null
 
-  function emit(ruleId, { side, entity, message, data }) {
-    const { severity } = resolveRuleConfig(ruleId, rulesConfig, registry)
-    if (severity === "off") return
-    findings.push(
-      makeFinding({
-        ruleId,
-        severity,
-        surface: registry.get(ruleId).surface,
-        side,
-        entity,
-        message,
-        ...(data ? { data } : {}),
-      }),
-    )
-  }
+  const emit = createEmitter(findings, {
+    rulesConfig,
+    registry,
+    subjectKeys: SUBJECT_KEYS,
+  })
 
   const componentsByFile = new Map()
   for (const component of codeCensus?.components || [])
@@ -840,9 +839,7 @@ export function runComponentsCheck(
     : null
   const matchedDesignKeys = new Set()
 
-  const contractList = [...(contracts || [])].sort((a, b) =>
-    compareEntities(a.id, b.id),
-  )
+  const contractList = sortById(contracts)
 
   // The component file is confirmed to exist either way (a matched component
   // or a confirmed-but-unreadable-props one) — usage is independent of
@@ -975,6 +972,11 @@ export function runComponentsCheck(
       }
 
       if (!codeProp) {
+        // Some arm of the component's props type could not be read (a
+        // third-party type, an unresolvable import), so the prop may be
+        // declared there. Absence is not evidence, and reporting it would turn
+        // "we could not look" into an error (issue #131).
+        if (component.partialProps) continue
         emit("components/prop-missing", {
           side: "code",
           entity: id,

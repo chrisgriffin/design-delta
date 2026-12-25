@@ -81,7 +81,9 @@
  *     applies to box-grammar properties, ported to children); and code
  *     renders ZERO structural children at all while the contract declares
  *     some (every declared child is then unambiguously absent outright —
- *     `anatomy/node-missing` fires for each, still honoring `presentIf`).
+ *     `anatomy/node-missing` fires for each, still honoring `presentIf` —
+ *     unless an expression child sits there, which may render an element
+ *     the census cannot see, so absence is unproven and stays silent).
  *     Only when BOTH counts are non-zero and DIFFERENT — the genuinely
  *     ambiguous case, a `presentIf` sibling rendering being the common cause
  *     but not the only one — does this module stay SILENT for that node's
@@ -206,15 +208,15 @@
  * check already follows.
  */
 
-import {
-  compareEntities,
-  makeFinding,
-  sortFindings,
-} from "../core/findings.mjs"
+import { compareEntities, sortById, sortFindings } from "../core/findings.mjs"
 import { isContentNode, isStructuralNode } from "../core/census.mjs"
-import { createRegistry, resolveRuleConfig } from "../core/rules.mjs"
+import { createEmitter, createRegistry } from "../core/rules.mjs"
 import { compareStrings } from "../core/text.mjs"
 import { resolveConfig } from "../core/config.mjs"
+
+// The `data` fields that name the part of a finding's entity it is about,
+// so an exemption can cover that part alone (issue #137).
+const SUBJECT_KEYS = ["element", "attribute"]
 
 // ---------------------------------------------------------------------------
 // The rule registry for this module.
@@ -533,6 +535,14 @@ function compareNode(anatomy, elementName, codeNode, ctx) {
     // since there is nothing to align against. Recursing with `undefined`
     // reuses the same presentIf-skip the direct-absence branch above already
     // applies.
+    //
+    // EXCEPT under an expression child (issue #132). `{icon}` or
+    // `{renderError()}` may well render an element — a prop holding one, a
+    // helper returning one — and the census cannot see which, so it records
+    // content, not a position. Absence is then unproven, and unproven is never
+    // reported as missing. Literal text cannot render an element, so it keeps
+    // the finding.
+    if (contentChildrenOf(codeNode).some(child => child.kind !== "text")) return
     for (const childName of declaredChildren) {
       compareNode(anatomy, childName, undefined, ctx)
     }
@@ -667,7 +677,7 @@ function shapeContext(ctx, shape) {
   return {
     id: ctx.id,
     emit(ruleId, finding) {
-      const data = { ...(finding.data || {}) }
+      const data = { ...finding.data }
       if (shape.name !== null) data.variant = shape.name
       ctx.emit(ruleId, {
         ...finding,
@@ -719,27 +729,6 @@ function compareShapes(shapes, branches, ctx) {
 // The checkers.
 // ---------------------------------------------------------------------------
 
-// One `emit` for both sides — `side` is a FIELD of a finding, never part of a
-// rule id (ADR-001 D5), so the two checkers below differ in what they compare
-// and in nothing else about how a finding is raised.
-function createEmitter(findings, rulesConfig, side) {
-  return function emit(ruleId, { entity, message, data }) {
-    const { severity } = resolveRuleConfig(ruleId, rulesConfig, registry)
-    if (severity === "off") return
-    findings.push(
-      makeFinding({
-        ruleId,
-        severity,
-        surface: registry.get(ruleId).surface,
-        side,
-        entity,
-        message,
-        ...(data ? { data } : {}),
-      }),
-    )
-  }
-}
-
 /**
  * Compare every loaded contract's `anatomy` against its own structural census and
  * emit D5 findings. Pure — never reads fs/network, never mutates its
@@ -759,7 +748,12 @@ function createEmitter(findings, rulesConfig, side) {
 export function runAnatomyCheck(contracts, treeCensus, config = {}) {
   const { rules: rulesConfig } = resolveConfig(config)
   const findings = []
-  const emit = createEmitter(findings, rulesConfig, "code")
+  const emit = createEmitter(findings, {
+    rulesConfig,
+    registry,
+    subjectKeys: SUBJECT_KEYS,
+    side: "code",
+  })
 
   const componentsByFile = new Map(
     (treeCensus?.components || []).map(component => [
@@ -768,9 +762,7 @@ export function runAnatomyCheck(contracts, treeCensus, config = {}) {
     ]),
   )
 
-  const sortedContracts = [...(contracts || [])].sort((a, b) =>
-    compareEntities(a.id, b.id),
-  )
+  const sortedContracts = sortById(contracts)
 
   for (const { id, contract } of sortedContracts) {
     const codePath = contract?.sources?.code?.path
@@ -878,8 +870,9 @@ function locateLayer(siblings, wanted, claimed) {
 }
 
 function compareDesignNode(anatomy, elementName, layerNode, ctx) {
+  // Always a declared node: the caller checks `root`, and every child is
+  // looked up (and skipped when absent) before it is recursed into.
   const declNode = anatomy[elementName]
-  if (!declNode) return // a child name with no matching anatomy entry — malformed contract, stay defensive
 
   // The design side's answer to the code side's `element` check: `type` is
   // the one field both a contract node and a normalized layer carry, and it
@@ -1002,15 +995,18 @@ function unitRootOf(entry) {
 export function runDesignAnatomyCheck(contracts, designCensus, config = {}) {
   const { rules: rulesConfig } = resolveConfig(config)
   const findings = []
-  const emit = createEmitter(findings, rulesConfig, "design")
+  const emit = createEmitter(findings, {
+    rulesConfig,
+    registry,
+    subjectKeys: SUBJECT_KEYS,
+    side: "design",
+  })
 
   const entriesByKey = new Map(
     (designCensus?.entries || []).map(entry => [entry.matchKey, entry]),
   )
 
-  const sortedContracts = [...(contracts || [])].sort((a, b) =>
-    compareEntities(a.id, b.id),
-  )
+  const sortedContracts = sortById(contracts)
 
   for (const { id, contract, designMatchKey } of sortedContracts) {
     if (!designMatchKey) continue // no design address — `coverage/*` already says so

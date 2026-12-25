@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.chrisgriffin/design-delta",
+  "title": "design-delta",
+  "description": "Read-only design-system contracts, tokens and drift findings for a coding agent.",
+  "repository": {
+    "url": "https://github.com/chrisgriffin/design-delta",
+    "source": "github"
+  },
+  "version": "0.32.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "design-delta",
+      "version": "0.32.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}

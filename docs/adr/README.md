@@ -24,3 +24,4 @@ the code at 0.26.0 already implements, and is restored here from that history.
 | [ADR-004](./ADR-004-unified-rule-system.md)        | 2026-07-28 | proposed | A unified configurable rule system                                                    |
 | [ADR-005](./ADR-005-primitive-binding-is-drift.md) | 2026-10-26 | accepted | A component binding a primitive where its contract declares a semantic token is drift |
 | [ADR-006](./ADR-006-default-token-tiers.md)        | 2026-12-03 | accepted | Token tiers have defaults, and an unused component token is an error                  |
+| [ADR-007](./ADR-007-rendered-styles.md)            | 2026-12-24 | accepted | Styles are also checked in the rendered page                                          |

@@ -10,27 +10,30 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { runSnapshot } from "../src/cli/commands/snapshot.mjs"
-import { validateState } from "../src/core/state.mjs"
+import { componentTitles } from "../src/cli/component-titles.mjs"
+import {
+  buildEntityStates,
+  runSnapshot,
+} from "../src/cli/commands/snapshot.mjs"
+import { hashJson, validateState } from "../src/core/state.mjs"
+import { extractComponents } from "../src/sources/react/extract.mjs"
 import {
   createSyntheticProject,
   SYNTHETIC_PATHS,
 } from "./helpers/synthetic-project.mjs"
+import {
+  runCommand,
+  withSyntheticProject as withProject,
+} from "./helpers/cli-capture.mjs"
+import { contractedButton } from "./helpers/button-component.mjs"
+
+const runCapture = (argv, opts) => runCommand(runSnapshot, argv, opts)
+const withSyntheticProject = (fn, overrides = {}) =>
+  withProject(fn, { components: customComponents(), ...overrides })
 
 function customComponents() {
-  const dir = `${SYNTHETIC_PATHS.componentsDir}/button`
   return [
-    {
-      name: "button",
-      dir: "button",
-      tsx: "export type ButtonProps = { label: string }\nexport function Button({ label }: ButtonProps) { return null }\n",
-      contract: {
-        id: "button",
-        title: "Button",
-        sources: { code: { path: `${dir}/button.tsx` } },
-        props: { label: { type: "string", required: true } },
-      },
-    },
+    contractedButton(),
     {
       name: "orphan",
       dir: "orphan",
@@ -43,37 +46,6 @@ function customComponents() {
       },
     },
   ]
-}
-
-function fakeStream() {
-  const writes = []
-  return { stream: { write: chunk => writes.push(chunk) }, writes }
-}
-
-async function runCapture(cmdArgv, { config } = {}) {
-  const { stream: stdout, writes: stdoutWrites } = fakeStream()
-  const { stream: stderr, writes: stderrWrites } = fakeStream()
-  const code = await runSnapshot(cmdArgv, {
-    globalOpts: { config },
-    io: { stdout, stderr },
-    bus: undefined,
-  })
-  return { code, stdout: stdoutWrites.join(""), stderr: stderrWrites.join("") }
-}
-
-async function withSyntheticProject(fn, overrides = {}) {
-  const project = createSyntheticProject({
-    components: customComponents(),
-    ...overrides,
-  })
-  const originalCwd = process.cwd()
-  process.chdir(project.root)
-  try {
-    return await fn(project)
-  } finally {
-    process.chdir(originalCwd)
-    project.cleanup()
-  }
 }
 
 function readState(project) {
@@ -218,4 +190,43 @@ describe("design-delta snapshot", () => {
       expect(existsSync(stateAbs)).toBe(true)
     })
   })
+})
+
+// Issue #131: `snapshot` records the hash `components/intent-stale` later
+// recomputes from `audit`'s census, so the two must read the SAME component
+// from a file — through one rule, `componentTitles`.
+describe("snapshot and audit read one component per file", () => {
+  const root = join(process.cwd(), "__tests__", "fixtures", "shapes")
+  const contract = (id, title) => ({
+    id,
+    contract: { id, title, sources: { code: { path: "card.tsx" } } },
+  })
+
+  function auditHashes(contracts) {
+    const census = extractComponents([join(root, "card.tsx")], {
+      root,
+      titles: componentTitles(contracts),
+    })
+    return census.components.map(component => hashJson(component.props))
+  }
+
+  it.each([
+    ["one contract", [contract("card-header", "CardHeader")]],
+    [
+      "two contracts naming the same file",
+      [contract("card", "Card"), contract("card-header", "CardHeader")],
+    ],
+  ])(
+    "%s: every recorded codeHash is the hash audit computes",
+    (_, contracts) => {
+      const { entities, skipped } = buildEntityStates(contracts, {
+        root,
+        config: {},
+      })
+      expect(skipped).toEqual([])
+      const [auditHash] = auditHashes(contracts)
+      for (const { id } of contracts)
+        expect(entities[`component:${id}`].codeHash).toBe(auditHash)
+    },
+  )
 })

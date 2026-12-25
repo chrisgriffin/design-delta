@@ -48,7 +48,7 @@ describe("claude-mention.yml — trigger stub", () => {
 
   it("calls the public reusable workflow with the target and secrets by name", () => {
     expect(SOURCE).toContain(
-      "uses: chrisgriffin/workflows/.github/workflows/_reusable-claude-mention.yml@v1",
+      "uses: chrisgriffin/workflows/.github/workflows/_reusable-claude-mention.yml@develop",
     )
     expect(SOURCE).toContain("target: design-delta")
     expect(SOURCE).toMatch(SECRETS_BY_NAME)
@@ -72,7 +72,7 @@ describe("sync-main-to-develop.yml — trigger stub", () => {
 
   it("calls the public reusable workflow with secrets by name", () => {
     expect(SOURCE).toContain(
-      "uses: chrisgriffin/workflows/.github/workflows/_reusable-sync-main-to-develop.yml@v1",
+      "uses: chrisgriffin/workflows/.github/workflows/_reusable-sync-main-to-develop.yml@develop",
     )
     expect(SOURCE).toMatch(SECRETS_BY_NAME)
   })
@@ -93,7 +93,7 @@ describe("release-pr.yml — trigger stub", () => {
     const text = workflowText("release-pr")
     expect(text).toContain("- develop")
     expect(text).toContain(
-      "uses: chrisgriffin/workflows/.github/workflows/_reusable-release-pr.yml@v1",
+      "uses: chrisgriffin/workflows/.github/workflows/_reusable-release-pr.yml@develop",
     )
     expect(text).toMatch(SECRETS_BY_NAME)
   })
@@ -133,9 +133,19 @@ describe("create-github-release.yml — trigger stub", () => {
     expect(text).not.toContain("startsWith(github.event.pull_request.head.ref")
   })
 
+  it("#183 takes workflow_dispatch, and lets a dispatch reach the called workflow", () => {
+    // A run by hand from main is the publish retry: the called workflow's
+    // `republish` job publishes main's version, skipping one already on the
+    // registry. A stub `if:` that only passes a merged PR skips the call.
+    expect(text).toMatch(/^ {2}workflow_dispatch:$/m)
+    expect(text).toMatch(
+      /^ {4}if: github\.event_name == 'workflow_dispatch' \|\| github\.event\.pull_request\.merged == true$/m,
+    )
+  })
+
   it("calls the public reusable workflow with secrets by name", () => {
     expect(text).toContain(
-      "uses: chrisgriffin/workflows/.github/workflows/_reusable-create-github-release.yml@v1",
+      "uses: chrisgriffin/workflows/.github/workflows/_reusable-create-github-release.yml@develop",
     )
     expect(text).toMatch(SECRETS_BY_NAME)
   })
@@ -153,59 +163,5 @@ describe("create-github-release.yml — trigger stub", () => {
 describe("evaluator-autofix.yml — removed", () => {
   it("does not exist", () => {
     expect(existsSync(join(WORKFLOWS, "evaluator-autofix.yml"))).toBe(false)
-  })
-})
-
-// evaluator-gate.yml — the PR review loop's one dispatcher. It reads the loop's recorded state from
-// the PR's comments and sets the required `Evaluator` status itself; there is
-// no separate CI-completion or review-submitted trigger any more.
-describe("evaluator-gate.yml — trigger stub", () => {
-  const text = workflowText("evaluator-gate")
-
-  it("is named `Evaluator`, the required status name", () => {
-    expect(text).toMatch(/^name: Evaluator$/m)
-  })
-
-  it("calls the public reusable workflow with secrets by name", () => {
-    expect(text).toContain(
-      "uses: chrisgriffin/workflows/.github/workflows/_reusable-evaluator-gate.yml@v1",
-    )
-    expect(text).toMatch(SECRETS_BY_NAME)
-  })
-
-  it("fires only on pull_request and issue_comment — no workflow_run, no pull_request_review", () => {
-    // The old CI-completion and review-submitted triggers moved into the
-    // dispatcher's own recorded state; a called workflow reacts to comment
-    // edits now, not to a separate CI run finishing.
-    expect(text).toMatch(
-      /^ {2}pull_request:\n {4}types: \[opened, reopened, ready_for_review, converted_to_draft, synchronize\]$/m,
-    )
-    expect(text).toMatch(
-      /^ {2}issue_comment:\n {4}types: \[created, edited\]$/m,
-    )
-    expect(text).not.toContain("workflow_run")
-    expect(text).not.toContain("pull_request_review:")
-  })
-
-  it("job is named `evaluator`, so the check-run reads `evaluator / gate`", () => {
-    expect(text).toMatch(/^ {2}evaluator:$/m)
-  })
-
-  it("grants exactly the four scopes the called workflow declares", () => {
-    // A callee asking above the caller's ceiling fails the call outright.
-    expect(text).toMatch(
-      /^permissions:\n {2}contents: read\n {2}issues: write\n {2}pull-requests: write\n {2}statuses: write$/m,
-    )
-  })
-
-  // Who may post a verdict is policy, not per-repo config, so the guard
-  // lives in the called workflow.
-  it("carries no logic — the guard lives in the called workflow", () => {
-    expect(text).not.toMatch(/^\s*if:/m)
-    expect(text).not.toContain("github.event.comment.user.login")
-  })
-
-  it("re-runs on an EDITED comment — that is how the loop reports", () => {
-    expect(text).toMatch(/issue_comment:\n\s+types: \[created, edited\]/)
   })
 })

@@ -34,6 +34,8 @@ import {
   runDock,
 } from "../src/cli/commands/dock.mjs"
 
+import { captureIo } from "./helpers/cli-capture.mjs"
+
 let root
 
 beforeEach(() => {
@@ -44,21 +46,8 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-function fakeIo() {
-  const out = []
-  const err = []
-  return {
-    io: {
-      stdout: { write: chunk => out.push(chunk) },
-      stderr: { write: chunk => err.push(chunk) },
-    },
-    out: () => out.join(""),
-    err: () => err.join(""),
-  }
-}
-
 function ctx(overrides = {}) {
-  const { io } = fakeIo()
+  const { io } = captureIo()
   return { globalOpts: {}, io, root, ...overrides }
 }
 
@@ -276,14 +265,13 @@ describe("generated template validity", () => {
     expect(hook).not.toContain(".claude/hooks/design-delta-verify.mjs")
   })
 
-  it("the hook's failure message reports no finding count", () => {
+  it("the hook names gating findings and never reads findings.total (#148)", () => {
     // `verify --json`'s `findings.total` counts every severity, not just the
-    // gating ones, and contract diagnostics fail a run with no findings —
-    // so the hook names the gate it failed and never a number.
+    // gating ones, so the hook reads the gating list and names each entry.
     const hook = renderHookTemplate()
-    expect(hook).toContain('did not pass its "${report.failOn}" gate')
-    expect(hook).not.toContain("report.findings")
-    expect(hook).not.toMatch(/finding\(s\)/)
+    expect(hook).toContain("report.findings.gating")
+    expect(hook).not.toContain("findings.total")
+    expect(hook).not.toContain("report.failOn")
   })
 
   it("the skill declares valid frontmatter with a name and description", () => {
@@ -505,7 +493,7 @@ describe("the linked stub's generated-by guard", () => {
 
   it("the human output marks a skip and says why", () => {
     writeExistingStub("Our own house rules.\n")
-    const { io, out } = fakeIo()
+    const { io, stdout: out } = captureIo()
     expect(runDock([], { globalOpts: {}, io, root })).toBe(0)
     expect(out()).toContain(`SKIP   ${STUB_PATH}`)
     expect(out()).toContain("left untouched")
@@ -818,7 +806,7 @@ describe("#73 a packaged skill's description, however it is written", () => {
       "design-delta-docs":
         "---\nname: design-delta-docs\n---\n\ndescription: not this\n",
     })
-    const { io, err } = fakeIo()
+    const { io, stderr: err } = captureIo()
     expect(runDock([], ctx({ io, packageRoot: pkg }))).toBe(1)
     expect(err()).toContain("skills/design-delta-docs/SKILL.md")
   })
@@ -827,12 +815,58 @@ describe("#73 a packaged skill's description, however it is written", () => {
     writePackage({
       "design-delta-adopt": "---\nname: design-delta-adopt\n---\n\n# adopt\n",
     })
-    const { io, err } = fakeIo()
+    const { io, stderr: err } = captureIo()
     const code = runDock([], ctx({ io, packageRoot: pkg }))
     expect(code).toBe(1)
     expect(err()).toContain("skills/design-delta-adopt/SKILL.md")
     expect(err()).toContain("description")
     expect(err()).not.toContain("TypeError")
     expect(existsSync(join(root, ".claude"))).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// #160 every Markdown file dock writes keeps each paragraph on one line, so a
+// freshly docked file passes `prettier --check` under `proseWrap: "never"`.
+// ---------------------------------------------------------------------------
+
+/**
+ * The prose paragraphs of a Markdown file broken across lines: a run of
+ * non-blank lines, past the frontmatter, that is not an indented code block,
+ * a fence or a heading.
+ */
+function brokenParagraphs(text) {
+  const body = text.replace(/^---\n[\s\S]*?\n---\n/, "")
+  return body
+    .split(/\n\s*\n/)
+    .map(block => block.replace(/^\n+|\n+$/g, ""))
+    .filter(block => block && !/^( {4}|\t|```|#)/.test(block))
+    .filter(block => block.includes("\n"))
+}
+
+describe("#160 dock's Markdown templates write each paragraph on one line", () => {
+  it("the helper flags a paragraph broken across lines and passes code blocks", () => {
+    expect(brokenParagraphs("one\ntwo\n")).toEqual(["one\ntwo"])
+    expect(
+      brokenParagraphs(
+        "---\na: b\nc: d\n---\n\n# T\n\none line\n\n    x\n    y\n",
+      ),
+    ).toEqual([])
+  })
+
+  it("every .md file dock writes has no paragraph broken across lines", () => {
+    const { io, stdout: out } = captureIo()
+    expect(runDock(["--json"], ctx({ io }))).toBe(0)
+    const written = JSON.parse(out())
+      .files.map(file => file.path)
+      .filter(path => path.endsWith(".md"))
+    expect(written.length).toBe(LINKED_SKILLS.length + 2)
+    for (const path of written) {
+      const text = readFileSync(join(root, path), "utf8")
+      expect({ path, broken: brokenParagraphs(text) }).toEqual({
+        path,
+        broken: [],
+      })
+    }
   })
 })

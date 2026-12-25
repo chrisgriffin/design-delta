@@ -103,3 +103,22 @@ export function parseFlags(argv, spec = {}) {
   if (spec.positional) opts.positional = positional
   return { opts, errors }
 }
+
+/**
+ * parseCommandFlags(name, argv, spec, stderr) — `parseFlags` plus the one way
+ * every subcommand reports a bad argv: each error on its own stderr line,
+ * prefixed `design-delta <name>:`. Returns the parsed `opts`, or `null` when
+ * anything did not parse, in which case the caller returns exit code 1
+ * before doing any work.
+ *
+ * @param {string} name the subcommand, as typed
+ * @param {string[]} argv
+ * @param {object} spec as `parseFlags` takes it
+ * @param {{write: Function}} stderr
+ * @returns {object|null}
+ */
+export function parseCommandFlags(name, argv, spec, stderr) {
+  const { opts, errors } = parseFlags(argv, spec)
+  for (const error of errors) stderr.write(`design-delta ${name}: ${error}\n`)
+  return errors.length > 0 ? null : opts
+}

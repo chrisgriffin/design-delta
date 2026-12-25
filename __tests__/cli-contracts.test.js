@@ -20,7 +20,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { run } from "../src/cli/main.mjs"
+import { runMainSync as runCapture } from "./helpers/cli-capture.mjs"
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = process.cwd()
@@ -32,18 +32,6 @@ const FIXTURES = join(TEST_DIR, "fixtures", "contracts")
 // asserted output would make the expectation machine-specific.
 const VALID_DIR = relative(REPO_ROOT, join(FIXTURES, "valid"))
 const INVALID_DIR = relative(REPO_ROOT, join(FIXTURES, "invalid"))
-
-function fakeStream() {
-  const writes = []
-  return { stream: { write: chunk => writes.push(chunk) }, writes }
-}
-
-function runCapture(argv) {
-  const { stream: stdout, writes: stdoutWrites } = fakeStream()
-  const { stream: stderr, writes: stderrWrites } = fakeStream()
-  const code = run(argv, { stdout, stderr })
-  return { code, stdout: stdoutWrites.join(""), stderr: stderrWrites.join("") }
-}
 
 // ---------------------------------------------------------------------------
 // Exit codes

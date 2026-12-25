@@ -365,6 +365,27 @@ describe("censusCssVars — emitted declarations", () => {
 // The census and the rule together: a mode value resolved through its alias.
 // ---------------------------------------------------------------------------
 
+/**
+ * Write `--acme-<name>` as `dark` under `:root` and `light` under the light
+ * theme into `<root>/theme/tokens.css`, then return this rule's findings.
+ */
+async function modeFindings(root, config, name, [dark, light]) {
+  writeFileSync(
+    join(root, "theme", "tokens.css"),
+    [
+      `:root { --acme-${name}: ${dark}; }`,
+      `[data-theme="light"] { --acme-${name}: ${light}; }`,
+      "",
+    ].join("\n"),
+  )
+  const tokenCensus = await censusTokens(config, { root })
+  return runTokensCheck(
+    tokenCensus,
+    censusCssVars(config, { root }),
+    config,
+  ).filter(f => f.ruleId === RULE)
+}
+
 describe(`${RULE} — $extensions.mode values (#642)`, () => {
   let root
   beforeEach(() => {
@@ -408,22 +429,8 @@ describe(`${RULE} — $extensions.mode values (#642)`, () => {
     },
   }
 
-  async function findings(lightValue) {
-    writeFileSync(
-      join(root, "theme", "tokens.css"),
-      [
-        ":root { --acme-color-bg: #0f0f0f; }",
-        `[data-theme="light"] { --acme-color-bg: ${lightValue}; }`,
-        "",
-      ].join("\n"),
-    )
-    const tokenCensus = await censusTokens(config, { root })
-    return runTokensCheck(
-      tokenCensus,
-      censusCssVars(config, { root }),
-      config,
-    ).filter(f => f.ruleId === RULE)
-  }
+  const findings = lightValue =>
+    modeFindings(root, config, "color-bg", ["#0f0f0f", lightValue])
 
   it("raises nothing for a light value emitted under a second selector", async () => {
     expect(await findings("rgb(95.686% 93.725% 89.804%)")).toEqual([])
@@ -479,22 +486,8 @@ describe(`${RULE} — an opacity extension on a token with modes (#649)`, () => 
     },
   }
 
-  async function findings(lightValue) {
-    writeFileSync(
-      join(root, "theme", "tokens.css"),
-      [
-        ":root { --acme-border-alpha: #e7e1d51a; }",
-        `[data-theme="light"] { --acme-border-alpha: ${lightValue}; }`,
-        "",
-      ].join("\n"),
-    )
-    const tokenCensus = await censusTokens(config, { root })
-    return runTokensCheck(
-      tokenCensus,
-      censusCssVars(config, { root }),
-      config,
-    ).filter(f => f.ruleId === RULE)
-  }
+  const findings = lightValue =>
+    modeFindings(root, config, "border-alpha", ["#e7e1d51a", lightValue])
 
   it("raises nothing for a light value emitted with the opacity applied", async () => {
     expect(await findings("rgb(5.8824% 5.8824% 5.8824% / 0.1)")).toEqual([])

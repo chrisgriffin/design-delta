@@ -25,8 +25,8 @@
  * removes for byte-comparison in CI.
  */
 
-import { mkdirSync, writeFileSync } from "node:fs"
-import { dirname, isAbsolute, join } from "node:path"
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs"
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 
 import {
   resolvePaths,
@@ -42,8 +42,12 @@ import {
   renderHealthScoreLine,
   renderSeveritySummary,
 } from "../../core/report.mjs"
-import { parseFlags } from "../flags.mjs"
+import { loadContracts } from "../../spec/contracts.mjs"
+import { censusTokens } from "../../sources/code.mjs"
+import { parseCommandFlags } from "../flags.mjs"
+import { buildFullRuleRegistry } from "../rule-registry.mjs"
 import { runAudit } from "./audit.mjs"
+import { runLint } from "./lint.mjs"
 import { gatherHealthScore, sink } from "../gather-health-score.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
@@ -71,10 +75,10 @@ const FORMATS = {
     render: (result, ctx) => {
       const decisions = renderDecisionsHuman(result.decided)
       return [
-        renderHealthScoreLine(ctx.healthScore, ctx.healthScorePillars),
-        renderSeveritySummary(result.findings || []),
+        renderHealthScoreLine(ctx.health),
+        renderSeveritySummary(result.findings),
         "",
-        renderFindingsHuman(result.findings || [], {
+        renderFindingsHuman(result.findings, {
           noneMessage: "No findings.",
         }),
         ...(decisions ? ["", decisions] : []),
@@ -89,7 +93,14 @@ const FORMATS = {
   },
   sarif: {
     file: "drift-report.sarif",
-    render: result => renderFindingsSarif(result.findings || []),
+    // `ctx.sarif` is gathered only when this format is asked for (below):
+    // the audit's and lint's findings, every rule's description, and the
+    // file each contract and token lives in.
+    render: (_result, ctx) =>
+      renderFindingsSarif(ctx.sarif.findings, {
+        ruleDescriptions: ctx.sarif.ruleDescriptions,
+        locations: ctx.sarif.locations,
+      }),
   },
   "pr-comment": {
     file: "drift-report-pr-comment.md",
@@ -110,15 +121,126 @@ function formatTimestamp(timeZone) {
   }).format(new Date())
 }
 
+// `lint`'s findings, from the command itself, so `report` and `lint` cannot
+// disagree about what the lint surface found. `lint` fails only on what
+// `audit` has already refused above (an unreadable config, an unknown rule
+// id), so by here it always writes its JSON payload.
+async function runLintForReport({ io, globalOpts, bus }) {
+  const captured = sink()
+  await runLint(["--json"], {
+    io: { stdout: captured.stream, stderr: io.stderr },
+    globalOpts,
+    bus,
+  })
+  return JSON.parse(captured.writes.join(""))
+}
+
+function ruleDescriptions() {
+  const registry = buildFullRuleRegistry()
+  return Object.fromEntries(
+    registry.ids().map(id => [id, registry.get(id).description]),
+  )
+}
+
+// A path relative to the project root, in `/` form. The SARIF renderer
+// prefixes it with `base` (below) to make it repository-relative.
+function rootRelative(root, path) {
+  return relative(root, resolve(root, path)).split(sep).join("/")
+}
+
+// The repository a project root sits in: the nearest directory at or above
+// it holding `.git` (a directory, or a worktree's file). `undefined` outside
+// one.
+function repositoryRoot(root) {
+  let dir = resolve(root)
+  for (;;) {
+    if (existsSync(join(dir, ".git"))) return dir
+    const parent = dirname(dir)
+    if (parent === dir) return undefined
+    dir = parent
+  }
+}
+
+// A finding with its `data.file` and `data.path` made project-relative, as
+// every `locations` path is: `lint` carries the tokens file as the config
+// spells it (`./tokens.json`, or absolute), and the SARIF renderer prefixes
+// each with the repository base.
+function withRootRelativeFiles(finding, root) {
+  // Spread, never read through: a finding may carry no `data` at all.
+  const data = { ...finding.data }
+  for (const key of ["file", "path"])
+    if (typeof data[key] === "string" && data[key] !== "")
+      data[key] = rootRelative(root, data[key])
+  return { ...finding, data }
+}
+
+// Whether a lint finding belongs to the scope the run was narrowed to, by the
+// surface its side reads, as `audit` narrows its own: a token lint (side
+// `code`) to `--tokens`, a contract lint (side `spec`) to `--components`, a
+// design-name lint (side `design`) to `--tokens` for a variable and
+// `--components` for a component, and never under `--code-only`, which
+// consults no design side.
+function lintInScope(finding, opts) {
+  const narrowed = ["components", "tokens", "styles", "anatomy"].some(
+    key => opts[key] === true,
+  )
+  const inScope = surface => !narrowed || opts[surface] === true
+  if (finding.side === "spec") return inScope("components")
+  if (finding.side === "design")
+    return (
+      opts.codeOnly !== true &&
+      inScope(finding.data?.kind === "variable" ? "tokens" : "components")
+    )
+  return inScope("tokens")
+}
+
+/**
+ * Where each contract and token lives, for the SARIF renderer: a contract's
+ * code path (its own file when it declares none), and, when `paths.tokensFile`
+ * is a directory, the file each token is authored in. A single tokens file
+ * needs no census: every token lives in it.
+ *
+ * Each path is relative to the project root, and `base` is that root's path
+ * from the repository root: code scanning resolves a uri against the
+ * repository checkout, so a project in a subfolder (`config-path:
+ * packages/ds/design-delta.json`) needs its folder in front of every uri.
+ * Outside a repository the project root is the only base there is.
+ */
+async function sarifLocations(config, root, bus) {
+  const contracts = {}
+  for (const entry of loadContracts(config, { root }).contracts)
+    contracts[entry.id] = rootRelative(
+      root,
+      entry.contract.sources?.code?.path ?? entry.file,
+    )
+
+  const { tokensFile } = resolvePaths(config)
+  const tokensAbs = resolve(root, tokensFile)
+  const tokens = {}
+  const isDirectory = existsSync(tokensAbs) && statSync(tokensAbs).isDirectory()
+  if (isDirectory) {
+    // A directory the census cannot read has no `sources`; its findings
+    // fall back to their entity, since a directory is never a uri.
+    const census = await censusTokens(config, { root, onProgress: bus })
+    for (const [id, file] of Object.entries(census.sources ?? {}))
+      tokens[id] = rootRelative(root, file)
+  }
+
+  const repo = repositoryRoot(root)
+  const base = repo === undefined ? "" : rootRelative(repo, root)
+
+  return {
+    contracts,
+    tokens,
+    ...(isDirectory ? {} : { tokensFile: rootRelative(root, tokensFile) }),
+    base,
+  }
+}
+
 export async function runReport(cmdArgv, ctx) {
   const { io, globalOpts = {}, bus } = ctx
-  const { opts, errors } = parseFlags(cmdArgv, FLAG_SPEC)
-
-  if (errors.length > 0) {
-    for (const error of errors)
-      io.stderr.write(`design-delta report: ${error}\n`)
-    return 1
-  }
+  const opts = parseCommandFlags("report", cmdArgv, FLAG_SPEC, io.stderr)
+  if (!opts) return 1
 
   const requested = opts.format
     ? String(opts.format)
@@ -135,7 +257,7 @@ export async function runReport(cmdArgv, ctx) {
     return 1
   }
 
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta report: ${error}\n`)
     return 1
@@ -171,7 +293,7 @@ export async function runReport(cmdArgv, ctx) {
     io.stderr.write(
       "design-delta report: the audit produced no readable result\n",
     )
-    return auditCode || 1
+    return auditCode
   }
 
   const { reportDir } = resolvePaths(config)
@@ -183,13 +305,11 @@ export async function runReport(cmdArgv, ctx) {
   // docblock in docs/cli.md), so this surfaces in the rendered artifacts
   // instead of a raw payload.
   //
-  // Skipped entirely when a scope flag narrowed the run: a pillar whose
-  // surface never ran reads its zero-denominator as "nothing to grade" and
-  // awards full marks (`core/health-score.mjs`'s `pillarScore`), so
-  // `report --components` would otherwise print a score with Token
-  // Health/Consistency both maxed out regardless of actual token drift —
-  // the same "a numerator over a denominator that wasn't scoped the same
-  // way is not a measurement" reasoning `verify --staged` already applies.
+  // Skipped entirely when a scope flag narrowed the run: `report --styles`
+  // would otherwise print a score over the part the flag left in, which
+  // reads as the project's — the same "a numerator over a denominator that
+  // wasn't scoped the same way is not a measurement" reasoning
+  // `verify --staged` already applies.
   const narrowedScope = ["components", "tokens", "styles", "anatomy"].some(
     key => opts[key] === true,
   )
@@ -197,15 +317,28 @@ export async function runReport(cmdArgv, ctx) {
     ? { total: null, pillars: null }
     : await gatherHealthScore(result, { io, globalOpts, bus })
   const renderCtx = {
-    actions: reportConfig.actions || {},
-    healthScore: health.total,
-    healthScorePillars: health.pillars,
+    actions: reportConfig.actions,
+    health,
     ...(opts.noTimestamp
       ? {}
       : { generatedAt: formatTimestamp(reportConfig.timeZone || "UTC") }),
   }
 
-  const root = process.cwd()
+  if (requested.includes("sarif")) {
+    // `lint` runs token, contract and design-name checks in one command, so
+    // its findings are narrowed per finding (`lintInScope`), as `audit`
+    // narrows its surfaces.
+    const lint = await runLintForReport({ io, globalOpts, bus })
+    renderCtx.sarif = {
+      findings: [
+        ...result.findings,
+        ...lint.findings.filter(finding => lintInScope(finding, opts)),
+      ].map(finding => withRootRelativeFiles(finding, root)),
+      ruleDescriptions: ruleDescriptions(),
+      locations: await sarifLocations(config, root, bus),
+    }
+  }
+
   const written = []
 
   for (const name of requested) {
@@ -218,7 +351,11 @@ export async function runReport(cmdArgv, ctx) {
     }
 
     const target = opts.out ? String(opts.out) : join(reportDir, format.file)
-    const absolute = isAbsolute(target) ? target : join(root, target)
+    // `--out` is typed on the command line, so it resolves against the
+    // working directory; `paths.reportDir` against the config's folder.
+    const absolute = isAbsolute(target)
+      ? target
+      : join(opts.out ? process.cwd() : root, target)
     try {
       mkdirSync(dirname(absolute), { recursive: true })
       writeFileSync(absolute, `${body}\n`)

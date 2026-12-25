@@ -108,24 +108,30 @@ export function renderSeveritySummary(findings) {
 
 // One line of pillar detail, in `PILLAR_MAX`'s fixed order, shared by every
 // renderer below (issue #219) — "value discipline 55/60, token health 18/20, …".
+// A pillar that graded nothing reads "not checked" (issue #216).
 function pillarBreakdown(pillars) {
   return Object.keys(PILLAR_MAX)
-    .map(key => `${PILLAR_LABELS[key]} ${pillars[key]}/${PILLAR_MAX[key]}`)
+    .map(key =>
+      pillars[key] === null
+        ? `${PILLAR_LABELS[key]} not checked`
+        : `${PILLAR_LABELS[key]} ${pillars[key]}/${PILLAR_MAX[key]}`,
+    )
     .join(", ")
 }
 
 /**
- * "Health score: N/100 (value discipline …/60, …)" — a caller passes
- * `undefined` when no score was computed for this render (never a partial
- * `{total}` with no `pillars`), in which case this returns `null` rather than
- * a line naming a score that does not exist.
+ * "Health score: N/100 (value discipline …/60, …)", or "Health score: none
+ * (<reason>)" for a run that checked too little to have one. A caller that
+ * computed no score for this render passes `null` for all three, and gets
+ * `null` rather than a line naming a score that does not exist.
  *
- * @param {number} [total]
- * @param {object} [pillars]
+ * @param {{total: number|null, pillars: object|null, reason?: string|null}} [health]
+ *   `computeHealthScore`'s result
  * @returns {string|null}
  */
-export function renderHealthScoreLine(total, pillars) {
-  if (typeof total !== "number" || !pillars) return null
+export function renderHealthScoreLine({ total, pillars, reason } = {}) {
+  if (reason) return `Health score: none (${reason})`
+  if (typeof total !== "number") return null
   return `Health score: ${total}/100 (${pillarBreakdown(pillars)})`
 }
 
@@ -245,12 +251,11 @@ function renderMarkdownTable(header, rows, { align = [] } = {}) {
  *   never read from the clock here — see the section docblock.
  * @param {Record<string,string>} [options.actions] `report.actions` from config:
  *   prose per finding `side` describing what fixing it looks like.
- * @param {number} [options.healthScore] 0-100, see `renderHealthScoreLine`
- * @param {object} [options.healthScorePillars] the four pillar sub-scores
+ * @param {object} [options.health] see `renderHealthScoreLine`
  * @returns {string} markdown, no trailing newline
  */
 export function renderFindingsMarkdown(result, options = {}) {
-  const { generatedAt, actions = {}, healthScore, healthScorePillars } = options
+  const { generatedAt, actions = {}, health } = options
   const findings = result?.findings || []
   const diagnostics = result?.diagnostics || []
   const lines = ["# Design drift report", ""]
@@ -269,7 +274,7 @@ export function renderFindingsMarkdown(result, options = {}) {
     "",
   )
 
-  const scoreLine = renderHealthScoreLine(healthScore, healthScorePillars)
+  const scoreLine = renderHealthScoreLine(health)
   if (scoreLine) lines.push(`**${scoreLine}**`, "")
 
   const counts = result?.counts || {}
@@ -366,55 +371,151 @@ const SARIF_LEVEL_BY_SEVERITY = {
 }
 
 /**
+ * The contract a finding's `entity` belongs to: the entity itself, or the
+ * longest contract id it starts with followed by `.` or `/` (an anatomy or
+ * styles finding names `<id>.<element>`). `undefined` when none matches.
+ */
+function contractOf(entity, contracts) {
+  if (Object.hasOwn(contracts, entity)) return contracts[entity]
+  let best
+  for (const id of Object.keys(contracts)) {
+    if (!entity.startsWith(id) || !"./".includes(entity[id.length])) continue
+    if (best === undefined || id.length > best.length) best = id
+  }
+  return best === undefined ? undefined : contracts[best]
+}
+
+/**
+ * The file a token finding is about: the file its token is authored in,
+ * looked up by `data.token`, then each of `data.tokens`, then `entity` (a
+ * design-side or var-name finding names a design variable or a CSS var as its
+ * entity, and the code token, when it has one, in its data). Else the tokens
+ * file, which `locations` carries only when it is a single file: a directory
+ * is never a uri. `undefined` when neither accounts for it.
+ */
+function tokenFile(finding, tokens, tokensFile) {
+  const data = finding.data ?? {}
+  const ids = [
+    data.token,
+    ...(Array.isArray(data.tokens) ? data.tokens : []),
+    finding.entity,
+  ]
+  for (const id of ids)
+    if (typeof id === "string" && Object.hasOwn(tokens, id)) return tokens[id]
+  return tokensFile
+}
+
+/**
+ * The file a finding is ABOUT, when it carries no `data.file`. A token
+ * finding, or a `lint` finding on the code side (a token lint:
+ * `lint/tier-alias-inverted`, `lint/vocabulary-invalid`, …, whose entity is a
+ * token id), resolves through `tokenFile`. Any other finding that carries
+ * `data.path` names its file there (`coverage/uncontracted-component`'s
+ * entity is that file, which no contract owns); else its contract's code path,
+ * so a contract- or design-side lint finding resolves as a component one.
+ * `locations` is built by the caller from the censuses (this layer reads no
+ * files); `undefined` when none of it accounts for the finding.
+ */
+function sarifFile(finding, locations) {
+  const { contracts = {}, tokens = {}, tokensFile } = locations
+  const { entity, surface, side } = finding
+  if (surface === "tokens" || (surface === "lint" && side === "code"))
+    return tokenFile(finding, tokens, tokensFile)
+  const path = finding.data?.path
+  if (typeof path === "string" && path !== "") return path
+  return contractOf(entity, contracts)
+}
+
+// A project-relative file as a repository-relative uri: `base` is the path
+// from the repository root to the project root ("" when they are the same),
+// since a code-scanning consumer resolves a uri against the repository.
+function withBase(base, file) {
+  return base ? `${base}/${file}` : file
+}
+
+/**
  * The `physicalLocation` for one finding.
  *
- * `data.file` is the only field a finding carries that is guaranteed to be a
- * FILE (today: `lint` findings, which pair it with `data.line`). `entity` is
- * whatever identifies the finding on its surface — a token path, a component
- * id, sometimes a file path — so it is the uri fallback but never evidence
- * that a file exists at that uri.
- *
- * A `region` is therefore emitted ONLY alongside `data.file`: a line number
- * under a uri that is not a file is not a location a consumer can resolve,
- * and it reads as more precision than the finding has.
+ * `data.file` is the one field a finding carries that is a file POSITION
+ * (today: `lint` findings, which pair it with `data.line`), so it wins.
+ * Otherwise the uri is the file `sarifFile` resolves from `locations`, with
+ * no region: the censuses record no line for a contract or a token, and a
+ * line is never invented. Every file is prefixed with `locations.base`; a
+ * finding no file accounts for keeps `entity` as its uri. Every file this
+ * reads is project-relative: the caller normalizes `data.file` and
+ * `data.path` the way it does `locations`.
  */
-function sarifPhysicalLocation(finding) {
+function sarifPhysicalLocation(finding, locations = {}) {
+  const { base = "" } = locations
   const file = finding.data?.file
-  if (typeof file !== "string" || file === "")
-    return { artifactLocation: { uri: finding.entity } }
+  if (typeof file !== "string" || file === "") {
+    const resolved = sarifFile(finding, locations)
+    return {
+      artifactLocation: {
+        uri: resolved === undefined ? finding.entity : withBase(base, resolved),
+      },
+    }
+  }
 
   return {
-    artifactLocation: { uri: file },
+    artifactLocation: { uri: withBase(base, file) },
     ...(Number.isInteger(finding.data?.line)
       ? { region: { startLine: finding.data.line } }
       : {}),
   }
 }
 
+// SARIF's `shortDescription` is one line in a viewer's rule list; the first
+// sentence of the rule's own description, never prose written here. A
+// sentence ends at `.`/`!`/`?` before a capital, a quote or the end, so an
+// inline `e.g.` or a dotted id does not cut it short.
+function firstSentence(text) {
+  const match = /^.*?[.!?](?=\s+[A-Z`"(]|\s*$)/s.exec(text)
+  return (match ? match[0] : text).replace(/\s+/g, " ").trim()
+}
+
 /**
  * Render a findings list as a SARIF 2.1.0 log.
  *
- * A finding carries no dedicated location fields (`core/findings.mjs`'s
- * `entity` is a token path, a component id, or a file path depending on
- * surface — see `docs/report-structure.md`). `data.file`/`data.line`, where a
- * surface carries them, are the one real file position available and become
- * `artifactLocation.uri` + `region.startLine`; otherwise the uri falls back to
- * `entity` with no region. No location field is invented that the finding does
- * not actually carry.
+ * Each result's uri is `data.file` with its `data.line` where the finding
+ * carries them, else the file `options.locations` maps it to (the token's
+ * file, its `data.path`, its contract's code path), else `entity`. See
+ * `docs/report-structure.md`.
  *
  * @param {object[]} findings
+ * @param {object} [options]
+ * @param {Record<string, string>} [options.ruleDescriptions] rule id → the
+ *   rule's registry `description`, carried on its `tool.driver.rules` entry
+ * @param {{contracts?: Record<string, string>, tokens?: Record<string, string>, tokensFile?: string, base?: string}} [options.locations]
+ *   contract id → its code path (or its own file when it has none), token id
+ *   → the file it is authored in, and the tokens file for any other token
+ *   finding when it is a single file (never a directory), all relative to
+ *   the project root; `base` is the project root's
+ *   path from the repository root, prefixed to every file uri
  * @returns {string} a JSON-stringified SARIF log
  */
-export function renderFindingsSarif(findings) {
-  const rules = [...new Set(findings.map(f => f.ruleId))]
-    .sort()
-    .map(ruleId => ({ id: ruleId }))
+export function renderFindingsSarif(
+  findings,
+  { ruleDescriptions = {}, locations } = {},
+) {
+  const rules = [...new Set(findings.map(f => f.ruleId))].sort().map(id => {
+    const description = ruleDescriptions[id]
+    return typeof description === "string" && description !== ""
+      ? {
+          id,
+          shortDescription: { text: firstSentence(description) },
+          fullDescription: { text: description },
+        }
+      : { id }
+  })
 
   const results = sortFindings(findings).map(finding => ({
     ruleId: finding.ruleId,
     level: SARIF_LEVEL_BY_SEVERITY[finding.severity] || "warning",
     message: { text: finding.message },
-    locations: [{ physicalLocation: sarifPhysicalLocation(finding) }],
+    locations: [
+      { physicalLocation: sarifPhysicalLocation(finding, locations) },
+    ],
   }))
 
   const sarif = {
@@ -468,17 +569,11 @@ function prCommentRow(finding) {
  * @param {string} [options.generatedAt] see `renderFindingsMarkdown`
  * @param {number} [options.maxLength] hard char budget for the whole string;
  *   defaults to `PR_COMMENT_MAX_LENGTH`
- * @param {number} [options.healthScore] 0-100, see `renderHealthScoreLine`
- * @param {object} [options.healthScorePillars] the four pillar sub-scores
+ * @param {object} [options.health] see `renderHealthScoreLine`
  * @returns {string} markdown, no trailing newline
  */
 export function renderFindingsPrComment(result, options = {}) {
-  const {
-    generatedAt,
-    maxLength = PR_COMMENT_MAX_LENGTH,
-    healthScore,
-    healthScorePillars,
-  } = options
+  const { generatedAt, maxLength = PR_COMMENT_MAX_LENGTH, health } = options
   const findings = sortFindings(result?.findings || [])
   const lines = ["## Design drift", ""]
 
@@ -489,7 +584,7 @@ export function renderFindingsPrComment(result, options = {}) {
     "",
   )
 
-  const scoreLine = renderHealthScoreLine(healthScore, healthScorePillars)
+  const scoreLine = renderHealthScoreLine(health)
   if (scoreLine) lines.push(`**${scoreLine}**`, "")
 
   if (findings.length === 0) return lines.join("\n")

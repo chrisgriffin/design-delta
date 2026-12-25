@@ -50,7 +50,7 @@
 import { resolveRunConfig } from "../../core/config.mjs"
 import { compareEntities } from "../../core/findings.mjs"
 import { loadContracts } from "../../spec/contracts.mjs"
-import { parseFlags } from "../flags.mjs"
+import { parseCommandFlags } from "../flags.mjs"
 import { runAudit } from "./audit.mjs"
 import { sink } from "../gather-health-score.mjs"
 
@@ -118,9 +118,8 @@ function renderHuman(result) {
  * @returns {Promise<{result: object, findings: object[], skipped: object, provenance?: object, contracts: object[]} | {error: string}>}
  */
 export async function computeMap({ globalOpts = {}, bus, stderr }) {
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) return { error }
-  const root = process.cwd()
 
   const captured = sink()
   await runAudit(["--json", "--components", "--tokens"], {
@@ -138,7 +137,7 @@ export async function computeMap({ globalOpts = {}, bus, stderr }) {
     }
   }
 
-  const findings = audit.findings || []
+  const findings = audit.findings
   const skipped = audit.skipped || {}
   // A skipped surface (no `typescript` for components, an unparseable
   // `tokens.json`) ran NOTHING — `audit` itself never gates on this
@@ -187,7 +186,7 @@ export async function computeMap({ globalOpts = {}, bus, stderr }) {
     // "report the count, don't re-derive" precedent `audit`'s own human
     // renderer already sets for `counts.exempted`.
     const contracted =
-      (audit.counts?.contracts ?? 0) - contractOnly.length - draft.length
+      audit.counts.contracts - contractOnly.length - draft.length
     components = { contracted, uncontracted, contractOnly, draft }
   }
 
@@ -208,9 +207,9 @@ export async function computeMap({ globalOpts = {}, bus, stderr }) {
     const unreferencedIds = new Set()
     for (const finding of findings) {
       if (!UNREFERENCED_RULE_IDS.has(finding.ruleId)) continue
-      for (const id of finding.data?.tokens || []) unreferencedIds.add(id)
+      for (const id of finding.data.tokens) unreferencedIds.add(id)
     }
-    const total = audit.counts?.tokens ?? 0
+    const total = audit.counts.tokens
     const unreferenced = unreferencedIds.size
     const referenced = total - unreferenced
     tokens = { total, referenced, unreferenced }
@@ -220,7 +219,7 @@ export async function computeMap({ globalOpts = {}, bus, stderr }) {
     command: "map",
     components,
     tokens,
-    exempted: audit.counts?.exempted ?? 0,
+    exempted: audit.counts.exempted,
     ...(Object.keys(skipped).length > 0 ? { skipped } : {}),
   }
 
@@ -244,12 +243,8 @@ export async function computeMap({ globalOpts = {}, bus, stderr }) {
  */
 export async function runMap(cmdArgv, ctx) {
   const { io, globalOpts = {}, bus } = ctx
-  const { opts, errors } = parseFlags(cmdArgv, FLAG_SPEC)
-
-  if (errors.length > 0) {
-    for (const error of errors) io.stderr.write(`design-delta map: ${error}\n`)
-    return 1
-  }
+  const opts = parseCommandFlags("map", cmdArgv, FLAG_SPEC, io.stderr)
+  if (!opts) return 1
 
   const computed = await computeMap({ globalOpts, bus, stderr: io.stderr })
   if (computed.error) {

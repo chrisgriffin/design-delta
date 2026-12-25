@@ -25,6 +25,14 @@ progress goes to **stderr** via the injected progress bus, never stdout; and
 `--json` writes **one JSON document to stdout and nothing else**, so it can be
 piped straight into `jq` regardless of how noisy the run was.
 
+Every `paths.*` value, and every contract's `sources.*` path, resolves
+against the folder the config file sits in, so `--config
+packages/ui/design-delta.json` from the repository root reads the same
+project as a run from `packages/ui`. With no config file, they resolve
+against the working directory. A path typed on the command line (`--out`,
+`--apply`, `--dir`, a raw file for `ingest`) resolves against the working
+directory.
+
 `design-delta` with no subcommand, or `--help`, prints the same grouped
 listing (grouped by the ADR phase that implements each one) and exits `0`.
 An unknown subcommand exits `1` and, for a close-enough typo, suggests the
@@ -141,12 +149,16 @@ tool's private components — a name or path segment starting with `.` or
 one `design-private-components-excluded` diagnostic; `units` (`{ "letterSpacing": "%" }`, by name prefix,
 longest match wins) declares the unit a bare-number variable is in — a
 design tool's `FLOAT` carries none, and the engine never infers one, so
-without a declaration such a variable against an `em` token is incomparable
-and stays under coverage; `"ms"`/`"s"` declare a bare number a duration, so
+without a declaration such a variable against an `em` token, or against a
+`number` token, is incomparable and stays under coverage; against a `number`
+token, `"number"` reads it on the token's own scale (a z-index) and `"%"` as
+hundredths of it (an opacity of `50` against `0.5`), while a `fontWeight`
+token compares with no declaration; `"ms"`/`"s"` declare a bare number a duration, so
 it compares against a `150ms` token instead of coinciding with a `150px` one
 (a variable the tool itself types as a duration needs no declaration — the
 provider renders it with its unit).
-All four default empty; nothing in the engine names a project's tokens.
+All six are optional and unset by default (`includePrivateComponents` reads
+as `false`); nothing in the engine names a project's tokens.
 
 Only ONE case is silent, not a diagnostic — `design.provider` genuinely unset
 (nothing configured, the same "surface skips, it doesn't fail the run"
@@ -192,10 +204,19 @@ load, the message says so, names the file and prints its diagnostics, so an
 invalid contract does not read as a missing one. None of these writes a
 report: a typo must not read as a clean component. One id per run.
 
+### Rendered styles (`--styles`)
+
+When the config has a `rendered` block, the `--styles` surface also reads
+`rendered-styles.json`, saved by
+[`observe`](#observe--save-the-rendered-styles-of-each-configured-page), and
+judges each declared binding by what the page showed. A page that was not read
+is named under `skipped.rendered` and by `styles/rendered-unchecked`.
+
 ### `--staged` — audit the change, not the codebase
 
 `--staged` narrows the run to the files `git diff --staged --name-only`
-reports, resolved against `process.cwd()` like every other path here. It is
+reports, run in the project root (the config file's folder) like every other
+project path here. It is
 what makes `audit`/`verify` usable in a pre-commit hook on a large codebase.
 
 Only the **code-side censuses** are scoped: the component files, their
@@ -278,6 +299,12 @@ an unreadable `--config` target, or an unknown rule id in `rules`/`exemptions`.
                                // declarations censused in contracted style
                                // files, the "style bindings" denominator the
                                // health score normalizes against
+    styleBindings?: number,    // present when --styles ran — declared bindings
+                               // compared with a stylesheet
+    renderedComponents?: number, // present when saved pages were read —
+                               // components whose page was read
+    renderedBindings?: number, // present when saved pages were read —
+                               // declared bindings the pages answered
     anatomyComponents?: number, // present when --anatomy ran
     tokenParity?: {           // present when the design token census ran
       matched: number, mismatched: number, ambiguous: number,
@@ -290,7 +317,8 @@ an unreadable `--config` target, or an unknown rule id in `rules`/`exemptions`.
   decided: DecidedFinding[],  // always present; every exempted finding, see
                               // docs/report-structure.md § `decided`
   evaluatedRules: string[],   // the rules this run evaluated: a rule absent
-                              // here reported nothing because it never ran
+                              // here reported nothing because it never ran, or
+                              // is a rendered rule and a page was not read
   diagnostics: Diagnostic[],  // deduplicated across surfaces
   skipped?: {                 // present only if something did not run
     components?: string,      // reason (e.g. no `typescript` install)
@@ -299,7 +327,10 @@ an unreadable `--config` target, or an unknown rule id in `rules`/`exemptions`.
     design?: string,          // the design-components.json side
     designTokens?: string,    // the design-tokens.json side
     designAnatomy?: string,   // anatomy's design half: no layer tree, or --staged
-    [ruleId: string]: string, // a rule skipped by --staged, keyed by its id
+    rendered?: string,        // the config names pages, and some or all were not
+                              // read; or --staged, which never reads them
+    [ruleId: string]: string, // a rule that did not run, keyed by its id:
+                              // skipped by --staged, or its parser is missing
   },
 }
 ```
@@ -345,18 +376,31 @@ id a consumer sees in a report (e.g. `core/valid-color`), not the engine's own
 ## `verify` — the composed CI gate (Phase 2)
 
 ```
-design-delta verify [--json] [--staged] [--fail-on <error|warn|review|none>] [--fail-below <0-100>]
+design-delta verify [--json] [--staged] [--allow-skipped] [--fail-on <error|warn|review|none>] [--fail-below <0-100>]
 ```
 
 One pass/fail gate: every contract validates, AND every contract↔code surface
 (reusing `audit` wholesale, so the gate and the report can never disagree
 about what was checked) reports no finding at or above `--fail-on`'s
-severity. Needs no design tool — no credentials, no network, no provider. A
-surface that could not be read (missing tokens file, `typescript` not
-installed) is a diagnostic and does **not** fail the run — "we could not
-look" is not "we looked and it is wrong." The one exception: an invalid
-contract fails outright, since it is the fixed point every other check
-compares against, regardless of `--fail-on`.
+severity. Needs no design tool — no credentials, no network, no provider. An
+invalid contract fails outright, since it is the fixed point every other
+check compares against, regardless of `--fail-on`.
+
+**A run that checked nothing fails.** `verify` fails, naming what was not
+checked and why, when no contract loaded (a wrong `--config` folder or
+`paths.contractsDir`, an empty checkout), or when a surface the project is
+configured for was skipped: components or anatomy (no `typescript` the
+engine can use, which includes a major outside the peer range), the
+design side (a `design.provider` is set and its `design-components.json` or
+`design-tokens.json` is missing or invalid), or the rendered pages (the config
+has a `rendered` block and `rendered-styles.json` is missing, invalid, or says
+a page could not be read; not under `--staged`). `--allow-skipped` reports those
+as `SKIP` lines instead and lets the run pass on its findings. Every other
+diagnostic (a missing tokens file, a stylesheet that would not parse) is
+reported and does not fail the run.
+
+`typescript` is resolved from the project first, then from the engine's own
+install, so `npx` and global installs read types with the project's compiler.
 
 `--fail-on` picks the threshold severity — that severity and everything worse
 than it (worst-first: `error` > `warn` > `review`) fails the gate; anything
@@ -365,20 +409,23 @@ leaving only contract validity gating. Default `error`, matching the gate
 before `--fail-on` existed.
 
 `--staged` is handed straight to `audit`, so the gate scopes to the staged
-change exactly the way the report does — same scoping, same four skipped
-rules, all documented under [`audit`](#--staged--audit-the-change-not-the-codebase)
+change exactly the way the report does — same scoping, same skipped rules,
+all documented under [`audit`](#--staged--audit-the-change-not-the-codebase)
 above. Contract validation is deliberately **not** scoped: a contract that
 does not validate is a defect in the fixed point every other check compares
 against, staged or not. This is the flag a pre-commit hook wants.
 
 `--fail-below <score>` gates on the run's [health
-score](./report-structure.md#health-score) — an integer 0-100 — instead of
+score](./report-structure.md#health-score) — an integer 0-100, digits only, so
+`""` or `1e2` is an error rather than a gate — instead of
 (or alongside) severity. It **composes with `--fail-on`, never replaces it**:
 either gate can fail the run on its own, and both are always computed and
 reported regardless of which one is configured. Omitted by default — a
 project that never asks for a score gate never gets one, the same "editing a
 config must never silently turn an informational run into a red pipeline"
-rule `audit` itself follows.
+rule `audit` itself follows. A run with [no
+score](./report-structure.md#health-score), because no contract was loaded,
+no style was compared or `styles/raw-value` is off, fails it at any number.
 
 **Not available under `--staged`.** The score's Token Health denominator and
 Consistency pillar are always project-wide, never staged-scoped, so a
@@ -389,8 +436,9 @@ regardless of the actual drift. See
 [report-structure.md](./report-structure.md#health-score).
 
 **Exit codes:** `1` if any contract fails to validate, any finding is at or
-above `--fail-on`'s severity, OR the health score is below `--fail-below`.
-`0` otherwise.
+above `--fail-on`'s severity, the health score is below `--fail-below` or
+there is none to compare, OR
+something was not checked (above) without `--allow-skipped`. `0` otherwise.
 
 **`--json` payload:**
 
@@ -399,16 +447,23 @@ above `--fail-on`'s severity, OR the health score is below `--fail-below`.
   ok: boolean,
   failOn: "error" | "warn" | "review" | "none",
   failBelow: number | null,   // null unless --fail-below was given
+  allowSkipped: boolean,
+  unchecked: { surface: string, reason: string }[],  // what was not checked; gates unless allowSkipped
   contracts: { ok: boolean, checked: number, diagnostics: Diagnostic[] },
-  findings: { counts: {error, warn, review, exempted}, total: number },
-  healthScore: number | null,        // 0-100, or null under --staged (see above)
+  findings: {
+    counts: {error, warn, review, exempted},
+    total: number,
+    gating: { ruleId, severity, side, entity, message }[],  // the findings at or above failOn
+  },
+  healthScore: number | null,        // 0-100, or null when there is no score
   healthScorePillars: {
-    valueDiscipline: number,   // 0-60
-    tokenHealth: number,       // 0-20
-    consistency: number,       // 0-10
-    criticalIssues: number,    // 0-10
-  } | null,                    // null under --staged, same as healthScore
-  diagnostics: Diagnostic[],  // from the underlying audit — reported, never gating
+    valueDiscipline: number | null,   // 0-60, or null when it was not checked
+    tokenHealth: number | null,       // 0-20, the same
+    consistency: number | null,       // 0-10, the same
+    criticalIssues: number | null,    // 0-10, the same
+  } | null,                    // null under --staged
+  healthScoreReason: string | null,  // why healthScore is null; null when it is not
+  diagnostics: Diagnostic[],  // from the underlying audit — gating only through `unchecked`
 }
 ```
 
@@ -424,12 +479,12 @@ and renders them as one or more artifacts instead of a single terminal report.
 flags (`--components`/`--tokens`/`--styles`/`--anatomy`/`--code-only`) pass
 straight through to the underlying `audit`.
 
-| Format       | Output                                                                                                                                                                            |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `terminal`   | writes to **stdout** — the same human-readable summary `audit` renders (severity → rule → entity, worst first)                                                                    |
-| `md`         | writes `drift-report.md` under `paths.reportDir` (or `--out`) — see [`docs/report-structure.md`](./report-structure.md) for its structure                                         |
-| `sarif`      | writes `drift-report.sarif` under `paths.reportDir` (or `--out`) — a SARIF 2.1.0 log for GitHub code-scanning ingestion, see [`docs/report-structure.md`](./report-structure.md)  |
-| `pr-comment` | writes `drift-report-pr-comment.md` under `paths.reportDir` (or `--out`) — a compact block sized for a single PR comment, see [`docs/report-structure.md`](./report-structure.md) |
+| Format       | Output                                                                                                                                                                                                       |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `terminal`   | writes to **stdout** — the same human-readable summary `audit` renders (severity → rule → entity, worst first)                                                                                               |
+| `md`         | writes `drift-report.md` under `paths.reportDir` (or `--out`) — see [`docs/report-structure.md`](./report-structure.md) for its structure                                                                    |
+| `sarif`      | writes `drift-report.sarif` under `paths.reportDir` (or `--out`) — a SARIF 2.1.0 log for GitHub code-scanning ingestion, `lint`'s findings included, see [`docs/report-structure.md`](./report-structure.md) |
+| `pr-comment` | writes `drift-report-pr-comment.md` under `paths.reportDir` (or `--out`) — a compact block sized for a single PR comment, see [`docs/report-structure.md`](./report-structure.md)                            |
 
 `terminal`, `md`, and `pr-comment` each render a `Health score: N/100 (…)`
 line ([health score](./report-structure.md#health-score)) — the same score
@@ -440,9 +495,8 @@ so this is where the score shows up for `report` — run `verify --json` for
 the machine-readable number.
 
 **Not rendered when a scope flag narrows the run** (`--components`/`--tokens`/
-`--styles`/`--anatomy`) — a pillar whose surface never ran would otherwise
-read its own missing census as "nothing to grade" and score full marks,
-inflating the total. Only an unscoped `report` computes one; see
+`--styles`/`--anatomy`) — the total would describe only the part that ran.
+Only an unscoped `report` computes one; see
 [report-structure.md](./report-structure.md#health-score).
 
 `--no-timestamp` omits the "generated at" line, for byte-comparison in CI.
@@ -493,13 +547,19 @@ same findings always give the same ids.
 
 | Answer             | Written to                                                                  |
 | ------------------ | --------------------------------------------------------------------------- |
-| `accept`           | `exemptions`, as `{entity, decision: "accepted", reason}`                   |
-| `waive`            | `exemptions`, as `{entity, decision: "waived", reason}`                     |
-| `track`            | `exemptions`, as `{entity, decision: "tracked", issue}`                     |
+| `accept`           | `exemptions`, as `{entity, subject, decision: "accepted", reason}`          |
+| `waive`            | `exemptions`, as `{entity, subject, decision: "waived", reason}`            |
+| `track`            | `exemptions`, as `{entity, subject, decision: "tracked", issue}`            |
 | `remove-exemption` | `exemptions`: the stale entry a `coverage/stale-exemption` names is deleted |
 | `fix-code`         | `paths.decisionsFile`, for the resolve skill to work                        |
 | `change-contract`  | `paths.decisionsFile`, for the resolve skill to make                        |
 | `change-design`    | `paths.decisionsFile`, for whoever edits the design file                    |
+
+`subject` is the finding's own `data.subject` (the prop, element, property,
+attribute or mode it is about), so the entry covers that finding and not the
+next one of the same rule on the same entity; it is left out for a finding
+that declares none. An entry already there that covers it is not written
+again.
 
 `accept` and `waive` need a reason and `track` an issue reference. An answer
 can cover some of a decision's entities and leave the rest for later. A
@@ -592,10 +652,14 @@ design-delta scaffold --uncontracted [--json] [--config <path>]
 
 Drafts a `*.contract.json` from a component's props census, rather than
 requiring hand-authoring from scratch. `<Component>` is the PascalCase
-exported name (`SampleButton`); it must match a `.tsx` file's basename,
-kebab-cased, under the configured `componentsDir` (`SampleButton` →
-`sample-button.tsx`) — the same convention this repo's own contract fixtures
-use.
+exported name (`SampleButton`); it must match a `.tsx` file's basename
+under the configured `componentsDir`, with case, hyphens and underscores
+ignored (`SampleButton` → `sample-button.tsx` or `SampleButton.tsx`), or the
+directory of an `index.tsx` (`sample-button/index.tsx`) when that directory
+holds no file named for it (an `index.tsx` beside `sample-button.tsx` is its
+barrel, not a second match). In that file the
+component is the export named `<Component>`, never simply the first one, so a
+file that exports `CardHeader` above `Card` drafts `Card`.
 
 `--uncontracted` drafts a contract for **every** code component with no
 contract in one pass, instead of hand-driving one invocation per component.
@@ -626,7 +690,12 @@ Refuses (clear error, no partial file written) rather than emitting an empty
 shell when: no file matches `<Component>`, more than one file matches
 (ambiguous — never guesses which), the component's props could not be read
 (no TypeScript install, or a confirmed component whose props extraction
-failed), or a contract already exists at the target path (never overwrites).
+failed), a contract already exists at the target path (never overwrites), a
+contract anywhere under the contracts directory already declares the same
+`id` or claims the same `sources.code.path` (one that fails to load still
+counts), or the drafted contract fails the same checks `contracts` runs (a
+title that is not PascalCase, say): scaffold validates it before writing and
+names each failure instead.
 Anatomy is never a refusal reason — a component whose render shape the
 structural census declines to resolve (a `.map()`, a conditional root, a
 fragment, …) still gets a props-only contract; `anatomy` is simply omitted
@@ -678,7 +747,8 @@ confirm which contract it should point at.
 a declared `anatomy` element (schema-enforced), so with no anatomy there is
 nothing to key a `styles` block off. It reads the component's style file at
 `<component-basename><conventions.stylesSuffix>` (the co-location convention
-this repo's own fixtures use), maps each anatomy element to a selector with
+this repo's own fixtures use; with a list of suffixes, the first listed whose
+file reads), maps each anatomy element to a selector with
 the SAME rule `styles/element-unmapped` enforces (`modules/styles.mjs`'s
 `locateElementSelector`/`locateVariantSelector`), and drafts each mapped
 element's `base` and, per declared `enum` prop value, `variants`. An element
@@ -732,14 +802,17 @@ design-delta init [--yes]
 
 Writes `design-delta.json`. Detects real values from the filesystem
 (`paths.tokensFile`, `paths.componentsDir`, `paths.contractsDir`,
-`conventions.cssVarPrefix`) and presents each as a confirmable prompt default
-— never asserts a value unconfirmed. `paths.tokensFile` may be a single DTCG
+`conventions.cssVarPrefix`, `paths.styleRoots`) and prefills each in a prompt
+the user can edit; the file gets exactly what the prompts showed, and nothing
+they did not. `paths.tokensFile` may be a single DTCG
 file or a directory of them; detection proposes a directory only when no
-single-file candidate matches. `conventions.cssVarPrefix` is the first
-segment most declared custom properties share, and none is proposed when that
-segment is a token category in any common form (`--color-bg`, `--colors-a`,
-`--fontSize-sm`, `--text-lg`): such a project has no
-namespace, and the engine default `--` applies. Also prompts for `design.provider`,
+single-file candidate matches. `conventions.cssVarPrefix` is proposed only
+when the stylesheets declare prefix + token path (the name an audit looks
+for) for more than half of the tokens in that tokens file; with no tokens
+file, or no prefix that covers most tokens, none is proposed. A prefix with
+no namespace (`--color-bg`) is not proposed either: the engine default `--`
+applies. `paths.styleRoots` is the directories besides `componentsDir` the
+CSS-var census scans, comma-separated in its prompt. Also prompts for `design.provider`,
 offering every provider `src/providers/index.mjs` can resolve plus an
 explicit "None" choice; picking "None" writes no `design` block (and clears
 an existing `design.provider` if the config already had one). `design.options`
@@ -749,7 +822,10 @@ without asking (CI scaffolding, not a way to skip the decisions silently); an
 existing `design.provider` is kept as-is rather than being overwritten.
 Re-running against an existing config reads it first and merges in only the
 fields above — everything else a prior run or hand-edit added (e.g. `lint`,
-`rules`, `report`) survives untouched.
+`rules`, `report`) survives untouched. An existing config `init` cannot parse
+(a trailing comma, a comment) is never replaced: `init` names it, leaves it
+byte for byte, and exits 1. With no terminal (stdin or stdout not a TTY),
+`init` without `--yes` exits 1 having written nothing.
 
 Also writes `.claude/skills/design-delta/SKILL.md` — a generated stub that
 links to this package's canonical skill (`skills/design-delta/SKILL.md`,
@@ -768,7 +844,8 @@ has no generated stub from either command: it is the maintainer's procedure
 and takes a target project a generated file cannot know.
 
 Interactive — no `--json`. **Exit codes:** `0` on success, `1` on an error
-(e.g. an existing config that can't be read, or a write failure).
+(an existing config that can't be parsed, no terminal without `--yes`, or a
+write failure).
 
 ## `dock` — scaffold a Claude Code hook + skills (Phase 6)
 
@@ -789,8 +866,15 @@ one.
 
 Writes these generic templates under `--dir` (default `.claude`, resolved
 against the current working directory): a `hooks/design-delta-verify.mjs`
-PostToolUse hook that shells out to `design-delta verify --json` and turns a
-failing gate into stderr feedback + a non-zero exit, a
+PostToolUse hook that shells out to `design-delta verify --json` and turns
+drift new since its baseline into stderr feedback naming each finding's rule,
+entity and message + exit 2 (the first run records what already fails the gate
+in `.design-delta/hook-baseline.json`, machine-local, so add it to
+`.gitignore`; the baseline only shrinks as drift is fixed, never on a run that
+checked less (a contract newly invalid, a surface newly unchecked), and
+deleting it re-records; the hook also exits 2 when `verify` cannot run or
+writes no usable JSON, or the baseline is unreadable, never passing
+silently), a
 `skills/design-delta-verify/SKILL.md` skill telling an agent to run
 `verify`/`lint --json` and fix what they report before calling a change done,
 a `skills/design-delta/SKILL.md` stub that links to this
@@ -813,6 +897,21 @@ not wired into `.claude/settings.json` automatically — its own top-of-file
 comment documents the exact `PostToolUse` entry to add. `init` (above) writes
 every linked stub too, through these same templates and this writer; the
 hook and the verify skill are `dock`'s alone.
+
+It also writes a design-delta section into the project's root `AGENTS.md`,
+for agents that read that file rather than `.claude/`: the same `verify
+--json` guidance the verify skill gives, and the path of every skill this
+package ships under `node_modules/design-delta/skills/`. The section sits
+between `<!-- design-delta:start -->` and `<!-- design-delta:end -->`;
+`dock` creates `AGENTS.md` when it is missing, appends the section to one
+that has none, and on a re-run replaces only what is between the markers,
+leaving the rest of the file byte-for-byte as it was. It is written at the
+project root whatever `--dir` names. A marker counts only on a line of its
+own, so prose that quotes one mid-line stays the project's text. A file with
+the start marker and no end marker after it is left untouched and reported
+`broken` (`BROKE` in the human output), exit `1`; `--check` then says to fix
+the markers, and tells you to re-run `dock` only when another file is stale
+or missing.
 
 Nothing in any template names a project, a path, or a convention outside
 what `design-delta verify`/`lint` themselves already read from the consumer's
@@ -841,9 +940,9 @@ in the human output. To hand a generated stub back to your own maintenance,
 delete the marker line; to replace your own file with the generated stub,
 move yours aside and re-run.
 
-**Exit codes:** `0` unless a flag error or an unwritable `--dir` occurs
-(`1`). Under `--check`, also `1` when a generated file is `missing` or
-`stale` (below).
+**Exit codes:** `0` unless a flag error, an unwritable `--dir` or a
+`broken` `AGENTS.md` section occurs (`1`). Under `--check`, also `1` when a
+generated file or the `AGENTS.md` section is `missing` or `stale` (below).
 
 **`--check`** writes nothing. It compares each template with what is on disk
 and exits `1` when a linked stub is `missing`, or any generated file is
@@ -851,7 +950,9 @@ and exits `1` when a linked stub is `missing`, or any generated file is
 old description; line endings alone do not count, since a checkout may
 rewrite them). It exits `0` otherwise: a consumer-owned file is `skipped`,
 and a hook or verify skill that was never written (`init` writes neither) is
-`absent`, neither of them drift. Run it in CI, or set the GitHub
+`absent`, neither of them drift. The `AGENTS.md` section counts like a
+linked stub: `missing` when the file or the section is not there, `stale`
+when its text differs, `broken` when its end marker is gone, each exit `1`. Run it in CI, or set the GitHub
 Action's `check-skills` input, with `dock-dir` set to any `--dir` the
 project docked with ([`docs/github-action.md`](./github-action.md)),
 so the pull request that bumps `design-delta` fails until someone runs
@@ -865,20 +966,25 @@ so the pull request that bumps `design-delta` fails until someone runs
 {
   command: "dock",
   check?: true,              // --check only
-  ok?: boolean,              // --check only: false when any file is "missing" or "stale"
+  ok?: boolean,              // --check only: false when any file is "missing" or "stale", or agentsMd is "broken"
   dir: string,               // the --dir value (or default), as given
   files: [
     { path: string, action: "wrote" | "up-to-date" | "skipped" },
     // under --check: "up-to-date" | "stale" | "missing" | "skipped" | "absent"
     ...
   ],
+  agentsMd: {
+    path: "AGENTS.md",
+    action: "wrote" | "up-to-date" | "broken",
+    // under --check: "up-to-date" | "stale" | "missing" | "broken"
+  },
 }
 ```
 
 `"skipped"` only ever appears for the linked stubs, and means a
 consumer-owned file was found there and left alone (see above).
 
-## `snapshot` — write state.json with per-entity code/spec hashes (Phase 6)
+## `snapshot` — write state.json with per-entity code, spec and design hashes (Phase 6)
 
 ```
 design-delta snapshot [--json]
@@ -887,7 +993,10 @@ design-delta snapshot [--json]
 Writes `state.json` at `paths.stateFile` (default
 `.agents/design-delta/state.json`): one entity per contracted, readable
 component, `component:<id>`, each carrying a deterministic `codeHash` (from
-the live props census) and `specHash` (from the contract body). See
+the live props census) and `specHash` (from the contract body), plus a
+`designHash` (the design census's hash for the contract's design counterpart)
+when a provider is configured, its snapshot reads and `sources.design`
+resolves; otherwise `designHash` is omitted, never null. See
 [`docs/state-shape.md`](./state-shape.md) for the full schema.
 
 The **only** command that writes state — `audit`/`verify` read it (never
@@ -922,8 +1031,8 @@ design-delta movers [--json]
 ```
 
 A read-only derived query over `state.json` (ADR-001 D6): recomputes each
-contracted component's live `codeHash`/`specHash` the same way `snapshot`
-does and lists every entity where a recomputed hash disagrees with what the
+contracted component's live `codeHash`/`specHash`/`designHash` the same way
+`snapshot` does and lists every entity where a recomputed hash disagrees with what the
 prior `snapshot` run recorded. Never writes `state.json` — that stays
 `snapshot`'s alone.
 
@@ -932,8 +1041,9 @@ No `state.json` present (no prior `snapshot` run) is not an error: it prints
 
 Scope matches `snapshot`: components only, compared against whatever a prior
 run recorded there — an entity `snapshot` skipped or that didn't exist yet
-isn't "changed," so it isn't listed. `designHash` comparison arrives with the
-Phase 5 design provider.
+isn't "changed," so it isn't listed. `designHash` is compared like the other
+two: a design hash that appears, disappears or changes since the prior run is a
+change, and the reason names it.
 
 **Exit codes:** `0` unless a flag, config, or `state.json` parse error occurs
 (`1`).
@@ -970,8 +1080,10 @@ the token census plus the same candidate-custom-property-name hypothesis
 not a guess.
 
 For a component, `<Component>` resolves exactly like `scaffold <Component>`
-does: the PascalCase name must match one `.tsx` file's basename, kebab-cased,
-under the configured `componentsDir`. No match, or more than one match
+does: the PascalCase name must match one `.tsx` file's basename (case,
+hyphens and underscores ignored, an `index.tsx` by its directory unless a
+file there is named for it) under the
+configured `componentsDir`. No match, or more than one match
 (ambiguous — never guesses which), is an error. Resolution needs no
 contract — it reads the componentsDir file tree directly, the same scope
 `censusComponentUsage` itself scans, so `impact` works even for a component
@@ -1102,7 +1214,8 @@ Lists every literal CSS declaration in the project's stylesheets, and says
 for each whether any token carries that exact value.
 
 Scans every file under the configured `paths.componentsDir` and
-`paths.styleRoots` whose name ends in `conventions.stylesSuffix` — the same
+`paths.styleRoots` whose name ends in `conventions.stylesSuffix`, or in any
+suffix when it is a list — the same
 config-driven scan `censusCssVars` uses, and the same one the removed
 `styles/raw-value-uncontracted` rule used to run. An unconfigured
 `stylesSuffix` means nothing to scan, which is an empty listing, not an error.
@@ -1113,9 +1226,9 @@ fuzzy or nearest-token distance: a token whose authored `$value` is
 `#111111` may census as `#111`, and a composite type that expands to multiple
 CSS properties (`typography`, occasionally `shadow`/`border`) has no single
 `cssValue` at all and so can never match one declaration. Nor does a token
-whose value the CSS transform cannot read — a dimension or duration in the
-legacy string form (`"4px"` rather than `{"value": 4, "unit": "px"}`), or a
-composite or alias built on one — which the token census reports as a
+whose value the CSS transform cannot read — a duration in the legacy string
+form (`"150ms"` rather than `{"value": 150, "unit": "ms"}`), or a composite
+or alias built on one — which the token census reports as a
 `token-value-unreadable` diagnostic instead.
 
 **This is an inventory, not a check.** "Use tokens, not literals" belongs in
@@ -1165,7 +1278,8 @@ design-delta gather [--tokens] [--bindings] [--config <path>]
 The engine is a deterministic Node CLI with no agent inside it, so `gather`
 never calls a design tool itself — it decides WHAT to gather and prints that
 as one JSON document: which MCP tool to run, with which arguments, for which
-targets, and where to write each raw response. An agent reads the plan, runs
+targets, and where to write each raw response (relative to the working
+directory, under the config folder's `paths.snapshotDir`). An agent reads the plan, runs
 it, and writes each raw response verbatim as the `payload` of the envelope
 `ingest` reads (`{provider, planHash, fileKey, gatheredAt, payload}`, plus
 the target's `tool` for a token target); `ingest` is what turns those raw
@@ -1180,13 +1294,19 @@ Bridge tools that read the file the agent has open: `figma_get_variables`
 (every local variable, with its type, typed value per mode, alias target and
 collection) and `figma_get_text_styles` (every local text style, with
 unit-bearing line height and letter spacing). Structured, file-level, any
-plan tier. The two plans are separate (different tools,
+plan tier. The variables tool pages a large file, so each variables target
+asks for one page (`page`, `pageSize`). The first plan names page 1 alone;
+once that page is saved at its `outputPath`, `gather --tokens` reads how many
+pages the file has and names one target per page (`<fileKey>-variables-page-
+<n>.json` from page 2). `ingest --tokens` joins a file's pages into one
+census, and names any page not given as a skip. The two plans are separate (different tools,
 different output files), run as two separate agent passes, matching how
 `ingest`/`ingest --tokens` write to two distinct snapshot files.
 
-Scope is the union of every loaded contract's `sources.design` — never a
-config list, so an address no contract references is never gathered, and one
-it does is never missed. A contract with no `sources.design`, or one whose
+Scope is the union of every loaded contract's `sources.design`, so an address
+a contract references is never missed, plus every file listed in
+`design.files`, which joins the component and token plans (never the
+`--bindings` plan) so a file no contract references yet still gathers. A contract with no `sources.design`, or one whose
 shape the active provider doesn't recognize, contributes nothing to either
 plan.
 
@@ -1236,8 +1356,11 @@ result also carries its variant children, so the merge adds
 Like the other plans, `gather` only prints it; an agent executes.
 
 **What the agent does, per target:** open the target's `fileUrl`, run the
-named tool once with the target's `args.code`, and write the result verbatim
-to `outputPath`. One call per file, not per node.
+named tool once with the target's `args` (the script as `code`, the file as
+`fileKey`, and a `timeout` long enough for a whole file's walk), and write the
+answer verbatim to `outputPath`. One call per file, not per node. The tool's
+own answer, `{success, result, ...}`, ingests as returned; a failed run is
+skipped with the tool's error.
 
 **What the script returns** — an object keyed by node id, each value
 `{name, type, nodes, layers, usedVars, unresolved}`, plus `variantChildren`
@@ -1247,7 +1370,8 @@ for a `COMPONENT_SET`:
   the design tool, one lookup per bound id.
 - `unresolved` — the bound ids that would not resolve. Reported rather than
   passed off as names, so an unresolvable gather is visibly empty instead of
-  quietly wrong; `ingest` rejects an opaque id reaching `usedVars` anyway.
+  quietly wrong: `ingest` names each node's unresolved ids in `skipped`, and
+  rejects an opaque id reaching `usedVars` anyway.
 - `nodes` — how many nodes the walk visited, the walk's own sanity check.
 - `layers` — the SHAPE of that same walk: each node's `name`,
   `type` and `children`. `ingest --bindings` merges it as the entry's
@@ -1321,8 +1445,12 @@ Every record keeps a comparable string `value`; a
 structured gather adds `kind` (`variable` | `textStyle`), `resolvedType`,
 typed `values` per mode name, `collection`, `aliasOf`, and for a text style
 `style` with its unit-bearing fields — additive, so a snapshot written before
-these fields existed still reads. Either way the assembled snapshot is schema-validated
-before a single byte is written.
+these fields existed still reads. Either way the snapshot is schema-validated
+as the text it is about to write, read back, before a single byte is written,
+so a value with no JSON spelling (a non-finite number becomes `null`) fails
+here rather than at `audit`. A value the tool gives no finite number for, such
+as a text style's `lineHeight: {unit: "AUTO"}`, is omitted; a malformed raw
+entry (`null` in a list) is skipped with its reason, and the rest ingests.
 
 ### A partial gather never drops another pass's fields
 
@@ -1389,6 +1517,68 @@ or when the assembled snapshot fails its own schema.
 }
 ```
 
+## `observe` — save the rendered styles of each configured page
+
+```
+design-delta observe [--base-url <url>] [--config <path>] [--json]
+```
+
+Opens each page the config's `rendered` block names in a headless browser and
+finds which CSS custom properties move which of the component's styles
+([ADR-007](./adr/ADR-007-rendered-styles.md)). It saves that as
+`rendered-styles.json` under `paths.snapshotDir`, and `audit`, `verify` and
+`report` compare the file with the contracts. They never open a browser. This
+is how utility classes, CSS-in-JS and preprocessor output are checked.
+
+```json
+"rendered": {
+  "baseUrl": "http://localhost:3000",
+  "components": {
+    "button": {
+      "url": "/examples/button",
+      "elements": { "root": "[data-slot=button]" },
+      "props": { "variant": "outline" }
+    }
+  }
+}
+```
+
+- **The key** is a contract's id. `elements` gives a CSS selector per anatomy
+  element, and the first match is read; `root` is required.
+- **`props`** are the ones the page renders where they differ from the
+  contract's defaults. They pick which `styles` variants apply.
+- **`--base-url`** replaces `rendered.baseUrl` for one run, such as a preview
+  deployment.
+- **It starts nothing.** The pages have to be up already.
+- **It needs `playwright-core`** (or `playwright`), an optional peer resolved
+  from the project first. It opens Playwright's own Chromium, or the Chrome on
+  the machine when there is none. No window is shown.
+
+Each token has to reach the page as a custom property. A page without the
+declared token's property reads as `styles/rendered-unchecked`, never as a
+hardcoded value. Only resting styles are read, at 1280 by 800 in the browser's
+default color scheme.
+
+`audit` reports a component as unchecked when its code file, its stylesheet, its
+URL or its selectors changed since it was observed. An edit to a shared
+stylesheet is not noticed until the next `observe`.
+
+**Exit codes:** `0` when every named component was read. `1` when any was not:
+the file is still written, with the reason in place of its styles. Also `1` on a
+flag error, an unreadable config, a config with no `rendered` block, or no
+browser or driver to open pages with, which leave the last file as it was.
+
+**`--json` payload:**
+
+```
+{
+  command: "observe",
+  snapshotPath: string,
+  counts: { components: number, read: number },
+  failures: [{ id: string, reason: string }],
+}
+```
+
 ## `mcp` — serve contracts and tokens to a coding agent (Phase 7)
 
 ```
@@ -1411,15 +1601,30 @@ Point an agent's MCP config at the project root:
 }
 ```
 
+The server is described for the [MCP registry](https://registry.modelcontextprotocol.io)
+by the repo's `server.json`, which runs the published package the same way
+(`npx design-delta mcp`, over stdio).
+
 **Read-only by construction.** Eleven tools, none of which writes; the module
-imports nothing that can. Every call re-reads the project from disk, so there
-is no snapshot to go stale and nothing the server says can drift from what
-`audit` would report.
+imports nothing that can. Every call re-reads the project from disk, the
+config included, so there is no snapshot to go stale, an edited
+`design-delta.json` reaches every tool at once, and nothing the server says
+can drift from what `audit` would report. With no config file, every tool call
+is an error result naming the file it looked for; the server still starts, so
+the agent hears why.
+
+**Paged.** Every tool but `get_contract` (one contract) pages the list it
+answers with: it takes `limit` (1–1000, default 100) and `cursor`, and says
+`total`, `limit`, and `nextCursor` while more remain; pass `nextCursor` back
+as `cursor` for the next page. `get_impact` pages `usedBy`, `get_movers`
+`moved`. `get_findings` pages
+`findings` and `decided` with one cursor (`count` and `decidedTotal` are the
+totals).
 
 | tool               | input                                       | returns                                                                                                                                                                                                                                   |
 | ------------------ | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_components`  | —                                           | every contracted component: id, title, description, status, `intent`, prop names                                                                                                                                                          |
-| `get_contract`     | `{ id }`                                    | the full contract, or `nothingFits: true` with the known ids — never a near match                                                                                                                                                         |
+| `list_components`  | —                                           | every contracted component: id, title, description, status, `intent`, prop names; every contract that fails to load under `invalidContracts`, with its `file`, `id` and `diagnostics`                                                     |
+| `get_contract`     | `{ id }`                                    | the full contract; for an invalid one (a duplicate id included), an error with its `file` and `diagnostics`; else `nothingFits: true` with the known ids — never a near match                                                             |
 | `find_component`   | `{ description }`                           | components ranked by deterministic word overlap over id/title/description/intent; `nothingFits: true` with a reason                                                                                                                       |
 | `list_tokens`      | `{ prefix? }`                               | tokens under an id prefix: id, `$type`, resolved CSS value, alias target                                                                                                                                                                  |
 | `find_token`       | `{ use }`                                   | tokens ranked by word overlap over their ids; `nothingFits: true` with a reason                                                                                                                                                           |
@@ -1465,4 +1670,6 @@ nothing, rather than the closest thing.
 
 stdout carries only JSON-RPC response lines (the D8 stream invariant — a
 stray line would corrupt the transport); progress and errors go to stderr.
-Exits `0` when stdin closes, `1` on a flag or config error.
+A batch, a non-object, or a request with no `method` gets `-32600` (invalid
+request). Exits `0` when stdin closes, `1` on a flag error or when stdout
+closes under it (EPIPE), which ends the session.

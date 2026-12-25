@@ -109,6 +109,28 @@ const REQUIRED_STRING_FIELDS = [
 const isNonEmptyString = value => typeof value === "string" && value.length > 0
 
 /**
+ * Declare a finding's SUBJECT: the part of its entity it is about (issue
+ * #137). An exemption written with a `subject` covers only the findings whose
+ * `data.subject` carries every key and value it names, so accepting one
+ * prop's mismatch on a component no longer silences the next one. The caller
+ * names which of its own `data` fields identify that part (`["prop"]`,
+ * `["element", "property"]`); `core/` never names one itself. Only string
+ * values count, and `data` comes back untouched when none is present.
+ *
+ * @param {object|undefined} data
+ * @param {string[]} keys
+ * @returns {object|undefined}
+ */
+export function withSubject(data, keys) {
+  if (!data || typeof data !== "object") return data
+  const subject = {}
+  for (const key of keys)
+    if (typeof data[key] === "string") subject[key] = data[key]
+  if (Object.keys(subject).length === 0) return data
+  return { ...data, subject }
+}
+
+/**
  * Construct a finding, validating shape. Throws a clear Error when a
  * required field (`ruleId`, `severity`, `surface`, `side`, `entity`,
  * `message`) is missing, or when `severity`/`surface`/`side` isn't one of
@@ -190,6 +212,19 @@ export function compareEntities(a, b) {
     if (c !== 0) return c
   }
   return 0
+}
+
+/**
+ * A copy of `items` in natural `id` order (`compareEntities`), the order every
+ * check walks its contracts and tokens in. A missing list is an empty one;
+ * the input is never mutated.
+ *
+ * @template {{id: string}} T
+ * @param {T[]|undefined|null} items
+ * @returns {T[]}
+ */
+export function sortById(items) {
+  return [...(items || [])].sort((a, b) => compareEntities(a.id, b.id))
 }
 
 const compareRuleId = (a, b) =>

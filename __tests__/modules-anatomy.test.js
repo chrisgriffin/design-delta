@@ -14,6 +14,8 @@ import {
   runDesignAnatomyCheck,
 } from "../src/modules/anatomy.mjs"
 import { DECLINE_REASONS } from "../src/sources/react/jsx.mjs"
+import { expectOrderIndependent } from "./helpers/order-independent.mjs"
+import { deepFreeze } from "./helpers/frozen.mjs"
 
 function config(overrides = {}) {
   return { ...overrides }
@@ -85,20 +87,36 @@ function widgetContract(anatomy) {
   })
 }
 
+// `contracts` checked against a code census of `entries`.
+function check(contracts, ...entries) {
+  return runAnatomyCheck(contracts, jsxCensus(entries), config())
+}
+
+// A text node bound to the `label` prop, and code rendering it in a span
+// inside a div.
+const LABEL_TEXT = deepFreeze({ type: "text", content: { $prop: "label" } })
+const DIV_SPAN_LABEL = deepFreeze(
+  resolved(CODE_PATH, el("div", [el("span", [expr("label")])])),
+)
+
+// The widget contract with `anatomy`, checked against a census of `entries`.
+function checkWidget(anatomy, ...entries) {
+  return check([widgetContract(anatomy)], ...entries)
+}
+
 // ---------------------------------------------------------------------------
 // Each rule firing, in isolation.
 // ---------------------------------------------------------------------------
 
 describe("runAnatomyCheck — each rule firing", () => {
   it("anatomy/node-missing when a declared child is entirely absent", () => {
-    const contracts = [
-      widgetContract({
+    const findings = checkWidget(
+      {
         root: { type: "container", element: "div", children: ["label"] },
-        label: { type: "text", content: { $prop: "label" } },
-      }),
-    ]
-    const census = jsxCensus([resolved(CODE_PATH, el("div", []))])
-    const findings = runAnatomyCheck(contracts, census, config())
+        label: LABEL_TEXT,
+      },
+      resolved(CODE_PATH, el("div", [])),
+    )
     expect(findingIds(findings)).toEqual(["anatomy/node-missing"])
     expect(findings[0]).toEqual(
       expect.objectContaining({
@@ -107,21 +125,18 @@ describe("runAnatomyCheck — each rule firing", () => {
         side: "code",
         severity: "error",
         entity: "widget.label",
-        data: { element: "label" },
+        data: { element: "label", subject: { element: "label" } },
       }),
     )
   })
 
   it("anatomy/node-unexpected when the contract declares zero children but code renders one", () => {
-    const contracts = [
-      widgetContract({
+    const findings = checkWidget(
+      {
         root: { type: "container", element: "div" },
-      }),
-    ]
-    const census = jsxCensus([
-      resolved(CODE_PATH, el("div", [el("span", [expr("label")])])),
-    ])
-    const findings = runAnatomyCheck(contracts, census, config())
+      },
+      DIV_SPAN_LABEL,
+    )
     expect(findingIds(findings)).toEqual(["anatomy/node-unexpected"])
     expect(findings[0]).toEqual(
       expect.objectContaining({
@@ -133,80 +148,84 @@ describe("runAnatomyCheck — each rule firing", () => {
   })
 
   it("anatomy/element-mismatch when the contract says button but code renders div", () => {
-    const contracts = [
-      widgetContract({
+    const findings = checkWidget(
+      {
         root: { type: "container", element: "button" },
-      }),
-    ]
-    const census = jsxCensus([resolved(CODE_PATH, el("div", []))])
-    const findings = runAnatomyCheck(contracts, census, config())
+      },
+      resolved(CODE_PATH, el("div", [])),
+    )
     expect(findingIds(findings)).toEqual(["anatomy/element-mismatch"])
     expect(findings[0]).toEqual(
       expect.objectContaining({
         ruleId: "anatomy/element-mismatch",
         entity: "widget.root",
-        data: { element: "root", expected: "button", found: "div" },
+        data: {
+          element: "root",
+          expected: "button",
+          found: "div",
+          subject: { element: "root" },
+        },
       }),
     )
   })
 
   it("anatomy/element-mismatch also fires when the contract expects a DOM tag but code renders a custom component", () => {
-    const contracts = [
-      widgetContract({
+    const findings = checkWidget(
+      {
         root: { type: "container", element: "button" },
-      }),
-    ]
-    const census = jsxCensus([resolved(CODE_PATH, comp("FancyButton", []))])
-    const findings = runAnatomyCheck(contracts, census, config())
+      },
+      resolved(CODE_PATH, comp("FancyButton", [])),
+    )
     expect(findingIds(findings)).toEqual(["anatomy/element-mismatch"])
     expect(findings[0].data.found).toBe("<FancyButton/>")
   })
 
   it("anatomy/content-unbound when the bound prop is not rendered there", () => {
-    const contracts = [
-      widgetContract({
+    const findings = checkWidget(
+      {
         root: {
           type: "container",
           element: "div",
           content: { $prop: "label" },
         },
-      }),
-    ]
-    const census = jsxCensus([resolved(CODE_PATH, el("div", [text("Fixed")]))])
-    const findings = runAnatomyCheck(contracts, census, config())
+      },
+      resolved(CODE_PATH, el("div", [text("Fixed")])),
+    )
     expect(findingIds(findings)).toEqual(["anatomy/content-unbound"])
     expect(findings[0]).toEqual(
       expect.objectContaining({
         ruleId: "anatomy/content-unbound",
         entity: "widget.root",
-        data: { element: "root", content: { $prop: "label" } },
+        data: {
+          element: "root",
+          content: { $prop: "label" },
+          subject: { element: "root" },
+        },
       }),
     )
   })
 
   it("anatomy/content-unbound also fires for a mismatched literal string", () => {
-    const contracts = [
-      widgetContract({
+    const findings = checkWidget(
+      {
         root: { type: "container", element: "div", content: "Submit" },
-      }),
-    ]
-    const census = jsxCensus([resolved(CODE_PATH, el("div", [text("Cancel")]))])
-    const findings = runAnatomyCheck(contracts, census, config())
+      },
+      resolved(CODE_PATH, el("div", [text("Cancel")])),
+    )
     expect(findingIds(findings)).toEqual(["anatomy/content-unbound"])
   })
 
   it("anatomy/coverage-declined when the jsx census could not resolve the component, and nothing else fires", () => {
-    const contracts = [
-      widgetContract({
+    const findings = checkWidget(
+      {
         root: {
           type: "container",
           element: "button",
           content: { $prop: "label" },
         },
-      }),
-    ]
-    const census = jsxCensus([declined(CODE_PATH, "conditional-render")])
-    const findings = runAnatomyCheck(contracts, census, config())
+      },
+      declined(CODE_PATH, "conditional-render"),
+    )
     expect(findingIds(findings)).toEqual(["anatomy/coverage-declined"])
     expect(findings[0]).toEqual(
       expect.objectContaining({
@@ -230,40 +249,41 @@ describe("runAnatomyCheck — DOM attributes (#364)", () => {
     attributes,
     ...extra,
   })
+  // `<input type="text" {...rest} />`: the attribute set is not fully known.
+  const SPREAD_TEXT_INPUT = resolved(
+    CODE_PATH,
+    withAttrs(el("input"), { type: "text" }, { attributesResolved: false }),
+  )
 
   it("a matching literal is silent; an undeclared attribute in code is not drift", () => {
-    const contracts = [
-      widgetContract({
-        root: {
-          type: "container",
-          element: "button",
-          attributes: { role: "button" },
+    expect(
+      checkWidget(
+        {
+          root: {
+            type: "container",
+            element: "button",
+            attributes: { role: "button" },
+          },
         },
-      }),
-    ]
-    const census = jsxCensus([
-      resolved(
-        CODE_PATH,
-        withAttrs(el("button"), { role: "button", "aria-label": "Close" }),
+        resolved(
+          CODE_PATH,
+          withAttrs(el("button"), { role: "button", "aria-label": "Close" }),
+        ),
       ),
-    ])
-    expect(runAnatomyCheck(contracts, census, config())).toEqual([])
+    ).toEqual([])
   })
 
   it("anatomy/attribute-mismatch when both sides are literal and differ", () => {
-    const contracts = [
-      widgetContract({
+    const findings = checkWidget(
+      {
         root: {
           type: "container",
           element: "button",
           attributes: { type: "button" },
         },
-      }),
-    ]
-    const census = jsxCensus([
+      },
       resolved(CODE_PATH, withAttrs(el("button"), { type: "submit" })),
-    ])
-    const findings = runAnatomyCheck(contracts, census, config())
+    )
     expect(findingIds(findings)).toEqual(["anatomy/attribute-mismatch"])
     expect(findings[0]).toEqual(
       expect.objectContaining({
@@ -274,23 +294,23 @@ describe("runAnatomyCheck — DOM attributes (#364)", () => {
           attribute: "type",
           expected: "button",
           found: "submit",
+          subject: { element: "root", attribute: "type" },
         },
       }),
     )
   })
 
   it("anatomy/attribute-missing when the code sets nothing and the set was resolved", () => {
-    const contracts = [
-      widgetContract({
+    const findings = checkWidget(
+      {
         root: {
           type: "container",
           element: "div",
           attributes: { role: "status", "aria-live": "polite" },
         },
-      }),
-    ]
-    const census = jsxCensus([resolved(CODE_PATH, el("div"))])
-    const findings = runAnatomyCheck(contracts, census, config())
+      },
+      resolved(CODE_PATH, el("div")),
+    )
     expect(findingIds(findings)).toEqual([
       "anatomy/attribute-missing",
       "anatomy/attribute-missing",
@@ -299,44 +319,35 @@ describe("runAnatomyCheck — DOM attributes (#364)", () => {
   })
 
   it("anatomy/attribute-unresolved (review) when the value is computed", () => {
-    const contracts = [
-      widgetContract({
+    const findings = checkWidget(
+      {
         root: {
           type: "container",
           element: "button",
           attributes: { "aria-label": "Close" },
         },
-      }),
-    ]
-    const census = jsxCensus([
+      },
       resolved(
         CODE_PATH,
         withAttrs(el("button"), { "aria-label": { unresolved: true } }),
       ),
-    ])
-    const findings = runAnatomyCheck(contracts, census, config())
+    )
     expect(findingIds(findings)).toEqual(["anatomy/attribute-unresolved"])
     expect(findings[0].severity).toBe("review")
     expect(findings[0].message).toContain("computes its value")
   })
 
   it("anatomy/attribute-unresolved (review), not missing, when a spread makes the set unknowable", () => {
-    const contracts = [
-      widgetContract({
+    const findings = checkWidget(
+      {
         root: {
           type: "container",
           element: "input",
           attributes: { type: "text", "aria-invalid": "false" },
         },
-      }),
-    ]
-    const census = jsxCensus([
-      resolved(
-        CODE_PATH,
-        withAttrs(el("input"), { type: "text" }, { attributesResolved: false }),
-      ),
-    ])
-    const findings = runAnatomyCheck(contracts, census, config())
+      },
+      SPREAD_TEXT_INPUT,
+    )
     expect(findingIds(findings)).toEqual(["anatomy/attribute-unresolved"])
     expect(findings[0].data.attribute).toBe("aria-invalid")
     expect(findings[0].message).toContain("spreads props")
@@ -345,22 +356,16 @@ describe("runAnatomyCheck — DOM attributes (#364)", () => {
   it("a literal that DISAGREES under a spread is unresolved (review), never a mismatch error", () => {
     // `<input type="text" {...rest} />` — `rest` may set `type` too, and the
     // adapter records no order, so the literal is not the last word.
-    const contracts = [
-      widgetContract({
+    const findings = checkWidget(
+      {
         root: {
           type: "container",
           element: "input",
           attributes: { type: "button" },
         },
-      }),
-    ]
-    const census = jsxCensus([
-      resolved(
-        CODE_PATH,
-        withAttrs(el("input"), { type: "text" }, { attributesResolved: false }),
-      ),
-    ])
-    const findings = runAnatomyCheck(contracts, census, config())
+      },
+      SPREAD_TEXT_INPUT,
+    )
     expect(findingIds(findings)).toEqual(["anatomy/attribute-unresolved"])
     expect(findings[0].severity).toBe("review")
     expect(findings[0].data).toEqual({
@@ -368,62 +373,64 @@ describe("runAnatomyCheck — DOM attributes (#364)", () => {
       attribute: "type",
       expected: "button",
       found: "text",
+      subject: { element: "root", attribute: "type" },
     })
   })
 
   it("a literal that AGREES under a spread is silent — the best evidence available", () => {
-    const contracts = [
-      widgetContract({
-        root: {
-          type: "container",
-          element: "input",
-          attributes: { type: "text" },
+    expect(
+      checkWidget(
+        {
+          root: {
+            type: "container",
+            element: "input",
+            attributes: { type: "text" },
+          },
         },
-      }),
-    ]
-    const census = jsxCensus([
-      resolved(
-        CODE_PATH,
-        withAttrs(el("input"), { type: "text" }, { attributesResolved: false }),
+        resolved(
+          CODE_PATH,
+          withAttrs(
+            el("input"),
+            { type: "text" },
+            { attributesResolved: false },
+          ),
+        ),
       ),
-    ])
-    expect(runAnatomyCheck(contracts, census, config())).toEqual([])
+    ).toEqual([])
   })
 
   it("declaring nothing checks nothing — an existing contract is unaffected", () => {
-    const contracts = [
-      widgetContract({ root: { type: "container", element: "button" } }),
-    ]
-    const census = jsxCensus([
-      resolved(
-        CODE_PATH,
-        withAttrs(
-          el("button"),
-          { type: "submit" },
-          { attributesResolved: false },
+    expect(
+      checkWidget(
+        { root: { type: "container", element: "button" } },
+        resolved(
+          CODE_PATH,
+          withAttrs(
+            el("button"),
+            { type: "submit" },
+            { attributesResolved: false },
+          ),
         ),
       ),
-    ])
-    expect(runAnatomyCheck(contracts, census, config())).toEqual([])
+    ).toEqual([])
   })
 })
 
 describe("runAnatomyCheck — silence, one reason at a time", () => {
   it("clean parity produces no findings", () => {
-    const contracts = [
-      widgetContract({
-        root: {
-          type: "container",
-          element: "div",
-          children: ["label"],
+    expect(
+      checkWidget(
+        {
+          root: {
+            type: "container",
+            element: "div",
+            children: ["label"],
+          },
+          label: LABEL_TEXT,
         },
-        label: { type: "text", content: { $prop: "label" } },
-      }),
-    ]
-    const census = jsxCensus([
-      resolved(CODE_PATH, el("div", [el("span", [expr("label")])])),
-    ])
-    expect(runAnatomyCheck(contracts, census, config())).toEqual([])
+        DIV_SPAN_LABEL,
+      ),
+    ).toEqual([])
   })
 
   it("every adapter decline reason produces coverage-declined only, never a structural finding", () => {
@@ -432,14 +439,13 @@ describe("runAnatomyCheck — silence, one reason at a time", () => {
     // list that silently stops covering every reason is exactly the gap this
     // test exists to close.
     for (const reason of DECLINE_REASONS) {
-      const contracts = [
-        widgetContract({
+      const findings = checkWidget(
+        {
           root: { type: "container", element: "button", children: ["label"] },
-          label: { type: "text", content: { $prop: "label" } },
-        }),
-      ]
-      const census = jsxCensus([declined(CODE_PATH, reason)])
-      const findings = runAnatomyCheck(contracts, census, config())
+          label: LABEL_TEXT,
+        },
+        declined(CODE_PATH, reason),
+      )
       expect(findingIds(findings)).toEqual(["anatomy/coverage-declined"])
       expect(findings[0].data).toEqual({ reason })
     }
@@ -450,129 +456,122 @@ describe("runAnatomyCheck — silence, one reason at a time", () => {
     // component instead of discarding them, and changes nothing here: matching
     // them to a contract's variants is step 3, and until it lands the extra
     // field must not shift a single finding.
-    const contracts = [
-      widgetContract({
+    const findings = checkWidget(
+      {
         root: { type: "container", element: "button", children: ["label"] },
-        label: { type: "text", content: { $prop: "label" } },
-      }),
-    ]
-    const census = jsxCensus([
+        label: LABEL_TEXT,
+      },
       {
         ...declined(CODE_PATH, "divergent-roots"),
         branches: [el("a", [expr("label")]), el("button", [expr("label")])],
       },
-    ])
-    const findings = runAnatomyCheck(contracts, census, config())
+    )
     expect(findingIds(findings)).toEqual(["anatomy/coverage-declined"])
     expect(findings[0].data).toEqual({ reason: "divergent-roots" })
   })
 
   it("a presentIf node's absence is never node-missing", () => {
-    const contracts = [
-      widgetContract({
-        root: {
-          type: "container",
-          element: "div",
-          children: ["icon", "label"],
-        },
-        icon: { type: "glyph", element: "svg", presentIf: "hasIcon" },
-        label: { type: "text", content: { $prop: "label" } },
-      }),
-    ]
     // Code never renders the icon at all (no conditional — a resolvable
     // component whose variant simply never shows it), so the declared/actual
     // child counts differ (2 vs 1) purely because of the presentIf sibling.
-    const census = jsxCensus([
-      resolved(CODE_PATH, el("div", [el("span", [expr("label")])])),
-    ])
-    expect(runAnatomyCheck(contracts, census, config())).toEqual([])
+    expect(
+      checkWidget(
+        {
+          root: {
+            type: "container",
+            element: "div",
+            children: ["icon", "label"],
+          },
+          icon: { type: "glyph", element: "svg", presentIf: "hasIcon" },
+          label: LABEL_TEXT,
+        },
+        DIV_SPAN_LABEL,
+      ),
+    ).toEqual([])
   })
 
   it("a presentIf node that IS present is still checked normally", () => {
-    const contracts = [
-      widgetContract({
+    const findings = checkWidget(
+      {
         root: { type: "container", element: "div", children: ["icon"] },
         icon: { type: "glyph", element: "svg", presentIf: "hasIcon" },
-      }),
-    ]
-    const census = jsxCensus([resolved(CODE_PATH, el("div", [el("div", [])]))])
-    const findings = runAnatomyCheck(contracts, census, config())
+      },
+      resolved(CODE_PATH, el("div", [el("div", [])])),
+    )
     expect(findingIds(findings)).toEqual(["anatomy/element-mismatch"])
     expect(findings[0].entity).toBe("widget.icon")
   })
 
   it("an instance node's absence IS still node-missing", () => {
-    const contracts = [
-      widgetContract({
+    const findings = checkWidget(
+      {
         root: { type: "container", element: "div", children: ["icon"] },
         icon: { type: "instance", instanceOf: "Icon" },
-      }),
-    ]
-    const census = jsxCensus([resolved(CODE_PATH, el("div", []))])
-    const findings = runAnatomyCheck(contracts, census, config())
+      },
+      resolved(CODE_PATH, el("div", [])),
+    )
     expect(findingIds(findings)).toEqual(["anatomy/node-missing"])
     expect(findings[0].entity).toBe("widget.icon")
   })
 
   it("an instance node's own element/content are never compared, and its children never descended into", () => {
-    const contracts = [
-      widgetContract({
-        root: { type: "container", element: "div", children: ["icon"] },
-        // Declares an element AND content that plainly disagree with what
-        // the census shows below — an instance node is never checked past
-        // its own presence.
-        icon: {
-          type: "instance",
-          instanceOf: "Icon",
-          element: "svg",
-          content: "should never be compared",
+    expect(
+      checkWidget(
+        {
+          root: { type: "container", element: "div", children: ["icon"] },
+          // Declares an element AND content that plainly disagree with what
+          // the census shows below — an instance node is never checked past
+          // its own presence.
+          icon: {
+            type: "instance",
+            instanceOf: "Icon",
+            element: "svg",
+            content: "should never be compared",
+          },
         },
-      }),
-    ]
-    const census = jsxCensus([
-      resolved(
-        CODE_PATH,
-        el("div", [comp("Icon", [el("span", [text("noise")])])]),
+        resolved(
+          CODE_PATH,
+          el("div", [comp("Icon", [el("span", [text("noise")])])]),
+        ),
       ),
-    ])
-    expect(runAnatomyCheck(contracts, census, config())).toEqual([])
+    ).toEqual([])
   })
 
   it("a children-count mismatch (declared > 0) stays silent for the whole region — no missing, no unexpected, no descent", () => {
-    const contracts = [
-      widgetContract({
-        root: {
-          type: "container",
-          element: "div",
-          children: ["icon", "label"],
-        },
-        // Declares element: "button" for icon — if this module DID descend
-        // despite the count mismatch, it would wrongly fire element-mismatch
-        // against whichever actual child it guessed corresponded to "icon".
-        icon: { type: "glyph", element: "svg" },
-        label: { type: "text", content: { $prop: "label" } },
-      }),
-    ]
     // Only ONE structural child actually renders (2 declared, 1 actual) —
     // ambiguous which declared name it corresponds to.
-    const census = jsxCensus([
-      resolved(CODE_PATH, el("div", [el("span", [expr("label")])])),
-    ])
-    expect(runAnatomyCheck(contracts, census, config())).toEqual([])
+    expect(
+      checkWidget(
+        {
+          root: {
+            type: "container",
+            element: "div",
+            children: ["icon", "label"],
+          },
+          // Declares element: "button" for icon — if this module DID descend
+          // despite the count mismatch, it would wrongly fire element-mismatch
+          // against whichever actual child it guessed corresponded to "icon".
+          icon: { type: "glyph", element: "svg" },
+          label: LABEL_TEXT,
+        },
+        DIV_SPAN_LABEL,
+      ),
+    ).toEqual([])
   })
 
   it("an unknown content child silences content-unbound for that node", () => {
-    const contracts = [
-      widgetContract({
-        root: {
-          type: "container",
-          element: "span",
-          content: { $prop: "label" },
+    expect(
+      checkWidget(
+        {
+          root: {
+            type: "container",
+            element: "span",
+            content: { $prop: "label" },
+          },
         },
-      }),
-    ]
-    const census = jsxCensus([resolved(CODE_PATH, el("span", [unknown()]))])
-    expect(runAnatomyCheck(contracts, census, config())).toEqual([])
+        resolved(CODE_PATH, el("span", [unknown()])),
+      ),
+    ).toEqual([])
   })
 
   it("a contract with no sources.code.path is skipped entirely, silently", () => {
@@ -593,9 +592,7 @@ describe("runAnatomyCheck — silence, one reason at a time", () => {
   })
 
   it("a contract with no anatomy.root is skipped, silently", () => {
-    const contracts = [widgetContract({})]
-    const census = jsxCensus([resolved(CODE_PATH, el("div", []))])
-    expect(runAnatomyCheck(contracts, census, config())).toEqual([])
+    expect(checkWidget({}, resolved(CODE_PATH, el("div", [])))).toEqual([])
   })
 
   it("an anatomy child name not present in the anatomy map is skipped defensively, never a crash", () => {
@@ -650,17 +647,11 @@ describe("runAnatomyCheck — determinism", () => {
       resolved("beta.tsx", el("div", [])),
     ])
 
-    const a = JSON.stringify(
-      runAnatomyCheck([alphaContract, betaContract], census, config()),
+    expectOrderIndependent(
+      contracts => runAnatomyCheck(contracts, census, config()),
+      [alphaContract, betaContract],
+      ["alpha.root", "beta.root"],
     )
-    const b = JSON.stringify(
-      runAnatomyCheck([betaContract, alphaContract], census, config()),
-    )
-    expect(a).toBe(b)
-    expect(JSON.parse(a).map(f => f.entity)).toEqual([
-      "alpha.root",
-      "beta.root",
-    ])
   })
 })
 
@@ -689,11 +680,36 @@ describe("runAnatomyCheck — partial trees (#156)", () => {
     }),
   ]
 
+  // A `<time>` whose own content is the `children` prop.
+  const TIME_CONTENT = [
+    contract("timestamp", {
+      sources: { code: { path: CODE } },
+      anatomy: {
+        root: { type: "text", element: "time", content: { $prop: "children" } },
+      },
+    }),
+  ]
+
+  // The branches rendered different child counts, so the children list is
+  // withheld: `childrenResolved: false` means NOT KNOWN, not none.
+  const WITHHELD_CHILDREN = {
+    file: CODE,
+    resolvable: true,
+    root: {
+      kind: "element",
+      tag: "time",
+      children: [],
+      childrenResolved: false,
+    },
+    partial: true,
+    unresolvedAt: ["root children"],
+  }
+
   it("reports coverage-partial, naming the positions not compared", () => {
-    const census = jsxCensus([
+    const findings = check(
+      contracts,
       partial(CODE, el("time", [unresolved()]), ["root > 0"]),
-    ])
-    const findings = runAnatomyCheck(contracts, census, config())
+    )
     const partialFinding = findings.find(
       f => f.ruleId === "anatomy/coverage-partial",
     )
@@ -707,10 +723,10 @@ describe("runAnatomyCheck — partial trees (#156)", () => {
     // `label` is declared as a `span`. The code position is unresolved, so a
     // mismatch must NOT be claimed — the branches disagreed, and this module
     // has no idea which one a reader meant.
-    const census = jsxCensus([
+    const findings = check(
+      contracts,
       partial(CODE, el("time", [unresolved()]), ["root > 0"]),
-    ])
-    const findings = runAnatomyCheck(contracts, census, config())
+    )
     expect(findingIds(findings)).toEqual(["anatomy/coverage-partial"])
   })
 
@@ -718,10 +734,10 @@ describe("runAnatomyCheck — partial trees (#156)", () => {
     // The whole point of partial comparison: the invariant root is compared
     // normally. Declaring `time` while the code renders `div` is a real
     // mismatch and must still fire.
-    const census = jsxCensus([
+    const findings = check(
+      contracts,
       partial(CODE, el("div", [unresolved()]), ["root > 0"]),
-    ])
-    const findings = runAnatomyCheck(contracts, census, config())
+    )
     expect(findingIds(findings)).toContain("anatomy/element-mismatch")
   })
 
@@ -729,21 +745,7 @@ describe("runAnatomyCheck — partial trees (#156)", () => {
     // `children: []` with `childrenResolved: false` means NOT KNOWN, not none.
     // Reading it as "none" would emit node-missing for every declared child —
     // the exact false finding this path exists to prevent.
-    const census = jsxCensus([
-      {
-        file: CODE,
-        resolvable: true,
-        root: {
-          kind: "element",
-          tag: "time",
-          children: [],
-          childrenResolved: false,
-        },
-        partial: true,
-        unresolvedAt: ["root children"],
-      },
-    ])
-    const findings = runAnatomyCheck(contracts, census, config())
+    const findings = check(contracts, WITHHELD_CHILDREN)
     expect(findingIds(findings)).toEqual(["anatomy/coverage-partial"])
   })
 
@@ -758,10 +760,10 @@ describe("runAnatomyCheck — partial trees (#156)", () => {
         anatomy: { root: { type: "container", element: "time" } },
       }),
     ]
-    const census = jsxCensus([
+    const findings = check(
+      noChildren,
       partial(CODE, el("time", [unresolved()]), ["root > 0"]),
-    ])
-    const findings = runAnatomyCheck(noChildren, census, config())
+    )
     expect(findingIds(findings)).toEqual(["anatomy/coverage-partial"])
   })
 
@@ -769,59 +771,20 @@ describe("runAnatomyCheck — partial trees (#156)", () => {
     // An unresolved position could be holding this node's content. Comparing
     // against only the children that DID resolve reports the declared binding
     // as absent when it may be exactly what that position renders.
-    const contentContract = [
-      contract("timestamp", {
-        sources: { code: { path: CODE } },
-        anatomy: {
-          root: {
-            type: "text",
-            element: "time",
-            content: { $prop: "children" },
-          },
-        },
-      }),
-    ]
-    const census = jsxCensus([
+    const findings = check(
+      TIME_CONTENT,
       partial(CODE, el("time", [unresolved()]), ["root > 0"]),
-    ])
-    const findings = runAnatomyCheck(contentContract, census, config())
+    )
     expect(findingIds(findings)).toEqual(["anatomy/coverage-partial"])
   })
 
   it("stays silent on content when the children list itself is withheld", () => {
-    const contentContract = [
-      contract("timestamp", {
-        sources: { code: { path: CODE } },
-        anatomy: {
-          root: {
-            type: "text",
-            element: "time",
-            content: { $prop: "children" },
-          },
-        },
-      }),
-    ]
-    const census = jsxCensus([
-      {
-        file: CODE,
-        resolvable: true,
-        root: {
-          kind: "element",
-          tag: "time",
-          children: [],
-          childrenResolved: false,
-        },
-        partial: true,
-        unresolvedAt: ["root children"],
-      },
-    ])
-    const findings = runAnatomyCheck(contentContract, census, config())
+    const findings = check(TIME_CONTENT, WITHHELD_CHILDREN)
     expect(findingIds(findings)).toEqual(["anatomy/coverage-partial"])
   })
 
   it("does not report partial for a fully-resolved component", () => {
-    const census = jsxCensus([resolved(CODE, el("time", [el("span")]))])
-    const findings = runAnatomyCheck(contracts, census, config())
+    const findings = check(contracts, resolved(CODE, el("time", [el("span")])))
     expect(findingIds(findings)).not.toContain("anatomy/coverage-partial")
   })
 })
@@ -858,11 +821,14 @@ describe("runAnatomyCheck — variant-keyed anatomy (#429)", () => {
     children: [el("span", [expr("label")])],
   })
 
+  // A divergent-roots component whose branches render a button and a link.
+  const BUTTON_OR_LINK = branched(CODE_PATH, [
+    shell(el("button")),
+    shell(el("a")),
+  ])
+
   it("compares each rendered branch against the shape it matches, and declines nothing", () => {
-    const census = jsxCensus([
-      branched(CODE_PATH, [shell(el("button")), shell(el("a"))]),
-    ])
-    expect(runAnatomyCheck([twoShapes()], census, config())).toEqual([])
+    expect(check([twoShapes()], BUTTON_OR_LINK)).toEqual([])
   })
 
   it("checks a matched branch with the same node rules a single-tree component gets", () => {
@@ -870,29 +836,33 @@ describe("runAnatomyCheck — variant-keyed anatomy (#429)", () => {
     // renders nothing there is a real `node-missing` — and the finding says
     // WHICH shape it came from, since a variant component reports from more
     // than one tree.
-    const census = jsxCensus([
+    const findings = check(
+      [twoShapes()],
       branched(CODE_PATH, [shell(el("button")), el("a", [])]),
-    ])
-    const findings = runAnatomyCheck([twoShapes()], census, config())
+    )
     expect(findingIds(findings)).toEqual(["anatomy/node-missing"])
     expect(findings[0]).toEqual(
       expect.objectContaining({
         entity: "widget.label",
-        data: { element: "label", variant: "asLink" },
+        data: {
+          element: "label",
+          variant: "asLink",
+          subject: { element: "label" },
+        },
       }),
     )
     expect(findings[0].message).toMatch(/variant "asLink"/)
   })
 
   it("anatomy/variant-unexpected when a rendered branch matches no declared shape", () => {
-    const census = jsxCensus([
+    const findings = check(
+      [twoShapes()],
       branched(CODE_PATH, [
         shell(el("button")),
         shell(el("a")),
         shell(el("summary")),
       ]),
-    ])
-    const findings = runAnatomyCheck([twoShapes()], census, config())
+    )
     expect(findingIds(findings)).toEqual(["anatomy/variant-unexpected"])
     expect(findings[0]).toEqual(
       expect.objectContaining({
@@ -907,10 +877,10 @@ describe("runAnatomyCheck — variant-keyed anatomy (#429)", () => {
   })
 
   it("anatomy/variant-missing when a declared variant matches no rendered branch", () => {
-    const census = jsxCensus([
+    const findings = check(
+      [twoShapes()],
       branched(CODE_PATH, [shell(el("button")), shell(el("span"))]),
-    ])
-    const findings = runAnatomyCheck([twoShapes()], census, config())
+    )
     expect(findingIds(findings)).toEqual([
       "anatomy/variant-missing",
       "anatomy/variant-unexpected",
@@ -926,26 +896,23 @@ describe("runAnatomyCheck — variant-keyed anatomy (#429)", () => {
   })
 
   it("reports the BASE anatomy the same way when nothing renders its root", () => {
-    const census = jsxCensus([
+    const findings = check(
+      [twoShapes()],
       branched(CODE_PATH, [shell(el("a")), shell(el("span"))]),
-    ])
-    const findings = runAnatomyCheck([twoShapes()], census, config())
+    )
     const missing = findings.find(f => f.ruleId === "anatomy/variant-missing")
     expect(missing.data).toEqual({ expected: "button" })
     expect(missing.message).toMatch(/base anatomy/)
   })
 
   it("still declines a divergent-roots component whose contract declares no variants", () => {
-    const contracts = [
-      widgetContract({
+    const findings = checkWidget(
+      {
         root: { type: "container", element: "button", children: ["label"] },
         label: { type: "text", element: "span", content: { $prop: "label" } },
-      }),
-    ]
-    const census = jsxCensus([
-      branched(CODE_PATH, [shell(el("button")), shell(el("a"))]),
-    ])
-    const findings = runAnatomyCheck(contracts, census, config())
+      },
+      BUTTON_OR_LINK,
+    )
     expect(findingIds(findings)).toEqual(["anatomy/coverage-declined"])
     expect(findings[0].data).toEqual({ reason: "divergent-roots" })
   })
@@ -953,8 +920,10 @@ describe("runAnatomyCheck — variant-keyed anatomy (#429)", () => {
   it("still declines when the contract declares variants but no branches were carried", () => {
     // `branches` is omitted whenever a branch did not resolve on its own —
     // there is nothing to match, so the decline stands.
-    const census = jsxCensus([declined(CODE_PATH, "divergent-roots")])
-    const findings = runAnatomyCheck([twoShapes()], census, config())
+    const findings = check(
+      [twoShapes()],
+      declined(CODE_PATH, "divergent-roots"),
+    )
     expect(findingIds(findings)).toEqual(["anatomy/coverage-declined"])
   })
 
@@ -967,10 +936,7 @@ describe("runAnatomyCheck — variant-keyed anatomy (#429)", () => {
         root: { type: "container", element: "button" },
       }),
     ]
-    const census = jsxCensus([
-      branched(CODE_PATH, [shell(el("button")), shell(el("a"))]),
-    ])
-    const findings = runAnatomyCheck(contracts, census, config())
+    const findings = check(contracts, BUTTON_OR_LINK)
     expect(findingIds(findings)).toEqual(["anatomy/coverage-declined"])
     expect(findings[0].message).toMatch(/root element "button"/)
   })
@@ -979,30 +945,27 @@ describe("runAnatomyCheck — variant-keyed anatomy (#429)", () => {
     // Nothing to match ON: a root that declares no element is not a shape
     // structural matching can place, and a variant inheriting that root is
     // not either.
-    const contracts = [
-      widgetContract({
+    const findings = checkWidget(
+      {
         root: { type: "container", children: ["label"] },
         label: { type: "text", element: "span", content: { $prop: "label" } },
         $variants: { asLink: { root: { type: "container", element: "a" } } },
-      }),
-    ]
-    const census = jsxCensus([
-      branched(CODE_PATH, [shell(el("button")), shell(el("a"))]),
-    ])
-    const findings = runAnatomyCheck(contracts, census, config())
+      },
+      BUTTON_OR_LINK,
+    )
     expect(findingIds(findings)).toEqual(["anatomy/coverage-declined"])
     expect(findings[0].message).toMatch(/no root element/)
   })
 
   it("declines rather than guess when two rendered branches share a root element", () => {
-    const census = jsxCensus([
+    const findings = check(
+      [twoShapes()],
       branched(CODE_PATH, [
         shell(el("button")),
         shell(el("a")),
         el("button", []),
       ]),
-    ])
-    const findings = runAnatomyCheck([twoShapes()], census, config())
+    )
     expect(findingIds(findings)).toEqual(["anatomy/coverage-declined"])
     expect(findings[0].message).toMatch(/more than once/)
   })
@@ -1017,10 +980,12 @@ describe("runAnatomyCheck — variant-keyed anatomy (#429)", () => {
         root: { type: "container", element: "<Link/>" },
       }),
     ]
-    const census = jsxCensus([
-      branched(CODE_PATH, [shell(el("button")), shell(comp("Link"))]),
-    ])
-    expect(runAnatomyCheck(contracts, census, config())).toEqual([])
+    expect(
+      check(
+        contracts,
+        branched(CODE_PATH, [shell(el("button")), shell(comp("Link"))]),
+      ),
+    ).toEqual([])
   })
 
   it("honors config severity for the variant rules like every other rule", () => {
@@ -1065,6 +1030,22 @@ function designCensus(layers, { matchKey = MATCH_KEY, unit } = {}) {
   }
 }
 
+// The design-side widget contract with `anatomy`, checked against one
+// census entry whose layer tree is `root`.
+function checkDesign(anatomy, root, cfg = config()) {
+  return runDesignAnatomyCheck(
+    [designContract(anatomy)],
+    designCensus(root),
+    cfg,
+  )
+}
+
+// A root container whose one declared child is a text node named `label`.
+const LABELLED = deepFreeze({
+  root: { type: "container", children: ["label"] },
+  label: { type: "text" },
+})
+
 function layer(name, type, children) {
   return {
     name,
@@ -1075,17 +1056,7 @@ function layer(name, type, children) {
 
 describe("runDesignAnatomyCheck — each rule firing, side: design", () => {
   it("anatomy/node-missing when the design component carries no layer for a declared node", () => {
-    const contracts = [
-      designContract({
-        root: { type: "container", children: ["label"] },
-        label: { type: "text" },
-      }),
-    ]
-    const findings = runDesignAnatomyCheck(
-      contracts,
-      designCensus(layer("Widget", "container", [])),
-      config(),
-    )
+    const findings = checkDesign(LABELLED, layer("Widget", "container", []))
     expect(findings).toHaveLength(1)
     expect(findings[0]).toEqual(
       expect.objectContaining({
@@ -1093,17 +1064,19 @@ describe("runDesignAnatomyCheck — each rule firing, side: design", () => {
         side: "design",
         surface: "anatomy",
         entity: "widget.label",
-        data: { element: "label", layer: "label" },
+        data: {
+          element: "label",
+          layer: "label",
+          subject: { element: "label" },
+        },
       }),
     )
   })
 
   it("anatomy/node-unexpected for a layer the contract declares no node for", () => {
-    const contracts = [designContract({ root: { type: "container" } })]
-    const findings = runDesignAnatomyCheck(
-      contracts,
-      designCensus(layer("Widget", "container", [layer("Icon", "vector")])),
-      config(),
+    const findings = checkDesign(
+      { root: { type: "container" } },
+      layer("Widget", "container", [layer("Icon", "vector")]),
     )
     expect(findings).toHaveLength(1)
     expect(findings[0]).toEqual(
@@ -1117,18 +1090,9 @@ describe("runDesignAnatomyCheck — each rule firing, side: design", () => {
   })
 
   it("anatomy/element-mismatch when the declared node type is not the layer's type", () => {
-    const contracts = [
-      designContract({
-        root: { type: "container", children: ["label"] },
-        label: { type: "text" },
-      }),
-    ]
-    const findings = runDesignAnatomyCheck(
-      contracts,
-      designCensus(
-        layer("Widget", "container", [layer("label", "container", [])]),
-      ),
-      config(),
+    const findings = checkDesign(
+      LABELLED,
+      layer("Widget", "container", [layer("label", "container", [])]),
     )
     expect(findings).toHaveLength(1)
     expect(findings[0]).toEqual(
@@ -1136,28 +1100,27 @@ describe("runDesignAnatomyCheck — each rule firing, side: design", () => {
         ruleId: "anatomy/element-mismatch",
         side: "design",
         entity: "widget.label",
-        data: { element: "label", expected: "text", found: "container" },
+        data: {
+          element: "label",
+          expected: "text",
+          found: "container",
+          subject: { element: "label" },
+        },
       }),
     )
   })
 
   it("a matching tree produces nothing at all", () => {
-    const contracts = [
-      designContract({
+    const findings = checkDesign(
+      {
         root: { type: "container", children: ["label", "icon"] },
         label: { type: "text" },
         icon: { type: "vector" },
-      }),
-    ]
-    const findings = runDesignAnatomyCheck(
-      contracts,
-      designCensus(
-        layer("Widget", "container", [
-          layer("label", "text"),
-          layer("icon", "vector"),
-        ]),
-      ),
-      config(),
+      },
+      layer("Widget", "container", [
+        layer("label", "text"),
+        layer("icon", "vector"),
+      ]),
     )
     expect(findings).toEqual([])
   })
@@ -1184,62 +1147,42 @@ describe("runDesignAnatomyCheck — locating a node's layer", () => {
       config(),
     )
     expect(missing[0].message).toContain('"Label Text"')
-    expect(missing[0].data).toEqual({ element: "label", layer: "Label Text" })
+    expect(missing[0].data).toEqual({
+      element: "label",
+      layer: "Label Text",
+      subject: { element: "label" },
+    })
   })
 
   it("case and separators are folded — `iconLeft` locates a layer named `Icon Left`", () => {
-    const contracts = [
-      designContract({
+    const findings = checkDesign(
+      {
         root: { type: "container", children: ["iconLeft"] },
         iconLeft: { type: "vector" },
-      }),
-    ]
-    const findings = runDesignAnatomyCheck(
-      contracts,
-      designCensus(
-        layer("Widget", "container", [layer("Icon Left", "vector")]),
-      ),
-      config(),
+      },
+      layer("Widget", "container", [layer("Icon Left", "vector")]),
     )
     expect(findings).toEqual([])
   })
 
   it("two sibling layers a node could equally be: nothing is asserted for that node or its siblings", () => {
-    const contracts = [
-      designContract({
-        root: { type: "container", children: ["label"] },
-        label: { type: "text" },
-      }),
-    ]
-    const findings = runDesignAnatomyCheck(
-      contracts,
-      designCensus(
-        layer("Widget", "container", [
-          layer("Label", "text"),
-          layer("LABEL", "container"),
-        ]),
-      ),
-      config(),
+    const findings = checkDesign(
+      LABELLED,
+      layer("Widget", "container", [
+        layer("Label", "text"),
+        layer("LABEL", "container"),
+      ]),
     )
     expect(findings).toEqual([])
   })
 
   it("an exact name wins over a folded one, so an exact pair is never ambiguous", () => {
-    const contracts = [
-      designContract({
-        root: { type: "container", children: ["label"] },
-        label: { type: "text" },
-      }),
-    ]
-    const findings = runDesignAnatomyCheck(
-      contracts,
-      designCensus(
-        layer("Widget", "container", [
-          layer("label", "text"),
-          layer("LABEL", "container"),
-        ]),
-      ),
-      config(),
+    const findings = checkDesign(
+      LABELLED,
+      layer("Widget", "container", [
+        layer("label", "text"),
+        layer("LABEL", "container"),
+      ]),
     )
     // The exact match claimed `label`, so nothing went unlocated and the
     // leftover `LABEL` is unambiguously extra.
@@ -1249,12 +1192,7 @@ describe("runDesignAnatomyCheck — locating a node's layer", () => {
 
 describe("runDesignAnatomyCheck — silence, one reason at a time", () => {
   it("a census entry with no layer tree gathered asserts nothing", () => {
-    const contracts = [
-      designContract({
-        root: { type: "container", children: ["label"] },
-        label: { type: "text" },
-      }),
-    ]
+    const contracts = [designContract(LABELLED)]
     expect(
       runDesignAnatomyCheck(contracts, designCensus(null), config()),
     ).toEqual([])
@@ -1297,70 +1235,40 @@ describe("runDesignAnatomyCheck — silence, one reason at a time", () => {
   })
 
   it("`childrenResolved: false` means NOT KNOWN, never `carries no layers`", () => {
-    const contracts = [
-      designContract({
-        root: { type: "container", children: ["label"] },
-        label: { type: "text" },
-      }),
-    ]
-    const findings = runDesignAnatomyCheck(
-      contracts,
-      designCensus({
-        name: "Widget",
-        type: "container",
-        childrenResolved: false,
-      }),
-      config(),
-    )
+    const findings = checkDesign(LABELLED, {
+      name: "Widget",
+      type: "container",
+      childrenResolved: false,
+    })
     expect(findings).toEqual([])
   })
 
   it("a nested instance is never descended into — its own contract's business", () => {
-    const contracts = [
-      designContract({
+    const findings = checkDesign(
+      {
         root: { type: "container", children: ["icon"] },
         icon: { type: "instance", children: ["glyph"] },
         glyph: { type: "vector" },
-      }),
-    ]
-    const findings = runDesignAnatomyCheck(
-      contracts,
-      designCensus(
-        layer("Widget", "container", [
-          { name: "icon", type: "instance", childrenResolved: false },
-        ]),
-      ),
-      config(),
+      },
+      layer("Widget", "container", [
+        { name: "icon", type: "instance", childrenResolved: false },
+      ]),
     )
     expect(findings).toEqual([])
   })
 
   it("a layer whose type the provider could not map is never an element-mismatch", () => {
-    const contracts = [
-      designContract({
-        root: { type: "container", children: ["label"] },
-        label: { type: "text" },
-      }),
-    ]
-    const findings = runDesignAnatomyCheck(
-      contracts,
-      designCensus(layer("Widget", "container", [layer("label")])),
-      config(),
+    const findings = checkDesign(
+      LABELLED,
+      layer("Widget", "container", [layer("label")]),
     )
     expect(findings).toEqual([])
   })
 
   it("a node that could not be located leaves the leftover layers unreported — a rename is one fact, not two", () => {
-    const contracts = [
-      designContract({
-        root: { type: "container", children: ["label"] },
-        label: { type: "text" },
-      }),
-    ]
-    const findings = runDesignAnatomyCheck(
-      contracts,
-      designCensus(layer("Widget", "container", [layer("Caption", "text")])),
-      config(),
+    const findings = checkDesign(
+      LABELLED,
+      layer("Widget", "container", [layer("Caption", "text")]),
     )
     expect(findingIds(findings)).toEqual(["anatomy/node-missing"])
   })
@@ -1402,37 +1310,34 @@ describe("runDesignAnatomyCheck — `root` is the census unit itself (#658)", ()
   })
 
   it("a node below `root` is still type-checked", () => {
-    const contracts = [
-      designContract({
+    const findings = checkDesign(
+      {
         root: { type: "vector", children: ["path1"] },
         path1: { type: "vector" },
-      }),
-    ]
-    const findings = runDesignAnatomyCheck(
-      contracts,
-      designCensus(layer("Widget", "container", [layer("path1", "text")])),
-      config(),
+      },
+      layer("Widget", "container", [layer("path1", "text")]),
     )
     expect(findings).toEqual([
       expect.objectContaining({
         ruleId: "anatomy/element-mismatch",
         entity: "widget.path1",
-        data: { element: "path1", expected: "vector", found: "text" },
+        data: {
+          element: "path1",
+          expected: "vector",
+          found: "text",
+          subject: { element: "path1" },
+        },
       }),
     ])
   })
 
   it("a contract declaring `root` an instance is still never descended into", () => {
-    const contracts = [
-      designContract({
+    const findings = checkDesign(
+      {
         root: { type: "instance", children: ["glyph"] },
         glyph: { type: "vector" },
-      }),
-    ]
-    const findings = runDesignAnatomyCheck(
-      contracts,
-      designCensus(layer("Widget", "container", [])),
-      config(),
+      },
+      layer("Widget", "container", []),
     )
     expect(findings).toEqual([])
   })
@@ -1477,7 +1382,11 @@ describe("runDesignAnatomyCheck — a variant set is compared through one varian
         ruleId: "anatomy/node-missing",
         side: "design",
         entity: "widget.label",
-        data: { element: "label", layer: "label" },
+        data: {
+          element: "label",
+          layer: "label",
+          subject: { element: "label" },
+        },
       }),
     ])
   })
@@ -1554,15 +1463,9 @@ describe("runDesignAnatomyCheck — a variant set is compared through one varian
 
 describe("runDesignAnatomyCheck — config and determinism", () => {
   it("honors a rule turned off, the same registry the code side reads", () => {
-    const contracts = [
-      designContract({
-        root: { type: "container", children: ["label"] },
-        label: { type: "text" },
-      }),
-    ]
-    const findings = runDesignAnatomyCheck(
-      contracts,
-      designCensus(layer("Widget", "container", [])),
+    const findings = checkDesign(
+      LABELLED,
+      layer("Widget", "container", []),
       config({ rules: { "anatomy/node-missing": "off" } }),
     )
     expect(findings).toEqual([])

@@ -33,6 +33,7 @@ import { fileURLToPath } from "node:url"
 
 import Ajv from "ajv/dist/2020.js"
 
+import { subjectKey } from "./exemptions.mjs"
 import { PILES, pileOf } from "./piles.mjs"
 import {
   ACTION_ANSWERS,
@@ -63,9 +64,7 @@ const runAnswersSchema = ajv.compile(
 
 function schemaErrors(run, doc) {
   if (run(doc)) return []
-  return (run.errors || []).map(
-    err => `${err.instancePath || "(root)"} ${err.message}`,
-  )
+  return run.errors.map(err => `${err.instancePath || "(root)"} ${err.message}`)
 }
 
 /** @param {unknown} doc @returns {string[]} */
@@ -82,14 +81,19 @@ const SEVERITY_RANK = { error: 0, warn: 1, review: 2 }
 const STALE = "coverage/stale-exemption"
 
 /**
- * The key an owner selects a finding by. A stale-exemption finding names the
- * exempted entity, which two rules can share, so its key carries the rule
- * the exemption sits under.
+ * The key an owner selects a finding by: its entity, and its subject when it
+ * declares one, since one entity can carry a finding per subject and each is
+ * its own answer (issue #137) — accepting one prop's mismatch must not also
+ * accept the next prop's. A stale-exemption finding names the exempted
+ * entity, which two rules can share, so its key also carries the rule the
+ * exemption sits under.
  */
 function keyOf(finding) {
+  const subject = subjectKey(finding.data?.subject)
+  const key = `${finding.entity}${subject ? ` ${subject}` : ""}`
   if (finding.ruleId === STALE && finding.data?.ruleId)
-    return `${finding.data.ruleId} ${finding.entity}`
-  return finding.entity
+    return `${finding.data.ruleId} ${key}`
+  return key
 }
 
 function decisionId(ruleId, pile, keys) {
@@ -159,6 +163,9 @@ export function buildDecisions({
       ...(finding.ruleId === STALE && finding.data?.ruleId
         ? { exemptedFrom: finding.data.ruleId }
         : {}),
+      ...(subjectKey(finding.data?.subject)
+        ? { subject: finding.data.subject }
+        : {}),
     })
   }
 
@@ -193,7 +200,9 @@ export function buildDecisions({
     (a, b) =>
       PILES.indexOf(a.pile) - PILES.indexOf(b.pile) ||
       SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] ||
-      (a.ruleId < b.ruleId ? -1 : a.ruleId > b.ruleId ? 1 : 0),
+      // Never equal: a decision is one rule in one pile, so two decisions
+      // that reach here (same pile) never share a rule id.
+      (a.ruleId < b.ruleId ? -1 : 1),
   )
 
   // An entry is done when its rule ran and no current finding of it names any
@@ -214,6 +223,10 @@ export function buildDecisions({
 
 function exemptionEntity(entry) {
   return typeof entry === "string" ? entry : entry?.entity
+}
+
+function exemptionSubject(entry) {
+  return typeof entry === "string" ? "" : subjectKey(entry?.subject)
 }
 
 /**
@@ -290,31 +303,36 @@ export function applyAnswers({
     if (EXEMPTION_ANSWERS[answer.answer]) {
       nextConfig.exemptions ??= {}
       const list = (nextConfig.exemptions[decision.ruleId] ??= [])
-      for (const entity of [...new Set(items.map(item => item.entity))]) {
-        if (list.some(entry => exemptionEntity(entry) === entity)) continue
+      // One entry per entity and subject (issue #137): an accepted prop
+      // mismatch covers that prop, so the next prop to drift is reported.
+      // An entry already there that covers it (the same subject, or the
+      // whole entity) is not written again.
+      const targets = new Map()
+      for (const item of items) {
+        const subject = subjectKey(item.subject)
+        targets.set(`${item.entity}\u0000${subject}`, {
+          entity: item.entity,
+          subject: subject ? item.subject : null,
+        })
+      }
+      for (const { entity, subject } of targets.values()) {
+        const key = subjectKey(subject)
+        if (
+          list.some(
+            entry =>
+              exemptionEntity(entry) === entity &&
+              (exemptionSubject(entry) === "" ||
+                exemptionSubject(entry) === key),
+          )
+        )
+          continue
         list.push({
           entity,
+          ...(subject ? { subject } : {}),
           decision: EXEMPTION_ANSWERS[answer.answer],
           ...(answer.reason?.trim() ? { reason: answer.reason.trim() } : {}),
           ...(answer.issue?.trim() ? { issue: answer.issue.trim() } : {}),
         })
-      }
-      written.push({
-        id: decision.id,
-        ruleId: decision.ruleId,
-        answer: answer.answer,
-        entities: keys,
-        to: "config",
-      })
-    } else if (answer.answer === "remove-exemption") {
-      for (const item of items) {
-        const list = nextConfig.exemptions?.[item.exemptedFrom]
-        if (!Array.isArray(list)) continue
-        nextConfig.exemptions[item.exemptedFrom] = list.filter(
-          entry => exemptionEntity(entry) !== item.entity,
-        )
-        if (nextConfig.exemptions[item.exemptedFrom].length === 0)
-          delete nextConfig.exemptions[item.exemptedFrom]
       }
       written.push({
         id: decision.id,
@@ -352,6 +370,28 @@ export function applyAnswers({
         answer: answer.answer,
         entities: keys,
         to: "decisions",
+      })
+    } else {
+      // `remove-exemption`, the one answer left: the answers schema admits
+      // no other.
+      for (const item of items) {
+        const list = nextConfig.exemptions?.[item.exemptedFrom]
+        if (!Array.isArray(list)) continue
+        const subject = subjectKey(item.subject)
+        nextConfig.exemptions[item.exemptedFrom] = list.filter(
+          entry =>
+            exemptionEntity(entry) !== item.entity ||
+            exemptionSubject(entry) !== subject,
+        )
+        if (nextConfig.exemptions[item.exemptedFrom].length === 0)
+          delete nextConfig.exemptions[item.exemptedFrom]
+      }
+      written.push({
+        id: decision.id,
+        ruleId: decision.ruleId,
+        answer: answer.answer,
+        entities: keys,
+        to: "config",
       })
     }
   }

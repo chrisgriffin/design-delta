@@ -8,9 +8,11 @@
  * FOUR PILLARS, weights pinned by the issue's plan (decided 2026-08-12, itself
  * pinned to a published four-pillar split):
  *
- *   - Value Discipline  (0-60) — `styles/raw-value` findings relative to
- *     every style declaration censused in contracted style files — "of
- *     everywhere a contract binds a value, how much of it is hardcoded."
+ *   - Value Discipline  (0-60) — `styles/raw-value` and
+ *     `styles/rendered-raw-value` findings relative to every style declaration
+ *     censused in contracted style files plus every binding judged on a
+ *     rendered page (ADR-007) — "of everywhere a contract binds a value, how
+ *     much of it is hardcoded."
  *   - Token Health       (0-20) — `tokens/token-unreferenced` +
  *     `tokens/token-unemitted` + `tokens/component-token-unreferenced` +
  *     `tokens/token-untracked` relative to every token censused.
@@ -27,11 +29,13 @@
  * the same drift scores the same — the whole point of a health score meant to
  * be compared release over release as a project grows.
  *
- * A denominator of zero (the surface never ran, or censused nothing) reads as
- * "nothing to grade" and awards full marks for that pillar, not zero — an
- * empty/unconfigured surface is not evidence of drift, and penalizing it would
- * make a project score WORSE for not having wired up a surface yet than for
- * having wired it up cleanly.
+ * A PILLAR THAT GRADED NOTHING IS `null`, NEVER FULL MARKS (issue #216). Its
+ * rules did not run or are off, or it had nothing to compare; full marks for
+ * that made an unread project score 100. The total covers only the pillars
+ * that were graded: their points, as a share of the points they could earn.
+ * With no declared style compared, or `styles/raw-value` off, there is no
+ * total at all, since Value Discipline is 60 of the 100 points and the rest
+ * cannot stand in for it; `reason` names which.
  *
  * Pure: findings + counts in, numbers out. No fs, no network, no knowledge of
  * `audit`/`lint`/`verify` as commands — `core/`: imports nothing outside
@@ -62,7 +66,10 @@ export const PILLAR_LABELS = Object.freeze({
   criticalIssues: "critical issues",
 })
 
-const VALUE_DISCIPLINE_RULE_IDS = new Set(["styles/raw-value"])
+const VALUE_DISCIPLINE_RULE_IDS = new Set([
+  "styles/raw-value",
+  "styles/rendered-raw-value",
+])
 const TOKEN_HEALTH_RULE_IDS = new Set([
   "tokens/token-unreferenced",
   "tokens/token-unemitted",
@@ -76,12 +83,10 @@ const CONSISTENCY_RULE_IDS = new Set([
 ])
 
 // One pillar's sub-score: `maxPoints` scaled down by how much of the censused
-// surface is drifting, floored at 0. A zero/undefined denominator is "nothing
-// censused" — see the module docblock — and awards full marks rather than
-// dividing by zero.
+// surface is drifting, floored at 0; `null` when nothing was censused.
 function pillarScore(maxPoints, numerator, denominator) {
-  if (!denominator || denominator <= 0) return maxPoints
-  const density = Math.min(1, Math.max(0, numerator / denominator))
+  if (!(denominator > 0)) return null
+  const density = Math.min(1, numerator / denominator)
   return Math.round(maxPoints * (1 - density))
 }
 
@@ -97,25 +102,44 @@ function countMatching(findings, ruleIds) {
  *   here is matched by exact `ruleId`, so mixing the two lists is safe).
  * @param {object} input.counts `audit`'s own `counts` object: `tokens`,
  *   `components`, `styleFiles`, `styleDeclarations`, `anatomyComponents` are
- *   the census sizes this function reads; anything else is ignored.
- * @returns {{total: number, pillars: {valueDiscipline: number, tokenHealth: number, consistency: number, criticalIssues: number}}}
- *   `total` always equals the sum of `pillars`' four (already-rounded)
- *   values, so the two can never print as disagreeing.
+ *   the census sizes this function reads, with `renderedBindings` when pages
+ *   were read; `styleBindings` says whether any declared style was compared
+ *   with a stylesheet, and `contracts` words the reason; anything else is
+ *   ignored.
+ * @param {string[]} input.evaluatedRules the rules both runs evaluated. A
+ *   pillar none of whose rules is here was not graded.
+ * @returns {{total: number|null, pillars: {valueDiscipline: number|null, tokenHealth: number|null, consistency: number|null, criticalIssues: number|null}, reason: string|null}}
+ *   `total` is the sum of the graded pillars over the points those pillars
+ *   can earn, out of 100, so with all four graded it is their exact sum;
+ *   `reason` says why when it is null.
  */
-export function computeHealthScore({ findings = [], counts = {} } = {}) {
-  const valueDiscipline = pillarScore(
-    PILLAR_MAX.valueDiscipline,
-    countMatching(findings, VALUE_DISCIPLINE_RULE_IDS),
-    counts.styleDeclarations,
+export function computeHealthScore({
+  findings = [],
+  counts = {},
+  evaluatedRules = [],
+} = {}) {
+  const ratePillar = (key, ruleIds, denominator) =>
+    evaluatedRules.some(ruleId => ruleIds.has(ruleId))
+      ? pillarScore(
+          PILLAR_MAX[key],
+          countMatching(findings, ruleIds),
+          denominator,
+        )
+      : null
+  const valueDiscipline = ratePillar(
+    "valueDiscipline",
+    VALUE_DISCIPLINE_RULE_IDS,
+    (counts.styleBindings > 0 ? counts.styleDeclarations : 0) +
+      (counts.renderedBindings || 0),
   )
-  const tokenHealth = pillarScore(
-    PILLAR_MAX.tokenHealth,
-    countMatching(findings, TOKEN_HEALTH_RULE_IDS),
+  const tokenHealth = ratePillar(
+    "tokenHealth",
+    TOKEN_HEALTH_RULE_IDS,
     counts.tokens,
   )
-  const consistency = pillarScore(
-    PILLAR_MAX.consistency,
-    countMatching(findings, CONSISTENCY_RULE_IDS),
+  const consistency = ratePillar(
+    "consistency",
+    CONSISTENCY_RULE_IDS,
     counts.tokens,
   )
   // No single census axis is "the" critical-issues surface — an error can
@@ -133,6 +157,24 @@ export function computeHealthScore({ findings = [], counts = {} } = {}) {
   )
 
   const pillars = { valueDiscipline, tokenHealth, consistency, criticalIssues }
-  const total = Object.values(pillars).reduce((a, b) => a + b, 0)
-  return { total, pillars }
+  if (valueDiscipline === null)
+    return {
+      total: null,
+      pillars,
+      reason:
+        counts.contracts === 0
+          ? "no contract loaded"
+          : (counts.styleBindings > 0 || counts.renderedBindings > 0) &&
+              !evaluatedRules.some(id => VALUE_DISCIPLINE_RULE_IDS.has(id))
+            ? "styles/raw-value did not run"
+            : "no style was compared with a contract",
+    }
+
+  const graded = Object.keys(pillars).filter(key => pillars[key] !== null)
+  const sum = of => graded.reduce((points, key) => points + of[key], 0)
+  return {
+    total: Math.round((sum(pillars) / sum(PILLAR_MAX)) * HEALTH_SCORE_MAX),
+    pillars,
+    reason: null,
+  }
 }

@@ -26,8 +26,9 @@ import { hashJson } from "../../core/state.mjs"
 import { loadProvider } from "../../providers/index.mjs"
 import { loadContracts, stripCommentKeys } from "../../spec/contracts.mjs"
 import { resolveFramework } from "../../sources/frameworks.mjs"
+import { componentTitles } from "../component-titles.mjs"
 import { readDesignSnapshot } from "../design-snapshot.mjs"
-import { parseFlags } from "../flags.mjs"
+import { parseCommandFlags } from "../flags.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = { boolean: ["--json"], value: [] }
@@ -49,6 +50,9 @@ export function buildEntityStates(contracts, { root, config, designHashFor }) {
   const entities = {}
   const skipped = []
   const now = new Date().toISOString()
+  // The same title per file as `audit`'s census, so the hash recorded here is
+  // the hash `components/intent-stale` recomputes there.
+  const titles = componentTitles(contracts)
 
   for (const { id, contract } of contracts) {
     const codePath = contract?.sources?.code?.path
@@ -58,11 +62,15 @@ export function buildEntityStates(contracts, { root, config, designHashFor }) {
     }
 
     const absPath = join(root, codePath)
-    const result = extractComponent(absPath, { label: codePath, root })
+    const result = extractComponent(absPath, {
+      label: codePath,
+      root,
+      title: titles.get(codePath),
+    })
     if (!result.ok) {
       skipped.push({
         id,
-        reason: result.diagnostics[0]?.message || "component could not be read",
+        reason: result.diagnostics[0].message,
       })
       continue
     }
@@ -119,8 +127,7 @@ export async function resolveDesignHashLookup(config, root) {
   )
   if (!snapshot) return { designHashFor: null, ...(reason ? { reason } : {}) }
   const byAddress = new Map()
-  for (const component of snapshot.components || []) {
-    if (typeof component?.treeHash !== "string") continue
+  for (const component of snapshot.components) {
     byAddress.set(provider.componentAddress(component), component.treeHash)
   }
   return {
@@ -172,21 +179,15 @@ export function computeComponentEntities(
  */
 export async function runSnapshot(cmdArgv, ctx) {
   const { io, globalOpts = {}, bus } = ctx
-  const { opts, errors } = parseFlags(cmdArgv, FLAG_SPEC)
+  const opts = parseCommandFlags("snapshot", cmdArgv, FLAG_SPEC, io.stderr)
+  if (!opts) return 1
 
-  if (errors.length > 0) {
-    for (const error of errors)
-      io.stderr.write(`design-delta snapshot: ${error}\n`)
-    return 1
-  }
-
-  const { config, error } = resolveRunConfig(globalOpts.config)
+  const { config, root, error } = resolveRunConfig(globalOpts.config)
   if (error) {
     io.stderr.write(`design-delta snapshot: ${error}\n`)
     return 1
   }
 
-  const root = process.cwd()
   const { designHashFor, reason: designReason } = await resolveDesignHashLookup(
     config,
     root,

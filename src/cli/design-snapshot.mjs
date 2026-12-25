@@ -7,6 +7,8 @@
 
 import { existsSync, readFileSync } from "node:fs"
 
+import { parseJson } from "../core/text.mjs"
+
 // Read + schema-validate a design-side snapshot (`design-components.json` /
 // `design-tokens.json`, ADR-003 Phase 5.1/5.3), degrading like missing on
 // EITHER failure (D7) — `existsSync` false, unparseable JSON, and a schema
@@ -21,7 +23,7 @@ export function readDesignSnapshot(path, validate) {
 
   let raw
   try {
-    raw = JSON.parse(readFileSync(path, "utf8"))
+    raw = parseJson(readFileSync(path, "utf8"))
   } catch (err) {
     return {
       present: true,

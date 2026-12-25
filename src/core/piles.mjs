@@ -47,6 +47,7 @@ const CODE_SURFACES = new Set(["components", "styles", "anatomy"])
  */
 export const PILE_RULES = {
   "tokens/var-unresolved": "code",
+  "tokens/var-fallback-only": "code",
 
   "coverage/contract-only": "contract",
   "coverage/uncontracted-component": "contract",
@@ -72,6 +73,9 @@ export const PILE_RULES = {
   "anatomy/coverage-declined": "review",
   "styles/element-unmapped": "review",
   "styles/variant-unmapped": "review",
+  "styles/styling-unread": "review",
+  "styles/rendered-undeclared-value": "review",
+  "styles/rendered-unchecked": "review",
   "components/prop-type-unresolved": "review",
   "anatomy/attribute-unresolved": "review",
   "components/unused-component": "review",
