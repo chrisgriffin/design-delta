@@ -86,6 +86,27 @@ describe("scaffold — contract files already on disk", () => {
 })
 
 describe("scaffold — styles", () => {
+  it("drafts no styles when the path on the suffix is not a readable file (#223)", async () => {
+    await withProject(
+      { components: [{ name: "sample-card", tsx: NAMED_TSX }] },
+      async project => {
+        mkdirSync(
+          join(
+            project.paths.components["sample-card"].dir,
+            "sample-card.styles.scss",
+          ),
+        )
+        const { code, stdout } = await scaffold(project, [
+          "SampleCard",
+          "--json",
+        ])
+        expect(code).toBe(0)
+        expect(JSON.parse(stdout).stylesFile).toBeUndefined()
+        expect(readContract(project, "sample-card").styles).toBeUndefined()
+      },
+    )
+  })
+
   it("drafts no styles when the project configures no styles suffix", async () => {
     await withProject(
       {
