@@ -449,6 +449,16 @@ describe("what counts as a component setting its own styling", () => {
     expect(styling(jsx, options)).toEqual([])
   })
 
+  it("skips a file it cannot stat, as one it cannot find, and reads the rest", () => {
+    root = makeTempRoot("dd-unchecked-", {
+      "a.tsx": 'import "./a.css"\nexport const A = () => <b />\n',
+    })
+    const unreadable = `${"x".repeat(300)}/b.tsx` // ENAMETOOLONG, even as root
+    expect(censusStyling([unreadable, "a.tsx"], { root }).files).toEqual([
+      { file: "a.tsx", styling: [], stylesheets: ["./a.css"] },
+    ])
+  })
+
   it("carries the stylesheets the file imports", () => {
     expect(
       read(
