@@ -274,6 +274,7 @@ export const DEFAULT_PATHS = {
   decisionsFile: ".agents/design-delta/decisions.json",
 }
 
+// Read `stylesSuffix` through `listStylesSuffixes`: a string or a list.
 /** @type {{stylesSuffix: string | string[] | undefined, codeConnectSuffix: undefined, contractSuffix: string, cssVarPrefix: string, groupedDirs: string[], nonComponentFileSuffixes: undefined, iconFilePrefix: string, designVarNamespaces: object, opacityExtension: undefined, opacityScale: number}} */
 export const DEFAULT_CONVENTIONS = {
   // No default: whether/how a project separates component styles into their

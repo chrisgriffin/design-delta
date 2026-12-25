@@ -459,26 +459,29 @@ function draftContractForComponent({
   let styleTokenBindingCount = 0
   // The first suffix, in the listed order, whose file exists (#223).
   const styleBase = absFile.replace(/\.tsx$/, "")
-  for (const suffix of listStylesSuffixes(config)) {
-    const styleCensus = censusStyles([styleBase + suffix], { root })
-    if (styleCensus.files.length !== 1) continue
-    const fileCensus = styleCensus.files[0]
-    stylesPath = fileCensus.file
-    if (anatomyNodeMap) {
-      // The same node set the styles check compares (base plus every
-      // variant-only node), or a node only one branch renders is drafted no
-      // styles and the scaffolded contract fails its own first audit.
-      const drafted = draftStyles(
-        Object.fromEntries(styledNodes(loadedAnatomy)),
-        buildFileIndex(fileCensus),
-        component.props,
-        resolveTokenBinding,
-      )
-      styles = drafted.styles
-      styleUnmappedCount = drafted.unmappedCount
-      styleTokenBindingCount = drafted.tokenBindingCount
+  const stylesSuffix = listStylesSuffixes(config).find(suffix =>
+    existsSync(styleBase + suffix),
+  )
+  if (stylesSuffix) {
+    const styleCensus = censusStyles([styleBase + stylesSuffix], { root })
+    if (styleCensus.files.length === 1) {
+      const fileCensus = styleCensus.files[0]
+      stylesPath = fileCensus.file
+      if (anatomyNodeMap) {
+        // The same node set the styles check compares (base plus every
+        // variant-only node), or a node only one branch renders is drafted no
+        // styles and the scaffolded contract fails its own first audit.
+        const drafted = draftStyles(
+          Object.fromEntries(styledNodes(loadedAnatomy)),
+          buildFileIndex(fileCensus),
+          component.props,
+          resolveTokenBinding,
+        )
+        styles = drafted.styles
+        styleUnmappedCount = drafted.unmappedCount
+        styleTokenBindingCount = drafted.tokenBindingCount
+      }
     }
-    break
   }
 
   const contract = buildScaffoldContract({

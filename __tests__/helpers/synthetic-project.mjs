@@ -35,7 +35,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { DEFAULT_CONFIG_PATH, validateConfig } from "../../src/core/config.mjs"
+import {
+  DEFAULT_CONFIG_PATH,
+  listStylesSuffixes,
+  validateConfig,
+} from "../../src/core/config.mjs"
 
 // ---------------------------------------------------------------------------
 // The synthetic conventions — every axis deliberately unlike BOTH
@@ -493,7 +497,7 @@ export function createSyntheticProject(overrides = {}) {
 
     let stylesPath = null
     // A list of suffixes writes the fixture at the first one (#223).
-    const [stylesSuffix] = [merged.conventions.stylesSuffix].flat()
+    const [stylesSuffix] = listStylesSuffixes(merged)
     if (stylesSuffix && component.styles) {
       stylesPath = join(compDir, `${component.name}${stylesSuffix}`)
       writeText(stylesPath, component.styles)
