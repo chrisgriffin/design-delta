@@ -41,7 +41,9 @@ const ATTRIBUTES = new Map([
 // `stylex.props(…)`.
 const SCRIPT_STYLERS = new Set(["styled", "css", "stylex"])
 
-// Functions whose result holds only what they are given.
+// Exports whose result holds only what they are given, by the name they are
+// exported under: an import binds to them whatever it is renamed to. A
+// function the file declares itself is read from its own body instead.
 const PASS_ON = new Set([
   "cn",
   "cx",
@@ -52,6 +54,14 @@ const PASS_ON = new Set([
   "twJoin",
   "useMemo",
   "useState",
+])
+
+// Modules whose default export is one of those.
+const PASS_ON_DEFAULT = new Set([
+  "clsx",
+  "clsx/lite",
+  "classnames",
+  "classnames/dedupe",
 ])
 
 const SETTERS = ["EqualsToken", "PlusEqualsToken"]
@@ -77,8 +87,9 @@ function calleeRoot(ts, node) {
 }
 
 // The value a bound name starts from, beside its own defaults. A parameter
-// has none (the caller's), except in a `list.map(item => …)` callback, where
-// it is an item of the list.
+// has none (the caller's), except in a map callback, where it is an item of
+// the list: the receiver of `list.map(item => …)`, the first argument of
+// `Children.map(list, item => …)`.
 function boundValue(ts, declaration) {
   if (ts.isVariableDeclaration(declaration)) {
     const statement = declaration.parent.parent
@@ -86,16 +97,35 @@ function boundValue(ts, declaration) {
       ? statement.expression
       : declaration.initializer
   }
-  const call = declaration.parent.parent
-  return ts.isCallExpression(call) && calleeName(ts, call) === "map"
+  const callback = declaration.parent
+  const call = callback.parent
+  if (!ts.isCallExpression(call) || calleeName(ts, call) !== "map")
+    return undefined
+  if (call.arguments.indexOf(callback) > 0) return call.arguments[0]
+  return ts.isPropertyAccessExpression(call.expression)
     ? call.expression.expression
     : undefined
 }
 
+// What an import binds: the module and the name it is exported under, `*`
+// for a namespace.
+function importedAs(ts, node) {
+  if (ts.isImportClause(node))
+    return { from: node.parent.moduleSpecifier.text, name: "default" }
+  const declaration = node.parent.parent
+  if (ts.isNamespaceImport(node))
+    return { from: declaration.moduleSpecifier.text, name: "*" }
+  return {
+    from: declaration.parent.moduleSpecifier.text,
+    name: (node.propertyName ?? node.name).text,
+  }
+}
+
 /**
- * Every name the file binds: `{scope, own, values}` per binding, where `own`
- * marks an import or a declared function, and `values` are the expressions
- * the name may hold. Returns the lookup from an identifier to its binding,
+ * Every name the file binds: `{scope, own, imported, values}` per binding,
+ * where `own` marks an import or a declared class or enum, `imported` is
+ * what an import binds, and `values` are the expressions the name may hold
+ * (a declared function's own body among them). Returns the lookup from an identifier to its binding,
  * nearest scope first; a global has none.
  */
 function bindingsOf(ts, sourceFile) {
@@ -124,15 +154,25 @@ function bindingsOf(ts, sourceFile) {
     if (ts.isVariableDeclaration(node) || ts.isParameter(node))
       bindPattern(node.name, scope, [boundValue(ts, node), node.initializer])
     else if (
-      ts.isImportClause(node) ||
-      ts.isImportSpecifier(node) ||
-      ts.isNamespaceImport(node) ||
-      ts.isFunctionDeclaration(node) ||
-      ts.isClassDeclaration(node) ||
-      ts.isEnumDeclaration(node)
-    ) {
-      if (node.name) bind(node.name.text, { scope, own: true, values: [] })
-    } else if (
+      (ts.isImportClause(node) ||
+        ts.isImportSpecifier(node) ||
+        ts.isNamespaceImport(node)) &&
+      node.name
+    )
+      bind(node.name.text, {
+        scope,
+        own: true,
+        imported: importedAs(ts, node),
+        values: [],
+      })
+    else if (ts.isFunctionDeclaration(node) && node.name)
+      bind(node.name.text, { scope, values: [node] })
+    else if (
+      (ts.isClassDeclaration(node) || ts.isEnumDeclaration(node)) &&
+      node.name
+    )
+      bind(node.name.text, { scope, own: true, values: [] })
+    else if (
       ts.isBinaryExpression(node) &&
       SETTERS.some(kind => node.operatorToken.kind === ts.SyntaxKind[kind]) &&
       ts.isIdentifier(node.left)
@@ -148,6 +188,22 @@ function bindingsOf(ts, sourceFile) {
   // `let className` set later holds whatever it is set to.
   for (const { left, right } of assignments) bindingOf(left)?.values.push(right)
   return bindingOf
+}
+
+// Whether a call's callee is bound to a pass-through export: `cn(…)` or
+// `merge(…)` imported as one, `utils.cn(…)` off an imported namespace.
+function passesOn(ts, call, bindingOf) {
+  const callee = call.expression
+  if (ts.isIdentifier(callee)) {
+    const imported = bindingOf(callee)?.imported
+    return imported?.name === "default"
+      ? PASS_ON_DEFAULT.has(imported.from)
+      : PASS_ON.has(imported?.name)
+  }
+  if (!ts.isPropertyAccessExpression(callee)) return false
+  if (!ts.isIdentifier(callee.expression)) return false
+  const { name } = bindingOf(callee.expression)?.imported ?? {}
+  return (name === "*" || name === "default") && PASS_ON.has(callee.name.text)
 }
 
 // Whether an expression holds a value of the component's own, rather than
@@ -176,7 +232,7 @@ function holdsOwnValue(ts, node, bindingOf, seen = new Set()) {
   if (ts.isArrayLiteralExpression(node)) return any([...node.elements])
   if (ts.isFunctionLike(node)) return any(findReturnedCandidates(ts, node))
   if (ts.isCallExpression(node))
-    return PASS_ON.has(calleeName(ts, node))
+    return passesOn(ts, node, bindingOf)
       ? any([...node.arguments])
       : any([node.expression, ...node.arguments])
   if (ts.isTemplateExpression(node))

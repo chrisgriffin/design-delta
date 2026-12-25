@@ -141,8 +141,10 @@ the total.
 
 **No score without styles.** Value Discipline is 60 of the 100 points, so a run
 that compared no declared style with a stylesheet (`counts.styleBindings` is 0)
-or a rendered page (`counts.renderedBindings` is 0 or absent) has no score: `healthScore` is `null`, and `healthScoreReason` says why (`no
-contract loaded`, or `no style was compared with a contract`).
+or a rendered page (`counts.renderedBindings` is 0 or absent) has no score, and
+neither does one with `styles/raw-value` off: `healthScore` is `null`, and
+`healthScoreReason` says why (`no contract loaded`, `no style was compared with
+a contract`, or `styles/raw-value did not run`).
 [`styles/styling-unread`](./rules.md) names each component whose styling was
 not checked: one styled with utility classes, inline styles or styles written
 in script, or one whose contract declares no styles. A component read on its

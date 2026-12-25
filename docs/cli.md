@@ -424,8 +424,8 @@ reported regardless of which one is configured. Omitted by default — a
 project that never asks for a score gate never gets one, the same "editing a
 config must never silently turn an informational run into a red pipeline"
 rule `audit` itself follows. A run with [no
-score](./report-structure.md#health-score), because no contract was loaded or
-no style was compared, fails it at any number.
+score](./report-structure.md#health-score), because no contract was loaded,
+no style was compared or `styles/raw-value` is off, fails it at any number.
 
 **Not available under `--staged`.** The score's Token Health denominator and
 Consistency pillar are always project-wide, never staged-scoped, so a
