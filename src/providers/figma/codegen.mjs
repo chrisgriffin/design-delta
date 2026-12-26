@@ -702,6 +702,11 @@ ${inner}
  * `maskExample` cuts the `example` value out entirely, for an authored
  * contract whose body is hand-written and never itself drift.
  *
+ * A code file that exports several components has one binding file, which
+ * connects each of them. `component` names the one compared: the calls that
+ * connect the others, and their imports, are the other contracts' and drop.
+ * A file that does not connect `component` keeps them all, and is stale.
+ *
  * @param {string} source
  * @param {object} ts a loaded `typescript` module (`./typescript.mjs`)
  * @param {{maskExample?: boolean}} [options]
@@ -710,7 +715,7 @@ ${inner}
 export function comparableBindingSource(
   source,
   ts,
-  { maskExample = false } = {},
+  { maskExample = false, component } = {},
 ) {
   const file = ts.createSourceFile(
     "binding.tsx",
@@ -719,7 +724,15 @@ export function comparableBindingSource(
     true,
     ts.ScriptKind.TSX,
   )
-  const connect = findConnectCall(ts, file)
+  const connects = file.statements.filter(
+    ({ expression }) => expression && isFigmaCall(ts, expression, "connect"),
+  )
+  const connected = ({ expression }) => expression.arguments[0]?.text
+  const own = connects.find(call => connected(call) === component)
+  const others = own
+    ? connects.filter(call => connected(call) !== component)
+    : []
+  const connect = own?.expression ?? findConnectCall(ts, file)
   const target = connect?.arguments[0]
   const options = connect
     ? [...connect.arguments].reverse().find(ts.isObjectLiteralExpression)
@@ -736,6 +749,8 @@ export function comparableBindingSource(
     example,
     exampleFn: example && ts.skipParentheses(example),
     maskExample,
+    others: new Set(others),
+    otherNames: new Set(others.map(connected)),
   }
   return JSON.stringify(canonical(ctx, file, {}))
 }
@@ -754,6 +769,21 @@ function isFigmaCall(ts, node, method) {
 function findConnectCall(ts, node) {
   if (isFigmaCall(ts, node, "connect")) return node
   return ts.forEachChild(node, child => findConnectCall(ts, child))
+}
+
+// Another component's connect call, or its name in an import it shares.
+function isAnothers({ ts, others, otherNames }, node) {
+  if (others.has(node)) return true
+  if (ts.isNamedImports(node))
+    return (
+      node.elements.length > 0 &&
+      node.elements.every(({ name }) => otherNames.has(name.text))
+    )
+  const name = ts.isImportSpecifier(node) ? node.name : node
+  return (
+    (ts.isImportSpecifier(node) || ts.isImportClause(node.parent)) &&
+    otherNames.has(name.text)
+  )
 }
 
 // A property name as the object sees it, whatever its quoting: `size`,
@@ -853,6 +883,7 @@ function canonical(ctx, node, mode) {
     return canonical(ctx, node.expression, mode)
   if (node.kind === ts.SyntaxKind.EmptyStatement) return null
   if (ts.isImportDeclaration(node) && !keepsImport(ctx, node)) return null
+  if (node.parent && isAnothers(ctx, node)) return null
   if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node))
     return ["id", node.text]
   // Before the literal check: TypeScript's literal kinds span JSX text too.
@@ -1047,6 +1078,9 @@ export function bindingStatus(
   const ts = loadTypeScript(options.tsModuleName)
   if (!ts) return compared("compare-unreliable", [TYPESCRIPT_NOT_INSTALLED])
   const reduce = text =>
-    comparableBindingSource(text, ts, { maskExample: authored })
+    comparableBindingSource(text, ts, {
+      maskExample: authored,
+      component: model.componentName,
+    })
   return compared(reduce(generated) === reduce(committed) ? "match" : "stale")
 }
