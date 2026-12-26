@@ -617,9 +617,34 @@ function typedVariableValue(raw, resolvedType) {
   // plain `<n>s` duration and never learns the word TIMING.
   if (resolvedType === "TIMING" && typeof raw === "number")
     return finite4(raw) === undefined ? undefined : `${finite4(raw)}s`
+  if (resolvedType === "EASING") return cubicBezierOf(raw)
   if (typeof raw === "number") return finite4(raw)
   // `null` is no value: the schema's mode map has no spelling for it.
   return raw === null ? undefined : raw
+}
+
+// The tool's EASING type (issue #278): a `CUSTOM_CUBIC_BEZIER` is rendered as
+// the `cubic-bezier(…)` a code `cubicBezier` token renders as, so the engine
+// never learns the word EASING. Any other easing has no such spelling:
+// `undefined`, and `otherEasingReason` names its type.
+function cubicBezierOf(raw) {
+  if (!isRecord(raw) || raw.type !== "CUSTOM_CUBIC_BEZIER") return undefined
+  const curve = raw.easingFunctionCubicBezier
+  const points = isRecord(curve)
+    ? [curve.x1, curve.y1, curve.x2, curve.y2].map(finite4)
+    : []
+  return points.length === 4 && points.every(n => n !== undefined)
+    ? `cubic-bezier(${points.join(", ")})`
+    : undefined
+}
+
+// Why an easing `cubicBezierOf` refused has no value, in a skip's words.
+function otherEasingReason(raw) {
+  const type =
+    isRecord(raw) && typeof raw.type === "string" ? raw.type : "of no type"
+  return type === "CUSTOM_CUBIC_BEZIER"
+    ? `${type} without four finite points`
+    : `${type}, not a cubic bezier`
 }
 
 // The one string every reader can still compare (`value` is required and a
@@ -760,6 +785,8 @@ function censusVariables(payload, index) {
   const nameLookup = id => nameById.get(id) ?? index?.nameById?.get(id)
   const tokens = []
   const unresolvedPairs = new Set()
+  // name → the easings it holds that are not a cubic bezier (issue #278)
+  const otherEasings = new Map()
   let skipped = 0
   for (const variable of variables) {
     if (typeof variable.name !== "string" || variable.name === "") {
@@ -790,6 +817,15 @@ function censusVariables(payload, index) {
         continue
       }
       const typed = typedVariableValue(raw, variable.resolvedType)
+      if (variable.resolvedType === "EASING") {
+        const target = resolveHalf(raw, valueLookup, modeName)
+        if (target !== null && cubicBezierOf(target) === undefined) {
+          const list = otherEasings.get(variable.name) ?? []
+          list.push(`in mode "${modeName}" is ${otherEasingReason(target)}`)
+          otherEasings.set(variable.name, list)
+          continue
+        }
+      }
       if (typed && typeof typed === "object" && typed.alias) {
         aliasOf = nameLookup(typed.alias) || typed.alias
         // Resolved here, in this mode, from the gathered files (#255). The
@@ -817,7 +853,7 @@ function censusVariables(payload, index) {
       modeNames.get(collection?.defaultModeId) || Object.keys(values)[0]
     const value = renderVariableValue(values[defaultMode])
     if (value === null) {
-      skipped++
+      if (!otherEasings.has(variable.name)) skipped++
       continue
     }
     const token = {
@@ -832,20 +868,23 @@ function censusVariables(payload, index) {
     if (aliasOf) token.aliasOf = aliasOf
     tokens.push(token)
   }
+  const unresolved = [
+    ...[...unresolvedPairs].map(name => ({
+      name,
+      reason:
+        "its value is a color alias with a bound opacity, and one of the two points at a variable no gathered file carries — gather every file this one subscribes to, or the pair cannot be resolved",
+    })),
+    ...[...otherEasings].map(([name, easings]) => ({
+      name,
+      reason: `its easing ${easings.join("; ")}, so that has no value to compare and is left out`,
+    })),
+  ].sort((a, b) => compareStrings(a.name, b.name))
   return {
     tokens,
     skipped,
     payloadValid: true,
     ...(malformed.length > 0 ? { malformed } : {}),
-    ...(unresolvedPairs.size > 0
-      ? {
-          unresolved: [...unresolvedPairs].sort(compareStrings).map(name => ({
-            name,
-            reason:
-              "its value is a color alias with a bound opacity, and one of the two points at a variable no gathered file carries — gather every file this one subscribes to, or the pair cannot be resolved",
-          })),
-        }
-      : {}),
+    ...(unresolved.length > 0 ? { unresolved } : {}),
   }
 }
 
