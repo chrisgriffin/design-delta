@@ -222,6 +222,8 @@ async function observeNarrow(page, elements, rest, timeout) {
 
 // The page's own stylesheets that did not load, each with why. One from
 // another origin is most often a font's, and says nothing of the component.
+// One the page cancelled, as a dev server does when it swaps a sheet, counts
+// only while the page still links it with nothing loaded.
 function missingStylesheets(page) {
   const missing = []
   const note = (request, why) => {
@@ -231,7 +233,11 @@ function missingStylesheets(page) {
       origin === new URL(page.url()).origin &&
       request.frame() === page.mainFrame()
     )
-      missing.push(`its stylesheet ${pathname} did not load (${why})`)
+      missing.push({
+        url: request.url(),
+        why: `its stylesheet ${pathname} did not load (${why})`,
+        aborted: why === "net::ERR_ABORTED",
+      })
   }
   page.on("requestfailed", request =>
     note(request, request.failure().errorText),
@@ -239,7 +245,18 @@ function missingStylesheets(page) {
   page.on("response", response => {
     if (response.status() >= 400) note(response.request(), response.status())
   })
-  return missing
+  return async () => {
+    const aborted = missing.filter(({ aborted }) => aborted).map(m => m.url)
+    const unloaded =
+      aborted.length === 0
+        ? []
+        : await page.evaluate(
+            `${json(aborted)}.filter(url => [...document.querySelectorAll("link[rel~=stylesheet]")].some(link => link.href === url && !link.sheet))`,
+          )
+    return missing
+      .filter(({ url, aborted }) => !aborted || unloaded.includes(url))
+      .map(({ why }) => why)
+  }
 }
 
 // The driver's own browser first, then the Chrome already on the machine, as
@@ -272,7 +289,8 @@ async function observeOne(context, target, timeout) {
     if (error) return { reason: `${url}: ${error}` }
     const narrow = await observeNarrow(page, elements, rest, timeout)
     const states = await observeStates(context, page, target, rest)
-    if (missing.length > 0) return { reason: `${url}: ${missing[0]}` }
+    const [unloaded] = await missing()
+    if (unloaded) return { reason: `${url}: ${unloaded}` }
     const { reach, ...observed } = rest
     return { observed: { ...observed, narrow, states } }
   } catch (err) {

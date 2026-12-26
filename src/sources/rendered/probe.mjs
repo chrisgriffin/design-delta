@@ -166,7 +166,7 @@ export function probe(selectors, base) {
         const names = [...rule.style].filter(name => name?.startsWith("--"))
         if (selector) styleRules.push({ selector, style: rule.style })
         if (selector && names.length > 0 && !matches(anyElement, selector))
-          givers.push({ selector, names })
+          givers.push({ selector, names, style: rule.style })
       }
       if (rule.styleSheet) noteRules(rule.styleSheet)
       if (rule.cssRules) noteRules(rule, selector)
@@ -327,31 +327,55 @@ export function probe(selectors, base) {
     // A theme can be given to the component itself: `data-theme="light"` on a
     // card, and a rule for it that declares every token. That rule is the
     // page's, so what it gives is changed on that element too. A rule that
-    // gives only tokens the component uses, now or in a state, is the
-    // component's own, and so is an inline style: what they give stays fixed.
+    // gives only tokens the component reads, in any of its rules or states, is
+    // the component's own, and so is an inline style: what they give stays
+    // fixed, unless a theme's rule wins the cascade for it.
     const everyStyle = targets.flatMap(({ element }, i) =>
       readings[i].map(style => ({ element, style })),
     )
     const states =
       /:(hover|active|focus(-visible|-within)?|disabled|checked)\b/g
-    const readInStates = new Set(
+    const readByComponent = new Set(
       styleRules
-        .filter(({ selector }) => {
-          const atRest = selector.replace(states, "")
-          return (
-            atRest !== selector &&
-            targets.some(({ element }) => matches(element, atRest))
-          )
-        })
+        .filter(({ selector }) =>
+          targets.some(({ element }) =>
+            matches(element, selector.replace(states, "")),
+          ),
+        )
         .flatMap(({ style }) => readBy(style.cssText)),
     )
+    // Whether a change to what `rules` give `name` reaches `element`: the
+    // value it holds is theirs, not that of a rule they lose to.
+    const supplies = (element, rules, name) => {
+      const now = () => String(element.computedStyleMap().get(name)).trim()
+      const was = now()
+      const kept = rules.map(({ style }) => [
+        style,
+        style.getPropertyValue(name),
+        style.getPropertyPriority(name),
+      ])
+      try {
+        return improbable(held.get(name)).some(value => {
+          for (const [style, , priority] of kept)
+            style.setProperty(name, value, priority)
+          return now() !== was
+        })
+      } finally {
+        for (const [style, value, priority] of kept)
+          style.setProperty(name, value, priority)
+      }
+    }
     for (const element of touched) {
       if (!root.contains(element)) continue
-      const own = new Set(element.style)
+      const inline = new Set(element.style)
+      const own = new Set()
       const given = new Set()
-      for (const { selector, names } of givers) {
-        if (!matches(element, selector)) continue
-        const tokens = names.filter(name => held.has(name) && !own.has(name))
+      const themes = []
+      for (const giver of givers) {
+        if (!matches(element, giver.selector)) continue
+        const tokens = giver.names.filter(
+          name => held.has(name) && !inline.has(name),
+        )
         const { style } = element
         const how = [
           everyStyle,
@@ -359,11 +383,21 @@ export function probe(selectors, base) {
           changed => changed.forEach(name => style.removeProperty(name)),
         ]
         const isTheme = !tokens.every(
-          name => moves([name], ...how) || readInStates.has(name),
+          name => readByComponent.has(name) || moves([name], ...how),
         )
+        if (isTheme) themes.push(giver)
         for (const name of tokens) (isTheme ? given : own).add(name)
       }
-      own.forEach(name => given.delete(name))
+      for (const name of given)
+        if (
+          own.has(name) &&
+          !supplies(
+            element,
+            themes.filter(({ names }) => names.includes(name)),
+            name,
+          )
+        )
+          given.delete(name)
       if (given.size > 0) themed.set(element, given)
     }
 

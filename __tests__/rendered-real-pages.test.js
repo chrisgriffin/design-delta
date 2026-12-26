@@ -74,6 +74,38 @@ const PAGES = {
   "/typed-gradient": page(
     ".card { background: linear-gradient(rgb(1, 2, 3), rgb(1, 2, 3)) }",
   ),
+  // Its own rule gives a token it reads only for a style the probe does not
+  // read, and a theme wins the cascade for one its own rule gives too.
+  "/own-unread": page(
+    `:root { --tracking: 0 }
+     .card { --paper: rgb(3, 2, 1); --tracking: 0.1em;
+       background: var(--paper); letter-spacing: var(--tracking) }`,
+  ),
+  "/theme-wins": page(
+    `.card { --near: 3px; background: var(--paper); border-radius: var(--near) }
+     [data-theme="light"] { ${LIGHT} }`,
+    '<div class="card" data-theme="light">Card</div>',
+  ),
+  "/wide-gradient": page(
+    `.card { background: linear-gradient(var(--paper), var(--paper)) }
+    @media (min-width: 700px) {
+      .card { background: linear-gradient(rgb(1, 2, 3), rgb(1, 2, 3)) }
+    }`,
+  ),
+  "/wide-inherited": page(
+    `.wrap, .card { color: var(--ink) } .card { color: inherit }
+    @media (min-width: 700px) { .wrap { color: rgb(1, 2, 3) } }`,
+    '<div class="wrap"><div class="card">Card</div></div>',
+  ),
+  // A sheet the page takes away while it loads, as a dev server swaps one.
+  "/swapped": `${page("")}<script>
+    onload = () => {
+      const link = document.createElement("link")
+      link.rel = "stylesheet"
+      link.href = "/slow.css"
+      document.head.append(link)
+      setTimeout(() => (link.href = "/swap.css"), 100)
+    }</script>`,
   "/unstyled": `<link rel="stylesheet" href="/gone.css">${page("")}`,
   "/cut-off": `<link rel="stylesheet" href="/cut.css">${page("")}`,
   // A port nothing listens on, as a font service is when offline.
@@ -82,6 +114,10 @@ const PAGES = {
 
 const served = servePages((url, response) => {
   if (url === "/cut.css") return response.destroy()
+  if (["/slow.css", "/swap.css"].includes(url)) {
+    response.setHeader("content-type", "text/css")
+    return setTimeout(() => response.end(""), url === "/slow.css" ? 3000 : 0)
+  }
   response.statusCode = PAGES[url] ? 200 : 404
   response.setHeader("content-type", "text/html")
   response.end(PAGES[url] ?? "")
@@ -124,6 +160,18 @@ describe("read in a real browser", () => {
     )
   }, 60000)
 
+  it("does so when the component reads another of them only for a style that is not read", async () => {
+    project("/own-unread", PAPER)
+    expect(await observed()).toEqual([
+      'raw-value: "root" declares the token "paper" for "background", but the page shows a hardcoded rgb(3, 2, 1): no custom property moves it',
+    ])
+  }, 60000)
+
+  it("follows a token the component gives itself where the theme wins the cascade", async () => {
+    project("/theme-wins", { ...PAPER, borderRadius: NEAR })
+    expect(await observed()).toEqual([])
+  }, 60000)
+
   it("takes no rule for every element as a theme", async () => {
     project("/reset")
     expect(await observed()).toEqual([
@@ -145,6 +193,31 @@ describe("read in a real browser", () => {
       'raw-value: "root" declares the token "near" for "gap" [row, column], but the page shows a hardcoded 5px in dark mode: no custom property moves it',
       'undeclared-value: "root" shows a hardcoded 37px for "padding" on a wide page, though a narrow one follows the declared token',
     ])
+  }, 60000)
+
+  it.each([
+    [
+      "/wide-gradient",
+      PAPER,
+      'undeclared-value: "root" shows a hardcoded linear-gradient(rgb(1, 2, 3), rgb(1, 2, 3)) for "background" on a wide page, though a narrow one follows the declared token',
+    ],
+    [
+      "/wide-inherited",
+      {},
+      'undeclared-value: "root" shows a hardcoded rgb(1, 2, 3) for "color" on a wide page, though a narrow one follows the declared token',
+    ],
+  ])(
+    "reports what a media query types in, painted or inherited (%s)",
+    async (url, base, line) => {
+      project(url, base)
+      expect(await observed()).toEqual([line])
+    },
+    60000,
+  )
+
+  it("reads a page that took away a stylesheet it was loading", async () => {
+    project("/swapped")
+    expect(await observed()).toEqual([])
   }, 60000)
 
   it("finds the token in the gradient that paints a background", async () => {
@@ -190,7 +263,7 @@ describe("the probe, on a stand-in for a component with tokens of its own", () =
 
   // A card that is given the page's tokens again, by `rules`: what its color
   // and its background then follow.
-  const follows = (rules, { matching, style }) => {
+  const follows = (rules, { matching, style, cascade }) => {
     const variables = { "--ink": "red", "--paper": "white", "--link": "blue" }
     const html = new FakeElement(null, { variables })
     const card = new FakeElement(html, {
@@ -200,6 +273,7 @@ describe("the probe, on a stand-in for a component with tokens of its own", () =
       styles: {
         color: v => v("--ink"),
         "background-image": v => `linear-gradient(${v("--paper")})`,
+        ...cascade,
       },
     })
     globalThis.document = {
@@ -250,6 +324,49 @@ describe("the probe, on a stand-in for a component with tokens of its own", () =
     ["a rule for something else", [rule(".menu", ALL)]],
   ])("follows nothing given by %s", (_, rules) => {
     expect(follows(rules, { matching: [".card", "*"] })).toEqual([])
+  })
+
+  // A rule whose declarations can be changed, as the probe changes a theme's
+  // to see whether it wins the cascade.
+  const editable = (selectorText, cssText) => {
+    const style = new FakeElement(null, { style: cssText }).style
+    return { selectorText, style: Object.assign(style, { cssText }) }
+  }
+
+  it.each([
+    ["follows it where the theme wins", true, ["--ink", "--paper"]],
+    ["keeps it where its own rule wins", false, ["--ink"]],
+  ])(
+    "given a token by its own rule and a theme's: %s",
+    (_, themeWins, expected) => {
+      const theme = editable(
+        ".light",
+        "--ink: red; --paper: white; --link: blue",
+      )
+      const own = rule(".card", "--paper: white")
+      const cascade = {
+        "--paper": () =>
+          themeWins ? theme.style.getPropertyValue("--paper") : "white",
+      }
+      expect(
+        follows([theme, own], { matching: [".light", ".card"], cascade }),
+      ).toEqual(expected)
+      expect(theme.style.getPropertyValue("--paper")).toBe("white")
+    },
+  )
+
+  it("follows nothing given by a rule for one it reads for a style the probe does not read", () => {
+    expect(
+      follows(
+        [
+          rule(
+            ".card",
+            "--paper: white; --link: blue; letter-spacing: var(--link)",
+          ),
+        ],
+        { matching: [".card"] },
+      ),
+    ).toEqual([])
   })
 
   it("keeps what its style attribute gives, whatever the theme says", () => {

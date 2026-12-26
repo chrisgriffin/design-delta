@@ -534,12 +534,19 @@ function judgePage(context, contract, props, observation) {
   }
 
   judgeWhole(elements)
-  // A value typed into a media query is still typed in.
+  // A value typed into a media query is still typed in. It is judged as the
+  // declared slot was, through the style that carries it, and wherever its
+  // value comes from: the contract declares it.
   for (const { name, longhands } of widened.values()) {
     const styles = byProperty(
       elements.find(element => element.name === name).styles,
     )
-    const wide = new Map(longhands.map(key => [key, styles.get(key)]))
+    const wide = new Map(
+      longhands.map(key => {
+        const style = carrier(styles, key)
+        return [key, style && { ...style, set: true }]
+      }),
+    )
     reportFixed(
       context,
       { name, styles: wide, declared: new Map() },
