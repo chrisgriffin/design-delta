@@ -57,6 +57,10 @@ The details that make this honest:
   its padding does not read as following the padding's token.
 - Transitions and animations are off during the test. A color that takes 150ms
   to change would otherwise read as fixed.
+- The rest of the page is hidden meanwhile. A change above the component
+  restyles everything that is displayed, thousands of times over on a heavy
+  page. If hiding it changes a style of the component, as the size of a
+  container can, the page stays whole.
 - Everything happens in one synchronous step in the page, and every change is
   undone.
 
