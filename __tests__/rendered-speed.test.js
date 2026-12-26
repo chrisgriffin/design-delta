@@ -146,28 +146,15 @@ describe("read in a real browser", () => {
   ])(
     "reads a container rule's token on %s when both tokens hold one value",
     async (_, selector) => {
-      root = makeTempRoot("dd-speed-", {
-        "design-delta.json": {
-          paths: { componentsDir: "components", contractsDir: "components" },
-          rendered: {
-            baseUrl: served.url,
-            components: {
-              card: { url: "/same-value", elements: { root: selector } },
-            },
+      root = makeCardProject(
+        {
+          baseUrl: served.url,
+          components: {
+            card: { url: "/same-value", elements: { root: selector } },
           },
         },
-        "components/card.tsx":
-          "export function Card() { return <div className='card' /> }\n",
-        "components/card.contract.json": {
-          schemaVersion: 1,
-          id: "card",
-          title: "Card",
-          sources: { code: { path: "components/card.tsx" } },
-          anatomy: { root: { type: "container", element: "div" } },
-          props: {},
-          styles: { root: { base: { color: { token: "near" } } } },
-        },
-      })
+        { color: { token: "near" } },
+      )
       await observed()
       expect(
         saved().components[0].elements[0].styles.find(
