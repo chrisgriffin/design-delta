@@ -43,10 +43,10 @@ through `release-pr.yml`. Merging it runs steps 4 and 5 above.
 ## What this repo ships
 
 - The `design-delta` npm package, published to the public npm registry
-  (`https://registry.npmjs.org`, unscoped) with the `NPM_TOKEN` secret by
-  step 4's own job —
+  (`https://registry.npmjs.org`, unscoped) by step 4's own job —
   not a separate workflow reacting to `release: published`, for the same
-  `GITHUB_TOKEN` reason the fixed text gives above.
+  `GITHUB_TOKEN` reason the fixed text gives above. How that job signs in to
+  npm: [Signing in to npm](#signing-in-to-npm).
 - The package carries `src/`, `schema/`, `docs/` and `skills/`
   (`package.json`'s `files`), and exposes the single `design-delta` bin.
 - `server.json`, at the repo root, describes the `design-delta mcp` server
@@ -59,10 +59,35 @@ through `release-pr.yml`. Merging it runs steps 4 and 5 above.
 - The tag is also what a consumer pins `action.yml`, this repo's composite
   GitHub Action, to — see [the GitHub Action reference](./github-action.md).
 
+## Signing in to npm
+
+The publish signs in as the workflow run itself, through npm's
+[trusted publishing](https://docs.npmjs.com/trusted-publishers), and no secret is stored. npm
+allows it once the package's settings on npmjs.com, under Trusted publishing,
+name this repo as a GitHub Actions publisher:
+
+| Field                | Value                       |
+| -------------------- | --------------------------- |
+| Organization or user | `chrisgriffin`              |
+| Repository           | `design-delta`              |
+| Workflow filename    | `create-github-release.yml` |
+| Environment name     | leave empty                 |
+| Allowed actions      | turn on `npm publish`       |
+
+A new setting expires unless a release uses it within 2 days, so add it just
+before merging `release/next`. A release whose run carries no "Trusted
+publishing" warning used it.
+
+Until then the job publishes with the `NPM_TOKEN` secret and leaves that
+warning, with npm's reason. npm [plans to stop accepting that kind of
+token](https://docs.npmjs.com/about-access-tokens#direct-publishing-is-being-deprecated)
+for a publish in January 2027; delete the secret once a release has published
+without it.
+
 ## Manual steps
 
-- None in the normal path: merging `release/next` tags, releases and
-  publishes in one job.
+- None in the normal path, once npm knows this repo (above): merging
+  `release/next` tags, releases and publishes in one job.
 - To retry step 4's publish without re-cutting the release, run Create
   GitHub Release from `main` in the Actions tab. The called workflow
   publishes `main`'s version, and skips one the registry already has.
