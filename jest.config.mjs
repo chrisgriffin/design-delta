@@ -42,12 +42,14 @@ export function configFor(argv) {
     // `/.claude/` keeps agent worktrees nested under `.claude/worktrees/` out of the
     // run: those are checkouts of this same repo, so jest would otherwise glob their
     // `__tests__/` and report stale copies as failures against current source. CI
-    // never has them; only local sessions saw the phantom red.
+    // never has them; only local sessions saw the phantom red. `tmp-*/` is scratch,
+    // and holds other projects' code after `npm run public-systems`.
     testPathIgnorePatterns: [
       "/node_modules/",
       "/__tests__/fixtures/",
       "/\\.claude/",
       "/\\.operator/",
+      "<rootDir>/tmp-",
     ],
     // Every module counts, imported by a test or not: a file no test loads reads
     // as 0%, not as absent. The full run fails below 100% on any metric (#167);

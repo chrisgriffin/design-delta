@@ -1,0 +1,57 @@
+[
+  {
+    "name": "shadcn-ui",
+    "repo": "https://github.com/shadcn-ui/ui",
+    "commit": "7d685c2bd1f478c9227ccf762c5724d98d15bbcd",
+    "root": "apps/v4",
+    "sparse": ["apps/v4/registry/new-york-v4"],
+    "config": { "paths": { "componentsDir": "registry/new-york-v4/ui" } }
+  },
+  {
+    "name": "radix-themes",
+    "repo": "https://github.com/radix-ui/themes",
+    "commit": "1faff10ac26ae17f09944d418c6949b93fc6b566",
+    "root": "packages/radix-ui-themes",
+    "sparse": ["packages/radix-ui-themes"],
+    "config": { "paths": { "componentsDir": "src/components" } }
+  },
+  {
+    "name": "mantine",
+    "repo": "https://github.com/mantinedev/mantine",
+    "commit": "25622f303f15f04abc2a9a26f1fcb9dcd6e622ec",
+    "root": "packages/@mantine/core",
+    "sparse": ["packages/@mantine/core"],
+    "config": {
+      "paths": { "componentsDir": "src/components" },
+      "conventions": { "stylesSuffix": ".module.css" }
+    }
+  },
+  {
+    "name": "primer-react",
+    "repo": "https://github.com/primer/react",
+    "commit": "4dca8fd23d53c4b5686ac9302d999750942f2590",
+    "root": "packages/react",
+    "sparse": ["packages/react/src"],
+    "config": {
+      "paths": {
+        "componentsDir": "src",
+        "ignore": [
+          "src/deprecated",
+          "src/experimental",
+          "src/internal",
+          "src/legacy-theme",
+          "src/next"
+        ]
+      },
+      "conventions": { "stylesSuffix": ".module.css" }
+    }
+  },
+  {
+    "name": "chakra-ui",
+    "repo": "https://github.com/chakra-ui/chakra-ui",
+    "commit": "acb492e5fb7aa191581c806a29b046c96397d895",
+    "root": "packages/react",
+    "sparse": ["packages/react/src"],
+    "config": { "paths": { "componentsDir": "src/components" } }
+  }
+]
