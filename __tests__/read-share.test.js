@@ -13,6 +13,7 @@ import { countableExports } from "../scripts/public-systems/count-exports.mjs"
 import {
   compare,
   measure,
+  readOf,
   runPublicSystems,
 } from "../scripts/public-systems/run.mjs"
 
@@ -23,7 +24,9 @@ import { writeUnder } from "./helpers/temp-dir.mjs"
 const sandbox = useScriptSandbox("public-systems-")
 
 describe("countableExports", () => {
-  const count = text => countableExports("x.tsx", text)
+  const count = (text, file = "x.tsx") => [
+    ...countableExports(file, text).keys(),
+  ]
 
   it("counts every way a component is exported, once each", () => {
     expect(
@@ -35,6 +38,45 @@ describe("countableExports", () => {
         export { Cell, Cell as Box, Tag as Root, size, size as Size }
         export default Chip`),
     ).toEqual(["Card", "Chip", "Cell", "Tag"])
+  })
+
+  it("counts a class, however it is exported", () => {
+    expect(
+      count(`
+        export class Tooltip extends React.Component {}
+        class Foo {}
+        class Bar {}
+        export abstract class Base {}
+        export { Foo }
+        export default Bar`),
+    ).toEqual(["Tooltip", "Base", "Foo", "Bar"])
+    expect(count("export default class extends Component {}")).toEqual([
+      "default",
+    ])
+    expect(count("export default class Panel {}")).toEqual(["Panel"])
+  })
+
+  it("knows each by every name it could be drafted under", () => {
+    const names = (text, file) =>
+      Object.fromEntries(
+        [...countableExports(file, text)].map(([local, all]) => [
+          local,
+          [...all],
+        ]),
+      )
+    expect(
+      names(
+        `const Cell = make("td")
+        function Tag() {}
+        export { Cell, Cell as Box, Tag as Root }
+        export default function () {}`,
+        "ui/date-picker.tsx",
+      ),
+    ).toEqual({
+      Cell: ["Cell", "Box"],
+      Tag: ["Tag", "Root"],
+      default: ["default", "DatePicker"],
+    })
   })
 
   it("counts a default export with no name, and one named default", () => {
@@ -65,6 +107,26 @@ describe("countableExports", () => {
         export * from "./other"
         export default { a: 1 }`),
     ).toEqual([])
+  })
+})
+
+describe("readOf", () => {
+  const exported = new Map([
+    ["ui/item.tsx", [new Set(["Item"])]],
+    ["ui/cell.tsx", [new Set(["Cell", "Box"]), new Set(["Row"])]],
+    ["ui/pick.tsx", [new Set(["default", "Pick"])]],
+  ])
+
+  it("credits only a component drafted under one of its names", () => {
+    expect(
+      readOf(exported, [
+        { file: "ui/item.tsx", title: "Root" },
+        { file: "ui/cell.tsx", title: "Box" },
+        { file: "ui/cell.tsx", title: "Cell" },
+        { file: "ui/pick.tsx", title: "Pick" },
+        { file: "ui/other.tsx", title: "Item" },
+      ]),
+    ).toBe(2)
   })
 })
 

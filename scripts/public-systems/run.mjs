@@ -86,7 +86,7 @@ async function engine(argv, cwd) {
   return JSON.parse(stdout)
 }
 
-// How many components each file under the system's folder exports.
+// The components each file under the system's folder exports.
 function exportsByFile(root, { componentsDir, ignore = [] }) {
   const files = readdirSync(join(root, componentsDir), { recursive: true })
     .map(file => `${componentsDir}/${file.replaceAll("\\", "/")}`)
@@ -99,9 +99,35 @@ function exportsByFile(root, { componentsDir, ignore = [] }) {
   return new Map(
     files.map(file => [
       file,
-      countableExports(file, readFileSync(join(root, file), "utf8")).length,
+      [
+        ...countableExports(
+          file,
+          readFileSync(join(root, file), "utf8"),
+        ).values(),
+      ],
     ]),
   )
+}
+
+/**
+ * How many of the counted components the engine drafted, matched by file and
+ * by name: a component the engine found and the count did not is no credit
+ * for one it missed.
+ *
+ * @param {Map<string, Array<Set<string>>>} exported each file's components,
+ *   each as the names it is known by
+ * @param {Array<{file: string, title: string}>} records what the engine drafted
+ * @returns {number}
+ */
+export function readOf(exported, records) {
+  const titles = Map.groupBy(records, ({ file }) => file)
+  return [...exported].reduce((sum, [file, components]) => {
+    const drafted = new Set(titles.get(file)?.map(({ title }) => title))
+    const read = components.filter(names =>
+      [...names].some(name => drafted.has(name)),
+    )
+    return sum + read.length
+  }, 0)
 }
 
 /**
@@ -125,19 +151,13 @@ export async function measure(system, cacheDir) {
     const drafted = await engine(["scaffold", "--uncontracted"], root)
     const report = await engine(["audit", "--components", "--anatomy"], root)
 
-    // Counted file by file, and never past what the file exports: a component
-    // the engine found and the count did not is no credit for one it missed.
     const exported = exportsByFile(root, paths)
-    const within = records => {
-      const byFile = Map.groupBy(records, ({ file }) => file)
-      return [...exported].reduce(
-        (sum, [file, count]) =>
-          sum + Math.min(count, byFile.get(file)?.length ?? 0),
-        0,
-      )
-    }
+    const within = records => readOf(exported, records)
     return {
-      components: [...exported.values()].reduce((sum, n) => sum + n, 0),
+      components: [...exported.values()].reduce(
+        (sum, components) => sum + components.length,
+        0,
+      ),
       read: within(drafted),
       structure: within(drafted.filter(row => row.anatomyNodeCount > 0)),
       errors: report.findings.filter(({ severity }) => severity === "error")

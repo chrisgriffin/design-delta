@@ -32,8 +32,10 @@ const has = (statement, kind) =>
 /**
  * @param {string} fileName
  * @param {string} text
- * @returns {string[]} the local name of each, a default export with no name as
- *   `default`; one exported twice is listed once
+ * @returns {Map<string, Set<string>>} each by its local name, a default
+ *   export with no name as `default`, to every name it is known by: the local
+ *   one, each it is exported as, and a nameless default's file name in
+ *   PascalCase; one exported twice is listed once
  */
 export function countableExports(fileName, text) {
   const source = ts.createSourceFile(
@@ -44,14 +46,23 @@ export function countableExports(fileName, text) {
     ts.ScriptKind.TSX,
   )
   const data = new Map()
-  const names = new Set()
+  const found = new Map()
+  const known = (local, ...names) => {
+    const all = found.get(local) ?? new Set([local])
+    for (const name of names) all.add(name)
+    found.set(local, all)
+  }
   // `name` is what an importer sees, which is what makes it a component's.
   const add = (local, name = local) => {
-    if (COMPONENT_NAME.test(name) && data.get(local) === false) names.add(local)
+    if (COMPONENT_NAME.test(name) && data.get(local) === false)
+      known(local, name)
   }
+  const nameless = () => known("default", fromFile(fileName))
+  const declares = statement =>
+    ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)
 
   for (const statement of source.statements) {
-    if (ts.isFunctionDeclaration(statement) && statement.name)
+    if (declares(statement) && statement.name)
       data.set(statement.name.text, false)
     if (ts.isVariableStatement(statement))
       for (const { name, initializer } of statement.declarationList
@@ -62,7 +73,7 @@ export function countableExports(fileName, text) {
   for (const statement of source.statements) {
     if (ts.isExportAssignment(statement)) {
       if (ts.isIdentifier(statement.expression)) add(statement.expression.text)
-      else if (!isData(statement.expression)) names.add("default")
+      else if (!isData(statement.expression)) nameless()
     } else if (ts.isExportDeclaration(statement)) {
       if (statement.moduleSpecifier || statement.isTypeOnly) continue
       for (const { propertyName, name, isTypeOnly } of statement.exportClause
@@ -72,13 +83,24 @@ export function countableExports(fileName, text) {
           add(local, name.text === "default" ? local : name.text)
         }
     } else if (has(statement, ts.SyntaxKind.ExportKeyword)) {
-      if (ts.isFunctionDeclaration(statement))
+      if (declares(statement))
         if (statement.name) add(statement.name.text)
-        else names.add("default")
+        else nameless()
       if (ts.isVariableStatement(statement))
         for (const { name } of statement.declarationList.declarations)
           if (ts.isIdentifier(name)) add(name.text)
     }
   }
-  return [...names]
+  return found
+}
+
+// The title the engine gives a nameless default: `date-picker.tsx` → `DatePicker`.
+function fromFile(fileName) {
+  return fileName
+    .slice(fileName.lastIndexOf("/") + 1)
+    .replace(/\.tsx$/, "")
+    .split("-")
+    .filter(Boolean)
+    .map(part => part[0].toUpperCase() + part.slice(1))
+    .join("")
 }

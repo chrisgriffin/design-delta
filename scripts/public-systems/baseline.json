@@ -7,8 +7,8 @@
   },
   "radix-themes": {
     "components": 141,
-    "read": 129,
-    "structure": 127,
+    "read": 126,
+    "structure": 124,
     "errors": 0
   },
   "mantine": {
@@ -18,7 +18,7 @@
     "errors": 0
   },
   "primer-react": {
-    "components": 219,
+    "components": 220,
     "read": 205,
     "structure": 180,
     "errors": 0
