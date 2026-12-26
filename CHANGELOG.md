@@ -4,6 +4,17 @@ design-delta was cut from its earlier, privately developed source at 0.26.0.
 Entries start with the first release from this repo; `release-pr.yml` writes
 each one from the Conventional Commits since the previous tag.
 
+## [0.32.1](https://github.com/chrisgriffin/design-delta/compare/v0.32.0...v0.32.1) (2026-12-25)
+
+### Bug Fixes
+
+* **audit:** read contracts' design files on a tokens-only run ([9e65c25](https://github.com/chrisgriffin/design-delta/commit/9e65c25b5c8f1a3c69495a3772ddfde0c1016bbb))
+* **dock:** find the hook's root from the path it was run by ([35abb06](https://github.com/chrisgriffin/design-delta/commit/35abb062dbdfc22ec3a9c7d694effaf2d1c41dad))
+* **dock:** record the hook baseline before the first edit ([f1f05e7](https://github.com/chrisgriffin/design-delta/commit/f1f05e71a33ae01b44c2c6571da7f0b12742f11b))
+* **dock:** run the generated hook from the project root ([126feb0](https://github.com/chrisgriffin/design-delta/commit/126feb09c03eb9f7ec34788ff076c701bedf89a7))
+* **verify:** say to name a design file when a provider has none to gather ([fdcc617](https://github.com/chrisgriffin/design-delta/commit/fdcc617bb7e84a4ac0208cabfa297b8481446f70))
+* **verify:** word the no-file advice for a contract with no full address ([aac9880](https://github.com/chrisgriffin/design-delta/commit/aac988020fc980d186b4ffd7580d3fb67c582ba3))
+
 ## [0.32.0](https://github.com/chrisgriffin/design-delta/compare/v0.31.0...v0.32.0) (2026-12-25)
 
 ### Features
