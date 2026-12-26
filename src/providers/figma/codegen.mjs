@@ -717,7 +717,7 @@ export function comparableBindingSource(
   ts,
   { maskExample = false, component } = {},
 ) {
-  const file = parseBinding(ts, String(source ?? ""))
+  const file = parseBinding(ts, source)
   const connects = file.statements.filter(
     ({ expression }) => expression && isFigmaCall(ts, expression, "connect"),
   )
@@ -752,7 +752,7 @@ export function comparableBindingSource(
 const parseBinding = (ts, source) =>
   ts.createSourceFile(
     "binding.tsx",
-    source,
+    String(source ?? ""),
     ts.ScriptTarget.Latest,
     true,
     ts.ScriptKind.TSX,
@@ -779,7 +779,7 @@ function findConnectCall(ts, node) {
  * call that names no component (a bare URL), or one the file declares itself,
  * is left out; so is everything when `typescript` is not installed.
  *
- * @param {string} source the binding file's text
+ * @param {string|null} source the binding file's text, null when unread
  * @param {{tsModuleName?: string}} [options] as `bindingStatus` takes it
  * @returns {Array<{component: string, specifier: string, exportName: string|null}>}
  *   `component` as the call writes it (`Dialog.Root`); `exportName` is what

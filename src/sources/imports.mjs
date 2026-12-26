@@ -47,7 +47,8 @@ export function importsIn(content) {
 }
 
 // Tried in this order — the path as written, then each extension, then each
-// as a directory's `index` — so the answer is the same even when `./Icon.tsx`
+// as a directory's `index`, then each platform's own file, which a
+// bundler for that platform picks for a plain `./button` — so the answer is the same even when `./Icon.tsx`
 // and `./Icon/index.tsx` both exist.
 const RESOLVE_SUFFIXES = [
   "",
@@ -59,6 +60,9 @@ const RESOLVE_SUFFIXES = [
   "/index.ts",
   "/index.jsx",
   "/index.js",
+  ...["native", "ios", "android", "web"].flatMap(platform =>
+    [".tsx", ".ts", ".jsx", ".js"].map(suffix => `.${platform}${suffix}`),
+  ),
 ]
 
 // A stat that fails (a permission, a link that went away between the two

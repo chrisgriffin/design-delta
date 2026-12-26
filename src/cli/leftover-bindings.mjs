@@ -16,6 +16,7 @@ import { resolve } from "node:path"
 import { resolveConventions, resolvePaths } from "../core/config.mjs"
 import { collectFilesSorted, toPosixRelative } from "../core/paths.mjs"
 import { createImportResolver } from "../sources/imports.mjs"
+import { textOf } from "./rendered-pages.mjs"
 
 /**
  * @param {object} config the project's (unresolved) config
@@ -70,7 +71,7 @@ export function leftoverBindings(
     const file = toPosixRelative(root, path)
     if (!inScope(file)) return []
     return provider
-      .connectedComponents(fs.readFileSync(path, "utf8"))
+      .connectedComponents(textOf(fs, path))
       .filter(({ component }) => !expected.has(`${file}\n${component}`))
       .flatMap(({ component, specifier, exportName }) => {
         const at = resolveImport(path, specifier)

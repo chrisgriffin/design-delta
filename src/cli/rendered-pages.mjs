@@ -55,7 +55,7 @@ export const missingContract = ({ id, contract }) =>
 
 // A file's text, or null when it is missing or cannot be read: the census
 // that reads it for the audit reports why.
-const textOf = (fs, file) => {
+export const textOf = (fs, file) => {
   try {
     return fs.readFileSync(file, "utf8")
   } catch {

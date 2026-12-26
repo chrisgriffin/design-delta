@@ -267,6 +267,8 @@ figma.connect(${name}, "https://figma.com/design/a/B?node-id=1-2", {})
       "ui/gone.figma.tsx": connect("Gone", "./gone"),
       "ui/aliased.figma.tsx": connect("Aliased", "@/ui/aliased"),
       "ui/part.figma.tsx": connect("CardOld", "./card"),
+      "ui/phone.native.tsx": component("Phone"),
+      "ui/phone.figma.tsx": connect("Phone", "./phone"),
       "ui/tilde.figma.tsx": connect("Tilde", "~/ui/tilde"),
       "ui/icons.figma.tsx": connect("Icon", "@acme/icons"),
       "ui/other.figma.tsx": connect("Other", "@elsewhere/other/x"),
@@ -361,6 +363,7 @@ figma.connect()
       { component: "Menu.Item.Label", specifier: "./menu", exportName: null },
     ])
     expect(connectedComponents(source, { tsModuleName: "no-such" })).toEqual([])
+    expect(connectedComponents(null)).toEqual([])
   })
 
   it("lists what a file exports, however it is written", () => {
