@@ -75,6 +75,24 @@ describe("the probe, on a stand-in for a heavy page", () => {
     expect([...shown]).toEqual([3])
     expect(all.filter(element => element.hasAttribute("style"))).toEqual([note])
   })
+
+  // A container rule can switch to another token with the same value, which
+  // no value shows: the size of the container does.
+  it("leaves the page whole when a container above it resizes", () => {
+    const { all, shown } = heavyPage(8)
+    const [html, note, main, , button] = all
+    html.variables["--v6"] = html.variables["--v7"]
+    main.styles["container-type"] = "inline-size"
+    const wide = () => note.style.getPropertyValue("display") === "none"
+    main.getBoundingClientRect = () => ({
+      width: wide() ? 900 : 300,
+      height: 9,
+    })
+    const near = button.styles.color
+    button.styles.color = v => (wide() ? v("--v6") : near(v))
+    expect(follows(probe({ root: "button" }))).toEqual(["--v7"])
+    expect([...shown]).toEqual([3])
+  })
 })
 
 // The card asks how wide its container is, and the container is as wide as the
@@ -88,6 +106,17 @@ const PAGES = {
     .card { color: var(--near) }
     @container (min-width: 500px) { .card { color: var(--far) } }
   </style><nav>Menu</nav><main><div class="card">Card</div></main>`,
+  // Both tokens hold one value, so only the container's size tells the rules
+  // apart, on the card or on what it inherits from.
+  "/same-value": `<!doctype html><style>
+    :root { --near: rgb(1, 2, 3); --far: rgb(1, 2, 3) }
+    body { display: flex; width: 900px; margin: 0 }
+    nav { flex: none; width: 600px }
+    main { flex: 1; container-type: inline-size }
+    .card, .wrap { color: var(--near) }
+    @container (min-width: 500px) { .card, .wrap { color: var(--far) } }
+  </style><nav>Menu</nav><main><div class="card">Card</div>
+    <div class="wrap"><span class="inner">Inner</span></div></main>`,
 }
 
 const served = servePages((url, response) => {
@@ -110,4 +139,42 @@ describe("read in a real browser", () => {
       ),
     ).toMatchObject({ value: "rgb(1, 2, 3)", follows: ["--near"] })
   }, 60000)
+
+  it.each([
+    ["its own rule", ".card"],
+    ["what it inherits from", ".inner"],
+  ])(
+    "reads a container rule's token on %s when both tokens hold one value",
+    async (_, selector) => {
+      root = makeTempRoot("dd-speed-", {
+        "design-delta.json": {
+          paths: { componentsDir: "components", contractsDir: "components" },
+          rendered: {
+            baseUrl: served.url,
+            components: {
+              card: { url: "/same-value", elements: { root: selector } },
+            },
+          },
+        },
+        "components/card.tsx":
+          "export function Card() { return <div className='card' /> }\n",
+        "components/card.contract.json": {
+          schemaVersion: 1,
+          id: "card",
+          title: "Card",
+          sources: { code: { path: "components/card.tsx" } },
+          anatomy: { root: { type: "container", element: "div" } },
+          props: {},
+          styles: { root: { base: { color: { token: "near" } } } },
+        },
+      })
+      await observed()
+      expect(
+        saved().components[0].elements[0].styles.find(
+          ({ property }) => property === "color",
+        ),
+      ).toMatchObject({ value: "rgb(1, 2, 3)", follows: ["--near"] })
+    },
+    60000,
+  )
 })

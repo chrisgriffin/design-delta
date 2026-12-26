@@ -292,13 +292,26 @@ export function probe(selectors, base) {
     // A custom property is inherited, so changing one above the component
     // restyles the whole page, thousands of times over. What is not displayed
     // is not styled, so the rest of the page is hidden first. That can reach
-    // the component only through the size of a container it asks about, and
-    // then the page stays whole.
+    // the component and what it is in only through the size of a container,
+    // which a value cannot show: a rule it switches to may give the same one.
+    // So if any container above it resizes, the page stays whole.
+    const containers = [...new Set(chains.flat())].filter(
+      element => read(element, "container-type") !== "normal",
+    )
+    const sizeOf = element => {
+      const { width, height } = element.getBoundingClientRect()
+      return [width, height, element.clientWidth, element.clientHeight].join()
+    }
+    const sizes = containers.map(sizeOf)
     for (const child of aside.keys())
       child.style.setProperty("display", "none", "important")
     const isMoved = ({ element }, i) =>
       readings[i].some(style => read(element, style.property) !== style.value)
-    if (targets.some(isMoved)) putInlineBack(aside)
+    if (
+      containers.some((element, i) => sizeOf(element) !== sizes[i]) ||
+      targets.some(isMoved)
+    )
+      putInlineBack(aside)
 
     // Whether any of `styled` moves when `give` changes every one of `names`.
     const moves = (names, styled, give, takeBack) => {
