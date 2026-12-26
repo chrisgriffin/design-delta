@@ -849,8 +849,28 @@ describe("the probe, on a stand-in for the page", () => {
   const icon = new FakeElement(button, { styles: { width: "9px" } })
   const found = { html, button, icon }
 
+  // A rule's or an attribute's declarations, as `cssText` gives them.
+  const css = (cssText, rest = {}) => ({ style: { cssText }, ...rest })
+  const SHEETS = [
+    { cssRules: [css("color: var(--ink)"), css("--gap: 4px; --gap: 5px")] },
+    {
+      cssRules: [
+        { styleSheet: { cssRules: [css("margin: 0")] } },
+        { cssRules: [css("gap: var(--between, 1px)")] },
+      ],
+    },
+    {
+      get cssRules() {
+        throw new Error("another origin's")
+      },
+    },
+  ]
+
   beforeEach(() => {
     globalThis.document = {
+      styleSheets: SHEETS,
+      adoptedStyleSheets: [{ cssRules: [css("--between: var(--gap)")] }],
+      querySelectorAll: () => [css("height: 37px")],
       querySelector(selector) {
         if (selector === "[[") throw new Error("not a selector")
         return found[selector] ?? null
@@ -863,8 +883,13 @@ describe("the probe, on a stand-in for the page", () => {
 
   it("reports what each style follows, and puts the page back", () => {
     const inline = [html, main, button, icon].map(e => e.style.cssText)
-    const { variables, elements } = probe({ root: "button", icon: "icon" })
+    const { variables, used, elements } = probe({
+      root: "button",
+      icon: "icon",
+    })
     expect(variables).toEqual(["--gap", "--ink"])
+    // `--between` is read by a rule though nothing gives it to the component.
+    expect(used).toEqual(["--between", "--gap", "--ink"])
     const [first, second] = elements.map(({ styles }) =>
       Object.fromEntries(styles.map(s => [s.property, [s.set, s.follows]])),
     )

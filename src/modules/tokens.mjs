@@ -258,7 +258,7 @@ export const RULES = [
     // tree", and this rule keeps both.
     defaultSeverity: "review",
     description:
-      "No component references this token and no other token aliases it. A component-tier token is reported by `tokens/component-token-unreferenced` instead. When `paths.styleRoots` is configured and the token's var is declared nowhere in the scanned code, `tokens/token-unemitted` reports it instead; each of the two rules' `exemptions` entries also covers the other's finding of the same token.",
+      "No component references this token and no other token aliases it. A page saved by `design-delta observe` counts: a token its CSS uses is referenced. A component-tier token is reported by `tokens/component-token-unreferenced` instead. When `paths.styleRoots` is configured and the token's var is declared nowhere in the scanned code, `tokens/token-unemitted` reports it instead; each of the two rules' `exemptions` entries also covers the other's finding of the same token.",
     // `ignorePrefixes` scopes the check by TOKEN ID PREFIX (issue #182).
     //
     // A design system deliberately keeps a colour ramp or spacing scale
@@ -1359,10 +1359,11 @@ function fontFamilies(value) {
  *   skips with a reason" convention as `modules/components.mjs`'s
  *   TypeScript-missing case, since an empty token list here would misreport
  *   every emitted var as untracked
- * @param {{vars: Array<{name: string, declarations: object[], usages: object[]}>, missingStyleRoots?: string[]}} cssVarCensus
+ * @param {{vars: Array<{name: string, declarations: object[], usages: object[]}>, missingStyleRoots?: string[], onPages?: Set<string>}} cssVarCensus
  *   `sources/code.mjs`'s `censusCssVars(...)` result (only `.vars` and
  *   `.missingStyleRoots` are read; a non-empty `.missingStyleRoots` keeps
- *   `tokens/token-unemitted` silent)
+ *   `tokens/token-unemitted` silent), plus `.onPages`, the custom properties
+ *   the observed pages use, when there are any
  * @param {object} [config] the project's (unresolved) config — this module
  *   resolves `rules` and `conventions.cssVarPrefix` from it itself, exactly
  *   as every other layer does
@@ -1616,11 +1617,16 @@ export function runTokensCheck(
     //
     // Any exact occurrence of the name counts, not only `var(`: a utility
     // class (`gap-(--x)`), a script reading it (`getPropertyValue("--x")`)
-    // references the var just as surely (issue #133).
+    // references the var just as surely (issue #133). So does the CSS of an
+    // observed page (ADR-007): it is the only place a utility class such as
+    // `bg-primary` names its token.
     if (
       candidates.some(name => {
         const entry = varsByName.get(name)
-        return (entry?.usages.length || 0) + (entry?.mentions?.length || 0) > 0
+        return (
+          cssVarCensus?.onPages?.has(name) ||
+          (entry?.usages.length || 0) + (entry?.mentions?.length || 0) > 0
+        )
       })
     )
       continue // referenced — fine
