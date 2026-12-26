@@ -82,7 +82,7 @@ describe("design-delta snapshot", () => {
       })
       expect(code).toBe(0)
       const payload = JSON.parse(stdout)
-      expect(payload.counts).toEqual({ entities: 1, skipped: 1 })
+      expect(payload.counts).toEqual({ entities: 1, skipped: 1, tokens: 3 })
       expect(payload.skipped).toEqual([
         { id: "orphan", reason: "no sources.code.path" },
       ])

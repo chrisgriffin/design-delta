@@ -215,7 +215,8 @@ function yamlQuoted(value) {
  * It blocks only on drift new against a baseline (#148): wired as a
  * PreToolUse hook too (`--before-edit`), it records what already fails the gate in
  * `BASELINE_PATH` before the first edit (#229), later runs report only what
- * is not in it, each by rule, entity and message, and the baseline only
+ * is not in it, each by rule, entity and message (less the advice a message
+ * ends with, which can change while the finding does not), and the baseline only
  * shrinks as drift is fixed, never on a run that checked less. Gating on
  * `report.ok` instead blocked every edit in a project with any drift,
  * including edits that changed nothing. After an edit with no baseline, it
@@ -384,6 +385,7 @@ const items = [
     side: f.side,
     entity: f.entity,
     message: f.message,
+    advice: f.data?.advice,
   })),
   ...(report.contracts?.diagnostics || []).map(d => ({
     rule: "contract-invalid",
@@ -401,8 +403,15 @@ const items = [
 if (report.ok === false && items.length === 0) {
   cannotRun("it failed without naming a finding.")
 }
-const key = item =>
-  [item.rule, item.side || "", item.entity, item.message || ""].join("\\t")
+// The advice a message ends with (the token to use now) can change while the
+// finding does not, so it is shown and never compared.
+const key = ({ rule, side, entity, message = "", advice = "" }) =>
+  [
+    rule,
+    side || "",
+    entity,
+    advice && message.endsWith(advice) ? message.slice(0, -advice.length) : message,
+  ].join("\\t")
 
 // Written whole to a temporary file and renamed over the baseline, so a
 // hook running alongside this one never reads half of it.

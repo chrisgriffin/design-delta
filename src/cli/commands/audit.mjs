@@ -180,6 +180,7 @@ import {
   renderDecisionsHuman,
 } from "../../core/report.mjs"
 import { readState } from "../../core/state.mjs"
+import { findRenames } from "../../core/token-renames.mjs"
 import { markIsNew } from "../is-new.mjs"
 import { contractApiView, loadContracts } from "../../spec/contracts.mjs"
 import { loadProvider } from "../../providers/index.mjs"
@@ -882,6 +883,9 @@ export async function runAudit(cmdArgv, ctx) {
   // -------------------------------------------------------------------
   let tokenCensus = { ok: true, tokens: [], diagnostics: [] }
   let cssVarCensus = { ok: true, vars: [], diagnostics: [] }
+  // Read-only, and an absent or unreadable file changes nothing: it names a
+  // renamed token below, and marks `isNew` at the end.
+  const stateResult = readState(join(root, stateFile), stateFile)
   // What the rendered pages showed (ADR-007), when the config names any. The
   // styles surface judges it, and a token it saw in use counts as used.
   // Under --staged no page is read.
@@ -916,6 +920,12 @@ export async function runAudit(cmdArgv, ctx) {
           tokensConfig,
           designTokenCensus,
           tokensReport,
+          findRenames(
+            stateResult.state ?? {},
+            tokenCensus.tokens,
+            tokenCensus.excluded,
+          ),
+          stateResult.state?.tokenParts,
         )
       : []
 
@@ -1224,7 +1234,6 @@ export async function runAudit(cmdArgv, ctx) {
   // `isNew` (issue #243) — read-only against `state.json` if present. An
   // absent or unreadable state file changes nothing about the run: every
   // finding stays exactly as `sortedFindings` built it, unmarked.
-  const stateResult = readState(join(root, stateFile), stateFile)
   const allFindings = markIsNew(
     sortedFindings,
     stateResult.state,

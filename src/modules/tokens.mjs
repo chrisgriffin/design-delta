@@ -225,7 +225,7 @@ import { createRegistry, resolveRuleConfig } from "../core/rules.mjs"
 import { resolveConfig, resolveTokenMapping } from "../core/config.mjs"
 import { componentTierIndex, tierIndexOf } from "../core/tiers.mjs"
 import { matchesEntity } from "../core/exemptions.mjs"
-import { foldSegment, formatList } from "../core/text.mjs"
+import { compareStrings, foldSegment, formatList } from "../core/text.mjs"
 import { foldDesignName } from "./token-folding.mjs"
 import { parseColor } from "@terrazzo/token-tools"
 import { transformCSSValue } from "@terrazzo/token-tools/css"
@@ -337,7 +337,7 @@ export const RULES = [
     surface: "tokens",
     defaultSeverity: "error",
     description:
-      "A component uses var(--x), with no fallback, for a custom property with no declaration anywhere in the scanned code (a stylesheet declaration, an `@property` rule, a quoted style key or a `setProperty` call) and no token in the contract accounting for it — almost always a typo, and a real bug.",
+      "A component uses var(--x), with no fallback, for a custom property with no declaration anywhere in the scanned code (a stylesheet declaration, an `@property` rule, a quoted style key or a `setProperty` call) and no token in the contract accounting for it — a typo, or a token that is gone, and a real bug. When the last `design-delta snapshot` recorded the token, the message names the one it was renamed to.",
   },
   {
     id: "tokens/var-fallback-only",
@@ -528,7 +528,17 @@ const COMPOSITE_TYPES = new Set([
 export function candidateVarNames(token, cssVarPrefix) {
   const parent = candidateVarName(token?.id, cssVarPrefix)
   if (parent === null) return []
+  return [parent, ...tokenPartNames(token).map(part => `${parent}-${part}`)]
+}
 
+/**
+ * The kebab-case sub-property names of a DTCG composite (`font-size`), the
+ * suffixes `candidateVarNames` puts after its name; none for any other token.
+ *
+ * @param {{$type?: string, value?: unknown}} token a census entry
+ * @returns {string[]}
+ */
+export function tokenPartNames(token) {
   const { $type, value } = token || {}
   // An ARRAY value (a multi-layer shadow, a gradient's stops) has no
   // sub-property NAMES to derive — the hypothesis simply does not apply, and
@@ -538,15 +548,75 @@ export function candidateVarNames(token, cssVarPrefix) {
     value !== null &&
     typeof value === "object" &&
     !Array.isArray(value)
-  if (!expandable) return [parent]
+  if (!expandable) return []
+  return Object.keys(value).map(field =>
+    field.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase(),
+  )
+}
 
-  return [
-    parent,
-    ...Object.keys(value).map(
-      field =>
-        `${parent}-${field.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase()}`,
+/**
+ * For a custom property nothing declares: the token it belonged to before
+ * that token left, and the property to use now. A token that several others
+ * replaced gives them all, never a pick among them.
+ *
+ * @param {Map<string, string[]>} renames
+ * @param {object[]} tokens the current census's
+ * @param {string} cssVarPrefix
+ * @param {Record<string, string[]>} recordedParts `state.json`'s `tokenParts`
+ * @returns {(name: string) => {note: string, data: object}} an empty note and
+ *   no data for a property no recorded token accounts for. The note is the end
+ *   of the message and is in `data.advice` too: a later rename or `snapshot`
+ *   rewords it while the finding stays the same, so the `dock` hook tells
+ *   findings apart without it.
+ */
+function formerTokenLookup(renames, tokens, cssVarPrefix, recordedParts) {
+  const byId = new Map(tokens.map(token => [token.id, token]))
+  const quoted = ids => ids.map(id => `"${id}"`)
+  // The modes of one token share a property, so every gone id behind one
+  // property is one answer. Longest name first: `--type-body-size` is a part
+  // of `type.body` only when no gone token has the whole name.
+  const gone = [
+    ...Map.groupBy(
+      [...renames.keys()].filter(
+        id => candidateVarName(id, cssVarPrefix) !== null,
+      ),
+      id => candidateVarName(id, cssVarPrefix),
     ),
   ]
+    .map(([parent, ids]) => ({ parent, ids: ids.sort(compareStrings) }))
+    .sort((a, b) => b.parent.length - a.parent.length)
+
+  return name => {
+    for (const { ids, parent } of gone) {
+      if (name !== parent && !name.startsWith(`${parent}-`)) continue
+      const part = name.slice(parent.length)
+      // A part of a composite (`-font-size`) counts when a new token with
+      // its value has the same one, or `snapshot` recorded the token had it.
+      const hasPart = parts => part === "" || parts.includes(part.slice(1))
+      const now = [...new Set(ids.flatMap(id => renames.get(id)))]
+        .filter(to => byId.has(to) && hasPart(tokenPartNames(byId.get(to))))
+        .sort(compareStrings)
+      if (now.length === 0 && !ids.some(id => hasPart(recordedParts[id] ?? [])))
+        continue
+      const vars = [
+        ...new Set(now.map(to => candidateVarName(to, cssVarPrefix) + part)),
+      ]
+      const left = ` — the ${ids.length === 1 ? "token" : "tokens"} ${formatList(quoted(ids))} it named ${ids.length === 1 ? "is" : "are"} gone since the last \`design-delta snapshot\``
+      const its = ids.length === 1 ? "its" : "their"
+      const [note, successors] =
+        vars.length === 0
+          ? [`${left}, and no new token has ${its} value`, {}]
+          : [
+              `${left}, and ${formatList(quoted(now))} came in with ${its} value: use ${formatList(quoted(vars), "or")}`,
+              { renamedTo: now, useInstead: vars },
+            ]
+      return {
+        note,
+        data: { formerTokens: ids, ...successors, advice: note },
+      }
+    }
+    return { note: "", data: {} }
+  }
 }
 
 // Every token id at a leaf of a (possibly nested) `partialAliasOf` structure
@@ -1368,6 +1438,11 @@ function fontFamilies(value) {
  *   given, `report.tokenParity` is set to the design-side parity counts
  *   (`matched`, `mismatched`, `ambiguous`, `designOnly`, `codeOnly`) — the
  *   one thing this function writes outside its return value
+ * @param {Map<string, string[]>} [renames] `core/token-renames.mjs`'s
+ *   `findRenames` result: each token gone since the last `snapshot`, with
+ *   what it may be now
+ * @param {Record<string, string[]>} [recordedParts] `state.json`'s
+ *   `tokenParts`: the sub-property names each recorded composite had
  * @returns {object[]} findings, in `core/findings.mjs`'s deterministic order
  */
 export function runTokensCheck(
@@ -1376,6 +1451,8 @@ export function runTokensCheck(
   config = {},
   designTokenCensus,
   report = {},
+  renames = new Map(),
+  recordedParts = {},
 ) {
   const {
     rules: rulesConfig,
@@ -1740,6 +1817,12 @@ export function runTokensCheck(
   // ---------------------------------------------------------------------
   // Var-centric rules: token-untracked, var-unresolved, var-fallback-only.
   // ---------------------------------------------------------------------
+  const formerToken = formerTokenLookup(
+    renames,
+    tokens,
+    cssVarPrefix,
+    recordedParts,
+  )
   for (const varEntry of vars) {
     if (tokenIdsByCandidate.has(varEntry.name)) continue // some token accounts for it
 
@@ -1754,19 +1837,20 @@ export function runTokensCheck(
 
     // A usage with a fallback (`var(--x, 8px)`) works whether or not `--x`
     // is declared; only one without a fallback is unresolved (issue #133).
+    const former = formerToken(varEntry.name)
     if (varEntry.usages.some(usage => !usage.fallback)) {
       emit("tokens/var-unresolved", {
         entity: varEntry.name,
-        message: `"${varEntry.name}" is used by a component but never declared, and no token in the contract accounts for it`,
-        data: { var: varEntry.name },
+        message: `"${varEntry.name}" is used by a component but never declared, and no token in the contract accounts for it${former.note}`,
+        data: { var: varEntry.name, ...former.data },
       })
     } else if (varEntry.usages.length > 0) {
       // Every usage carries a fallback: nothing breaks, but the var itself
       // never resolves, so a typo here would go unseen (issue #133).
       emit("tokens/var-fallback-only", {
         entity: varEntry.name,
-        message: `"${varEntry.name}" is used only with a fallback and never declared, and no token in the contract accounts for it — the fallback always renders`,
-        data: { var: varEntry.name },
+        message: `"${varEntry.name}" is used only with a fallback and never declared, and no token in the contract accounts for it — the fallback always renders${former.note}`,
+        data: { var: varEntry.name, ...former.data },
       })
     }
   }

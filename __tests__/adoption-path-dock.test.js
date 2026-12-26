@@ -399,6 +399,23 @@ describe("the dock hook's baseline (#148)", () => {
     expect(result.stderr).not.toContain('prop "size"')
   })
 
+  it("shows a finding's advice without comparing it, so new advice blocks no edit", () => {
+    const stale = (entity, advice) => ({
+      ...finding(entity, `"${entity}" is never declared${advice}`),
+      data: { advice },
+    })
+    setReport(report({ gating: [stale("--brand", ' — use "--accent"')] }))
+    expect(beforeEdit().status).toBe(0)
+
+    setReport(report({ gating: [stale("--brand", ' — use "--highlight"')] }))
+    expect(runHook().status).toBe(0)
+
+    setReport(report({ gating: [stale("--other", ' — use "--accent"')] }))
+    const result = runHook()
+    expect(result.status).toBe(2)
+    expect(result.stderr).toContain('never declared — use "--accent"')
+  })
+
   it("blocks a new diagnostic in a contract that was already invalid", () => {
     const old = { file: "badge.contract.json", message: "missing name" }
     setReport(report({ diagnostics: [old] }))

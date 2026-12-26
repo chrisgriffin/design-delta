@@ -922,7 +922,8 @@ entity and message + exit 2 (run before the first edit with `--before-edit`, it 
 in `.design-delta/hook-baseline.json`, machine-local, so add it to
 `.gitignore`, and never blocks that edit; run after an edit with no baseline, it
 cannot tell the edit's drift from older drift, so it reports all of it once,
-exits 2 and records it; the baseline only shrinks as drift is fixed, never on a run that
+exits 2 and records it; the token to use now, which can end a message, is shown but
+not compared, so an older finding whose advice changed blocks nothing; the baseline only shrinks as drift is fixed, never on a run that
 checked less (a contract newly invalid, a surface newly unchecked), and
 deleting it re-records; the hook also exits 2 when `verify` cannot run or
 writes no usable JSON, or the baseline is unreadable, never passing
@@ -1059,16 +1060,16 @@ component, `component:<id>`, each carrying a deterministic `codeHash` (from
 the live props census) and `specHash` (from the contract body), plus a
 `designHash` (the design census's hash for the contract's design counterpart)
 when a provider is configured, its snapshot reads and `sources.design`
-resolves; otherwise `designHash` is omitted, never null. See
+resolves; otherwise `designHash` is omitted, never null. It also records every
+token's id with a hash of its value, so that when one is renamed `audit` can
+say what a leftover `var(--old)` should be now (`tokens/var-unresolved`). See
 [`docs/state-shape.md`](./state-shape.md) for the full schema.
 
 The **only** command that writes state — `audit`/`verify` read it (never
 write it) to tag findings `isNew`, see `audit`'s own section above and
 [`docs/report-structure.md`](./report-structure.md#isnew--new-since-the-last-snapshot).
-`lint`/`report` are unaffected by its existence either way. Scope is
-components only for now; a token's own DTCG entry already is both its code
-and its spec, so it doesn't split into a code/spec hash pair the same way a
-component does.
+`lint` is unaffected by its existence either way. `movers` lists components
+only.
 
 An orphan contract (no `sources.code.path`) or an unreadable component is
 skipped with a stated reason — the same "surface skips, it doesn't fail the
@@ -1082,7 +1083,7 @@ run" convention `audit` already follows.
 {
   command: "snapshot",
   output: string,             // paths.stateFile, as written
-  counts: { entities: number, skipped: number },
+  counts: { entities: number, skipped: number, tokens: number },
   skipped: [{ id: string, reason: string }],
 }
 ```
