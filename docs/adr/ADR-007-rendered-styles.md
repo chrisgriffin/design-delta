@@ -100,7 +100,7 @@ variants that match the rendered props.
 When the page has no custom property for the declared token, nothing could have
 moved the style, so it is `rendered-unchecked`, never a hardcoded value. The
 same holds for an element the config gives no selector for, and for a component
-whose code file changed since it was observed.
+whose code or styles changed since it was observed.
 
 The last row exists because a contract cannot declare every style; a height is
 the common case. Values that carry no design decision are left out: zero,
@@ -150,9 +150,13 @@ one viewport.
   pixels it came to, because nothing in one reading tells the two apart.
 - An exemption is called stale only when every configured page was read. One
   unread page is no evidence that the difference is gone.
-- A snapshot can be old. The component's code file is hashed, so an edit there
-  is noticed, as is one to the stylesheet its contract names; an edit to a
-  shared stylesheet is not, until the next `observe`.
+- A snapshot can be old. The component's code file and the stylesheet its
+  contract names are hashed, and so is every stylesheet the project configures
+  and its tokens, so an edit to any of them is noticed and named. The engine
+  cannot tell from a file which pages load it, so an edit to a shared one puts
+  every page out of date: one more `observe` costs less than a wrong answer. An
+  edit to a shared code file, such as a list of utility classes, is not
+  noticed.
 - A component with both a stylesheet and a page is checked by both. They answer
   different questions and can both report.
 

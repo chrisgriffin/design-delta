@@ -30,6 +30,7 @@ import { parseCommandFlags } from "../flags.mjs"
 import {
   missingContract,
   renderedTargets,
+  sharedStyleHashes,
   sourceHash,
 } from "../rendered-pages.mjs"
 
@@ -78,6 +79,8 @@ export async function runObserve(cmdArgv, ctx) {
     }
   })
 
+  // Before the pages open, so an edit made while they are read is noticed.
+  const stylesheets = sharedStyleHashes(config, { root, contracts })
   const pages = targets.filter(target => !target.reason)
   bus?.start?.("observe", `opening ${pages.length} page(s)`)
   const { skipped, results } = await observePages(
@@ -111,7 +114,7 @@ export async function runObserve(cmdArgv, ctx) {
   mkdirSync(dirname(join(root, path)), { recursive: true })
   writeFileSync(
     join(root, path),
-    `${JSON.stringify({ schemaVersion: 1, engineVersion: packageVersion(), components }, null, 2)}\n`,
+    `${JSON.stringify({ schemaVersion: 1, engineVersion: packageVersion(), stylesheets, components }, null, 2)}\n`,
   )
 
   const failures = components

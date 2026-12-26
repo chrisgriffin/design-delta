@@ -46,7 +46,7 @@ export const RULES = [
     surface: "styles",
     defaultSeverity: "review",
     description:
-      "A component or a declared style named in the config's `rendered` block was not judged, and the message says why: the page or the element could not be read, the code or the config changed since the last `design-delta observe`, the page has no custom property for the token, or the config gives no selector for the element.",
+      "A component or a declared style named in the config's `rendered` block was not judged, and the message says why: the page or the element could not be read, the code, a stylesheet or the config changed since the last `design-delta observe`, the page has no custom property for the token, or the config gives no selector for the element.",
   },
 ]
 
