@@ -63,7 +63,9 @@ Use the package manager the project's lockfile says it uses, in its own
 install command. `init` is interactive, and with no terminal it exits 1
 unless `--yes` is passed. When the session cannot answer its prompts, run
 `npx design-delta init --yes`, which writes every value it detected without
-asking. Either way, before the first audit, put each value
+asking. When `init` asks whether to draft a contract for each component,
+answer no (its default is yes), and never pass `--draft`: step 5 authors
+each contract one at a time. Either way, before the first audit, put each value
 in the written `design-delta.json` to the owner, with where it came from:
 
 - `paths.tokensFile`, `paths.componentsDir`, `paths.contractsDir` and
@@ -211,7 +213,7 @@ writes them, and **this procedure answers none of them**: not from the code,
 not from a sibling, not to keep the session moving.
 
 Never use `scaffold --uncontracted` here, nor the drafting `init` offers
-(answer no, and never pass `--draft`). It drafts every contract at once, each one a record of what the code does today, and skips the asking step
+(step 2 answers it no). Each drafts every contract at once, each one a record of what the code does today, and skips the asking step
 that makes a contract a decision.
 
 After each component, before the next:
