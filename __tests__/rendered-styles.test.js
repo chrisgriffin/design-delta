@@ -186,7 +186,7 @@ const OPENS = `async options => {
         newContext: async () => ({ newPage: async () => ({
           goto: async url => { if (!url.endsWith("/up")) throw new Error("refused " + url); return null },
           waitForFunction: async () => {}, close: async () => {},
-          evaluate: async () => ({ variables: [], elements: [] }),
+          evaluate: async () => ({ reach: { hover: [], focus: [], within: [] }, variables: [], elements: [] }),
         }) }),
       }
     }`
@@ -538,7 +538,7 @@ describe("a snapshot that does not answer for the code", () => {
         close: async () => {},
         newContext: async () => ({ newPage: async () => ({
           goto: async () => null, waitForFunction: async () => {}, close: async () => {},
-          evaluate: async () => ({ variables: [], elements: [{ name: "root", styles: [
+          evaluate: async () => ({ reach: { hover: [], focus: [], within: [] }, variables: [], elements: [{ name: "root", styles: [
             { property: "background-color", value: "red", set: true, follows },
           ] }] }),
         }) }),
@@ -833,6 +833,7 @@ describe("the probe, on a stand-in for the page", () => {
   const main = new FakeElement(html, { variables: { "--ink": "#123456" } })
   const button = new FakeElement(main, {
     style: "height: 37px",
+    focusable: true,
     styles: {
       color: v => v("--ink"),
       "padding-top": v => v("--gap"),
@@ -846,7 +847,9 @@ describe("the probe, on a stand-in for the page", () => {
       height: "37px",
     },
   })
-  const icon = new FakeElement(button, { styles: { width: "9px" } })
+  const icon = new FakeElement(button, {
+    styles: { width: "9px", "pointer-events": "none" },
+  })
   const found = { html, button, icon }
 
   // A rule's or an attribute's declarations, as `cssText` gives them.
@@ -883,9 +886,14 @@ describe("the probe, on a stand-in for the page", () => {
 
   it("reports what each style follows, and puts the page back", () => {
     const inline = [html, main, button, icon].map(e => e.style.cssText)
-    const { variables, used, elements } = probe({
+    const { reach, variables, used, elements } = probe({
       root: "button",
       icon: "icon",
+    })
+    expect(reach).toEqual({
+      hover: ["root"],
+      focus: ["root"],
+      within: ["root"],
     })
     expect(variables).toEqual(["--gap", "--ink"])
     // `--between` is read by a rule though nothing gives it to the component.
@@ -907,6 +915,19 @@ describe("the probe, on a stand-in for the page", () => {
     ])
     expect(second.width).toEqual([true, []])
     expect([html, main, button, icon].map(e => e.style.cssText)).toEqual(inline)
+  })
+
+  it("reads again only the styles whose value is another now", () => {
+    const selectors = { root: "button", icon: "icon" }
+    const { elements } = probe(selectors)
+    const [height] = elements[0].styles.filter(s => s.property === "height")
+    height.value = "36px"
+    const again = probe(selectors, elements)
+    expect(again.elements).toEqual([
+      { name: "root", styles: [{ ...height, value: "37px" }] },
+      { name: "icon", styles: [] },
+    ])
+    expect(again.used).toEqual([])
   })
 
   it.each([

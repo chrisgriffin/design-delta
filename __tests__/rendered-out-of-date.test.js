@@ -26,7 +26,7 @@ const DRIVER = `module.exports = { chromium: { launch: async () => ({
   close: async () => {},
   newContext: async () => ({ newPage: async () => ({
     goto: async () => null, waitForFunction: async () => {}, close: async () => {},
-    evaluate: async () => ({ variables: ["--primary"], elements: [{ name: "root", styles: [
+    evaluate: async () => ({ reach: { hover: [], focus: [], within: [] }, variables: ["--primary"], elements: [{ name: "root", styles: [
       { property: "background-color", value: "red", set: true, follows: [] },
     ] }] }),
   }) }),
@@ -125,6 +125,19 @@ describe("a page saved before its styles changed", () => {
 
     await run("observe")
     expect(await outOfDate()).toBeUndefined()
+  })
+
+  it("covers a stylesheet whose own component has no page", async () => {
+    // Nobody hashes `ui/tag.css` as a component's own, so it is shared.
+    await project({
+      files: {
+        "ui/tag.tsx": "export function Tag() { return <i /> }\n",
+        "ui/tag.contract.json": contract("tag", "ui/tag.css"),
+        "ui/tag.css": ".tag { color: red }",
+      },
+    })
+    writeUnder(root, "ui/tag.css", ".tag { color: blue }")
+    expect(await outOfDate()).toBe(`card and menu: ui/tag.css ${AGAIN}`)
   })
 
   it("leaves the others standing when the stylesheet is one component's own", async () => {

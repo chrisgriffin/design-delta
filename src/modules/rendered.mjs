@@ -8,16 +8,26 @@
  * moves it" and "the page does not have that token" are different facts, and
  * the second is never reported as the first.
  *
+ * What a contract declares has to hold in dark mode too, so the page is judged
+ * against all of it there as well. On hover and on focus it is judged against
+ * the variants declared for that state (`when: { "state": "hover" }`), and any
+ * other style that changes is reported only when it changes to a hardcoded
+ * value: the contract said nothing about it.
+ *
  * Pure: contracts, config and snapshot in, findings out.
  */
 
 import { resolveConfig } from "../core/config.mjs"
 import { sortFindings } from "../core/findings.mjs"
 import { createEmitter, createRegistry } from "../core/rules.mjs"
-import { PROPERTY_DEFS, resolveContractFinest } from "./styles.mjs"
+import {
+  PROPERTY_DEFS,
+  pseudoClassesOf,
+  resolveContractFinest,
+} from "./styles.mjs"
 import { candidateVarName } from "./tokens.mjs"
 
-const SUBJECT_KEYS = ["element", "property"]
+const SUBJECT_KEYS = ["element", "property", "state"]
 
 export const RULES = [
   {
@@ -25,21 +35,21 @@ export const RULES = [
     surface: "styles",
     defaultSeverity: "warn",
     description:
-      "On the rendered page, a style the contract binds to a token is a hardcoded value: changing any of the page's custom properties, the token's included, does not move it. Needs `rendered` in the config and a run of `design-delta observe`.",
+      "On the rendered page, a style the contract binds to a token is a hardcoded value: changing any of the page's custom properties, the token's included, does not move it. Read at rest, and in dark mode when `rendered.dark` is set. Needs `rendered` in the config and a run of `design-delta observe`.",
   },
   {
     id: "styles/rendered-token-mismatch",
     surface: "styles",
     defaultSeverity: "warn",
     description:
-      "On the rendered page, a style follows other custom properties than the token the contract declares for it.",
+      "On the rendered page, a style follows other custom properties than the token the contract declares for it. Read at rest, and in dark mode when `rendered.dark` is set.",
   },
   {
     id: "styles/rendered-undeclared-value",
     surface: "styles",
     defaultSeverity: "review",
     description:
-      "On the rendered page, an element sets a hardcoded value for a style its contract does not declare, such as a height of 37px. Zero, `auto`, `none`, percentages, transparent colors, borders that are not drawn, and anything inherited or given by the browser are left out. The page gives lengths in pixels, so `100vh` reads as the pixels it came to.",
+      "On the rendered page, an element sets a hardcoded value for a style its contract does not declare, such as a height of 37px, or shows one only on hover, on keyboard focus or in dark mode. Zero, `auto`, `none`, percentages, transparent colors, borders that are not drawn, and anything inherited or given by the browser are left out. The page gives lengths in pixels, so `100vh` reads as the pixels it came to.",
   },
   {
     id: "styles/rendered-unchecked",
@@ -80,6 +90,7 @@ const LONGHANDS = {
   gap: slot => [`${slot}-gap`],
   "border.width": () => SIDES.map(side => `border-${side}-width`),
   "border.color": () => SIDES.map(side => `border-${side}-color`),
+  boxShadow: only("box-shadow"),
   background: only("background-color"),
   color: only("color"),
   maxWidth: only("max-width"),
@@ -97,6 +108,7 @@ const UNDECLARABLE = {
   height: ["height"],
   minHeight: ["min-height"],
   maxHeight: ["max-height"],
+  outlineColor: ["outline-color"],
 }
 
 // The properties an undeclared value is reported under, one spelling each.
@@ -123,24 +135,53 @@ const BROAD_FIRST = [
 // What the contract declares for each longhand, for the props the page
 // renders: the base, then each variant that matches them, a later one winning
 // longhand by longhand, whichever spelling either uses.
+const layersFor = ({ base, variants = [] }, props) => [
+  base,
+  ...variants.filter(({ when }) =>
+    Object.keys(when).every(name => props[name] === when[name]),
+  ),
+]
+
 function declaredLonghands(elementStyles, props) {
-  const layers = [
-    elementStyles.base,
-    ...(elementStyles.variants ?? []).filter(({ when }) =>
-      Object.keys(when).every(name => props[name] === when[name]),
-    ),
-  ]
   const declared = new Map()
-  for (const layer of layers)
+  for (const layer of layersFor(elementStyles, props))
     for (const { key, path, finestSlots, fallbacks } of BROAD_FIRST) {
       const raw = path.reduce((value, name) => value?.[name], layer)
       const finest = resolveContractFinest(raw, finestSlots, fallbacks)
       for (const slot of finestSlots)
         if (finest[slot])
           for (const longhand of LONGHANDS[key](slot))
-            declared.set(longhand, { key, slot, value: finest[slot] })
+            declared.set(longhand, { key, slot, value: finest[slot], layer })
     }
   return declared
+}
+
+// The props that stand for a state the browser puts an element in, with the
+// value that names this one: `state: "hover"`, on a prop code does not have.
+const stateProps = (props, interaction) =>
+  Object.fromEntries(
+    Object.entries(props ?? {})
+      .filter(([, { code }]) => code === "none")
+      .map(([name, { values = [] }]) => [
+        name,
+        values.find(value =>
+          pseudoClassesOf(value).some(
+            pseudo => pseudo.replace("-visible", "") === interaction,
+          ),
+        ),
+      ])
+      .filter(([, value]) => value !== undefined),
+  )
+
+// What the contract declares for one interaction and not at rest.
+function declaredOn(interaction, elementStyles, contract, props) {
+  const inState = { ...props, ...stateProps(contract.props, interaction) }
+  const atRest = layersFor(elementStyles, props)
+  return new Map(
+    [...declaredLonghands(elementStyles, inState)].filter(
+      ([, { layer }]) => !atRest.includes(layer),
+    ),
+  )
 }
 
 const defaultsOf = props =>
@@ -150,14 +191,30 @@ const defaultsOf = props =>
 
 const unique = values => [...new Set(values)]
 
-// The values as a stylesheet would write them: a browser reads a pill's
-// `calc(infinity * 1px)` back as the largest length it holds, 3.35544e+07px.
-const shown = styles =>
-  unique(
-    styles.map(({ value }) =>
-      value.replace(/\b[\d.]+e\+\d+px/g, "calc(infinity * 1px)"),
-    ),
-  ).join(" ")
+// A shadow is a list, and utility classes fill it with layers nobody sees.
+const UNSEEN_LAYER = /rgba\(.*, 0\)|\/ 0\)|(?: 0px){4}(?: inset)?$/
+
+// A value as a stylesheet would write it: without the shadows that draw
+// nothing, and a pill's `calc(infinity * 1px)` as it was typed, where a browser
+// gives back the largest length it holds, 3.35544e+07px.
+const written = ({ property, value }) =>
+  property === "box-shadow"
+    ? value
+        .split(/, (?![^(]*\))/)
+        .filter(layer => !UNSEEN_LAYER.test(layer))
+        .join(", ") || "none"
+    : value.replace(/\b[\d.]+e\+\d+px/g, "calc(infinity * 1px)")
+
+const shown = styles => unique(styles.map(written)).join(" ")
+
+// The end of "a hardcoded red …", for each state read besides the page at rest.
+const IN_STATE = {
+  hover: " on hover",
+  focus: " on keyboard focus",
+  dark: " in dark mode",
+  "dark hover": " on hover in dark mode",
+  "dark focus": " on keyboard focus in dark mode",
+}
 
 /**
  * Judge one declared slot against the longhands that carry it. Every one has
@@ -168,7 +225,14 @@ const shown = styles =>
  */
 function judgeSlot(key, cssVar, observed, variables) {
   if (observed.length === 0)
-    return [{ outcome: "unchecked", detail: "no border is drawn" }]
+    return [
+      {
+        outcome: "unchecked",
+        detail: key.startsWith("border")
+          ? "no border is drawn"
+          : "an earlier version read the page — run `design-delta observe`",
+      },
+    ]
   const others = observed.filter(style => !style.follows.includes(cssVar))
   if (
     others.length === 0 ||
@@ -201,15 +265,19 @@ function judgeSlot(key, cssVar, observed, variables) {
   ]
 }
 
-function judgeElement(
-  { emit, id, props, cssVarPrefix },
-  contract,
-  { name, styles: observed },
+const isFixed = style =>
+  style?.set && style.follows.length === 0 && !NO_DECISION.test(written(style))
+
+// Judge what one element shows against the styles declared for it, and count
+// the ones the page answered. `news` is false for what an earlier state
+// already said.
+function judgeDeclared(
+  { emit, news, id, cssVarPrefix, state },
+  { name, styles, declared },
   variables,
 ) {
-  const styles = new Map(observed.map(style => [style.property, style]))
-  const declared = declaredLonghands(contract.styles?.[name] ?? {}, props)
   const entity = `${id}.${name}`
+  const inState = state ? IN_STATE[state] : ""
   let judged = 0
 
   for (const { key, finestSlots } of PROPERTY_DEFS) {
@@ -244,56 +312,145 @@ function judgeElement(
     }
 
     for (const { outcome, detail, token, slots } of outcomes.values()) {
+      // One hardcoded value shows in both themes, and is one thing to fix.
+      if (outcome !== "bound" && !news(name, key, outcome, token, ...slots))
+        continue
       if (outcome !== "unchecked") judged += 1
       if (outcome === "bound") continue
       const note = finestSlots.length > 1 ? ` [${slots.join(", ")}]` : ""
       const subject = `"${name}" declares the token "${token}" for "${key}"${note}`
-      const data = { element: name, property: key, slots, token }
+      const data = { element: name, property: key, slots, token, state }
       if (outcome === "raw")
         emit("styles/rendered-raw-value", {
           entity,
-          message: `${subject}, but the page shows a hardcoded ${detail}: no custom property moves it`,
+          message: `${subject}, but the page shows a hardcoded ${detail}${inState}: no custom property moves it`,
           data: { ...data, value: detail },
         })
       else if (outcome === "mismatch")
         emit("styles/rendered-token-mismatch", {
           entity,
-          message: `${subject}, but on the page it follows ${detail}`,
+          message: `${subject}, but on the page it follows ${detail}${inState}`,
           data: { ...data, follows: detail.split(", ") },
         })
       else
         emit("styles/rendered-unchecked", {
           entity,
-          message: `${subject}, which was not checked on the page: ${detail}`,
+          message: `${subject}, which was not checked on the page${inState}: ${detail}`,
           data: { ...data, reason: detail },
         })
     }
   }
 
+  return judged
+}
+
+// Report each hardcoded value among an element's styles that no declared style
+// covers. `why` ends the sentence, and `scope` tells the same value in light
+// and in dark, which is one thing to fix, from another one.
+function reportFixed({ emit, news, id, state }, element, { scope, why }) {
+  const { name, styles, declared } = element
   for (const [property, longhands] of REPORTED) {
     const fixed = longhands
       .filter(longhand => !declared.has(longhand))
       .map(longhand => styles.get(longhand))
-      .filter(
-        style =>
-          style?.set &&
-          style.follows.length === 0 &&
-          !NO_DECISION.test(style.value),
-      )
+      .filter(isFixed)
     if (fixed.length === 0) continue
     const value = shown(fixed)
+    if (!news(scope, name, property, value)) continue
     emit("styles/rendered-undeclared-value", {
-      entity,
-      message: `"${name}" shows a hardcoded ${value} for "${property}", which the contract does not declare`,
-      data: { element: name, property, value },
+      entity: `${id}.${name}`,
+      message: `"${name}" shows a hardcoded ${value} for "${property}"${state ? IN_STATE[state] : ""}${why}`,
+      data: { element: name, property, value, state },
     })
   }
+}
+
+const byProperty = styles =>
+  new Map(styles.map(style => [style.property, style]))
+
+// The page at rest with one state's changes laid over it.
+const withChanges = (elements, changed) =>
+  elements.map(({ name, styles }, i) => ({
+    name,
+    styles: [...byProperty([...styles, ...changed[i].styles]).values()],
+  }))
+
+// Why a state the contract styles was not read on a page that was.
+const UNREACHED = {
+  hover: "no pointer reaches an element the config names",
+  focus: "no element the config names can take focus",
+}
+
+// Judge one component's page in every state it was read in.
+function judgePage(context, contract, props, observation) {
+  const { emit, id } = context
+  const { variables, elements, states } = observation
+  const stylesOf = name => contract.styles?.[name] ?? {}
+  let judged = 0
+
+  // Everything declared, at rest or in dark mode.
+  const judgeWhole = (seen, state) => {
+    for (const { name, styles } of seen) {
+      const element = {
+        name,
+        styles: byProperty(styles),
+        declared: declaredLonghands(stylesOf(name), props),
+      }
+      judged += judgeDeclared({ ...context, state }, element, variables)
+      reportFixed({ ...context, state }, element, {
+        scope: "",
+        why: ", which the contract does not declare",
+      })
+    }
+  }
+  // What is declared for the interaction, and what changed besides.
+  const judgeInteraction = (seen, changed, state) => {
+    const interaction = state.replace("dark ", "")
+    seen.forEach(({ name, styles }, i) => {
+      const declared = declaredOn(interaction, stylesOf(name), contract, props)
+      const whole = { name, styles: byProperty(styles), declared }
+      judged += judgeDeclared({ ...context, state }, whole, variables)
+      reportFixed(
+        { ...context, state },
+        { ...whole, styles: byProperty(changed[i].styles) },
+        { scope: interaction, why: ": no custom property moves it" },
+      )
+    })
+  }
+
+  judgeWhole(elements)
+  let base = elements
+  for (const { state, reason, elements: changed } of states ?? []) {
+    if (reason) {
+      emit("styles/rendered-unchecked", {
+        entity: id,
+        message: `the rendered styles of "${id}"${IN_STATE[state]} were not checked: ${reason}`,
+        data: { reason, state },
+      })
+      continue
+    }
+    const seen = withChanges(base, changed)
+    if (state === "dark") {
+      base = seen // the hover and focus after it were read in dark mode
+      judgeWhole(seen, state)
+    } else judgeInteraction(seen, changed, state)
+  }
+
+  for (const [state, reason] of states ? Object.entries(UNREACHED) : [])
+    if (!states.some(read => read.state === state))
+      for (const { name } of elements)
+        if (declaredOn(state, stylesOf(name), contract, props).size > 0)
+          emit("styles/rendered-unchecked", {
+            entity: `${id}.${name}`,
+            message: `"${name}" declares styles${IN_STATE[state]}, which were not checked on the page: ${reason}`,
+            data: { element: name, reason, state },
+          })
   return judged
 }
 
 /**
  * @param {Array<{id: string, contract: object}>} contracts
- * @param {Array<{id: string, reason?: string, variables?: string[], elements?: object[]}>} observations
+ * @param {Array<{id: string, reason?: string, variables?: string[], elements?: object[], states?: object[]}>} observations
  *   one per component the config's `rendered` block names, in config order: a
  *   `reason` when it was not read, else what the page showed
  * @param {object} config the project's (unresolved) config, with a `rendered` block
@@ -315,7 +472,8 @@ export function runRenderedCheck(contracts, observations, config) {
   })
   const byId = new Map(contracts.map(({ id, contract }) => [id, contract]))
 
-  for (const { id, reason, variables, elements } of observations) {
+  for (const observation of observations) {
+    const { id, reason, elements } = observation
     if (reason) {
       emit("styles/rendered-unchecked", {
         entity: id,
@@ -329,14 +487,10 @@ export function runRenderedCheck(contracts, observations, config) {
       ...defaultsOf(contract.props),
       ...config.rendered.components[id].props,
     }
-    let count = 0
-    for (const element of elements)
-      count += judgeElement(
-        { emit, id, props, cssVarPrefix },
-        contract,
-        element,
-        variables,
-      )
+    const said = new Set()
+    const news = (...subject) => said.size < said.add(subject.join("\n")).size
+    const context = { emit, news, id, cssVarPrefix }
+    judged.set(id, judgePage(context, contract, props, observation))
     for (const name of Object.keys(contract.styles ?? {}))
       if (
         !name.startsWith("_") && // a comment, as in `styles`
@@ -347,7 +501,6 @@ export function runRenderedCheck(contracts, observations, config) {
           message: `"${name}" declares styles, which were not checked on the page: the config gives no selector for it`,
           data: { element: name, reason: "no selector" },
         })
-    judged.set(id, count)
   }
   return { findings: sortFindings(findings), judged }
 }

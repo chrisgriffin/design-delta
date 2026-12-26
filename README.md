@@ -99,7 +99,7 @@ Every command and flag is in the [CLI docs](./docs/cli.md). Every config field i
 
 ## Rendered styles
 
-The styles check reads a component's stylesheet. Utility classes and CSS-in-JS have none, so `observe` opens the page that renders the component in a headless browser, changes each CSS custom property, and saves which styles move. A style no property moves is hardcoded, and `audit` reports it. Name the pages under [`rendered`](./docs/cli.md#observe--save-the-rendered-styles-of-each-configured-page) in the config, install `playwright-core`, and start your own server first.
+The styles check reads a component's stylesheet. Utility classes and CSS-in-JS have none, so `observe` opens the page that renders the component in a headless browser, changes each CSS custom property, and saves which styles move. A style no property moves is hardcoded, and `audit` reports it. It reads each page at rest, on hover, on keyboard focus and in dark mode. Name the pages under [`rendered`](./docs/cli.md#observe--save-the-rendered-styles-of-each-configured-page) in the config, install `playwright-core`, and start your own server first.
 
 ## Design tools
 

@@ -635,6 +635,9 @@
         "border": {
           "$ref": "#/$defs/border"
         },
+        "boxShadow": {
+          "$ref": "#/$defs/value"
+        },
         "background": {
           "$ref": "#/$defs/value"
         },

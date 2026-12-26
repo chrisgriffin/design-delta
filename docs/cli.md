@@ -1562,6 +1562,7 @@ is how utility classes, CSS-in-JS and preprocessor output are checked.
 ```json
 "rendered": {
   "baseUrl": "http://localhost:3000",
+  "dark": { "class": "dark" },
   "components": {
     "button": {
       "url": "/examples/button",
@@ -1576,6 +1577,10 @@ is how utility classes, CSS-in-JS and preprocessor output are checked.
   element, and the first match is read; `root` is required.
 - **`props`** are the ones the page renders where they differ from the
   contract's defaults. They pick which `styles` variants apply.
+- **`dark`** reads every page in dark mode too, with these attributes set on its
+  `<html>`: `{ "class": "dark" }`, or `{ "data-theme": "dark" }`. The browser
+  also says the reader prefers dark, so `{}` is enough for a page that only asks
+  that. Without `dark`, dark mode is not read.
 - **`--base-url`** replaces `rendered.baseUrl` for one run, such as a preview
   deployment.
 - **It starts nothing.** The pages have to be up already.
@@ -1585,15 +1590,21 @@ is how utility classes, CSS-in-JS and preprocessor output are checked.
 
 Each token has to reach the page as a custom property. A page without the
 declared token's property reads as `styles/rendered-unchecked`, never as a
-hardcoded value. Only resting styles are read, at 1280 by 800 in the browser's
-default color scheme.
+hardcoded value. Pages are read at 1280 by 800.
+
+**Each page is read at rest, on hover and on keyboard focus.** Hover and focus
+are judged against the variants a contract declares for them
+([Styling a state](./contract-authoring-guide.md#styling-a-state-when--state-hover-)).
+Any other style that changes there is reported only when it changes to a
+hardcoded value. No pointer moves and no script runs, so a style set by a
+`mouseenter` handler is not seen.
 
 **A saved page goes out of date** when the component's code file, its
-stylesheet, its URL or its selectors change, and when any file the pages share
+stylesheet, its URL, its selectors or `rendered.dark` change, and when any file the pages share
 does: a stylesheet under `paths.componentsDir` or `paths.styleRoots`, or the
 tokens. `audit` and `verify` name the file that changed and score nothing from
-that page until the next `observe`. A stylesheet that one contract names as its
-own (`sources.code.styles`) puts only that component out of date. A stylesheet
+that page until the next `observe`. A stylesheet that one component with a page
+names as its own (`sources.code.styles`) puts only that component out of date. A stylesheet
 outside those folders is not noticed, so list its folder in `paths.styleRoots`;
 nor is a shared code file that styles are written in.
 

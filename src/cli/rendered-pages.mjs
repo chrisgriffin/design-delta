@@ -45,6 +45,10 @@ export function renderedTargets(config, contracts) {
   }))
 }
 
+/** The attributes that turn the pages' dark theme on, when there is one. */
+export const darkTheme = config =>
+  config.rendered.dark && Object.fromEntries(named(config.rendered.dark))
+
 /** Why a named component has nothing to compare, or undefined. */
 export const missingContract = ({ id, contract }) =>
   contract ? undefined : `no valid contract has the id "${id}"`
@@ -70,8 +74,8 @@ export function sourceHash(root, contract, fs = nodeFs) {
 /**
  * The files any page can draw its styles from, hashed by path: every
  * stylesheet under `paths.componentsDir` and `paths.styleRoots`, and the
- * tokens. A stylesheet that one contract names as its own is left to that
- * component's `sourceHash`, so editing it leaves the other pages standing.
+ * tokens. A stylesheet that one component with a page names as its own is left
+ * to that component's `sourceHash`, so editing it leaves the others standing.
  * A folder or a file that cannot be read is left out and reported in
  * `diagnostics`, worded as the style census words it so `audit` says it once.
  * `fs` is injectable, as `collectFilesSorted`'s is.
@@ -84,6 +88,7 @@ export function sharedStyleHashes(
 ) {
   const { componentsDir, styleRoots, tokensFile, ignore } = resolvePaths(config)
   const named = contracts
+    .filter(({ id }) => Object.hasOwn(config.rendered.components, id))
     .map(({ contract }) => contract.sources?.code?.styles)
     .filter(Boolean)
     .map(file => resolve(root, file))
@@ -180,11 +185,44 @@ export function pagesHash(root, contracts) {
 }
 
 /**
+ * What a snapshot an earlier version saved leaves out, as diagnostics.
+ *
+ * @param {{stylesheets?: object, components: object[]}} snapshot
+ * @param {string} file the snapshot's path
+ * @returns {Array<{code: string, file: string, message: string}>}
+ */
+function olderSnapshot({ stylesheets, components }, file) {
+  const older = (code, what) => ({
+    code,
+    file,
+    message: `an earlier version saved it ${what} — ${OBSERVE}`,
+  })
+  return [
+    ...(stylesheets
+      ? []
+      : [
+          older(
+            "rendered-snapshot-no-stylesheets",
+            "without the project's stylesheets, so an edit to one is not noticed",
+          ),
+        ]),
+    ...(components.some(({ elements, states }) => elements && !states)
+      ? [
+          older(
+            "rendered-snapshot-no-states",
+            "at rest only, so hover and focus are not checked",
+          ),
+        ]
+      : []),
+  ]
+}
+
+/**
  * What the last `observe` saved for each component the config names now.
  *
  * @param {object} config
  * @param {{root: string, snapshotDir: string, contracts: object[]}} options
- * @returns {{skipped: string|null, outOfDate: string|null, diagnostics: object[], observations: Array<{id: string, reason?: string, variables?: string[], used?: string[], elements?: object[]}>}}
+ * @returns {{skipped: string|null, outOfDate: string|null, diagnostics: object[], observations: Array<{id: string, reason?: string, variables?: string[], used?: string[], elements?: object[], states?: object[]}>}}
  *   `skipped` says what was not read, for `audit`'s `skipped`: no usable
  *   snapshot, or the pages that could not be read. A component whose code or
  *   styles were edited since is in `outOfDate` instead: the page itself was
@@ -218,13 +256,17 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
       stylesheets,
       sharedStyleHashes(config, { root, contracts, diagnostics: unreadable }),
     )
+  const rethemed =
+    hashJson([snapshot.dark]) === hashJson([darkTheme(config)])
+      ? undefined
+      : `\`rendered.dark\` changed since it was observed — ${OBSERVE}`
   // Why a saved entry no longer describes the component, or undefined.
   const staleReason = ({ url, selectors, contract }, entry) => {
     if (hashJson([entry.url, entry.selectors]) !== hashJson([url, selectors]))
       return `its page or selectors changed since it was observed — ${OBSERVE}`
     if (entry.sourceHash !== sourceHash(root, contract))
       return `its code changed since it was observed — ${OBSERVE}`
-    return restyled
+    return rethemed ?? restyled
   }
 
   const pages = pagesHash(root, contracts)
@@ -245,26 +287,19 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
       stale.push({ id, reason })
       return { id, reason }
     }
-    const { variables, used, usedHash, elements } = entry
+    const { variables, used, usedHash, elements, states } = entry
     return {
       id,
       variables,
       ...(used && usedHash === pages ? { used } : {}),
       elements,
+      states,
     }
   })
   return {
     skipped: unread.length > 0 ? unread.join("; ") : null,
     outOfDate: stale.length > 0 ? outOfDateLine(stale) : null,
-    diagnostics: stylesheets
-      ? unreadable
-      : [
-          {
-            code: "rendered-snapshot-no-stylesheets",
-            file: path,
-            message: `an earlier version saved it without the project's stylesheets, so an edit to one is not noticed — ${OBSERVE}`,
-          },
-        ],
+    diagnostics: [...unreadable, ...olderSnapshot(snapshot, path)],
     observations,
   }
 }
@@ -275,15 +310,17 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
  * with no rule to read. A component whose saved page is out of date has only a
  * `reason`, so it proves nothing.
  *
- * @param {Array<{used?: string[], elements?: object[]}>} observations
+ * @param {Array<{used?: string[], elements?: object[], states?: object[]}>} observations
  *   `readObservations`'s
  * @returns {Set<string>}
  */
 export function variablesOnPages(observations) {
   return new Set(
-    observations.flatMap(({ used = [], elements = [] }) => [
+    observations.flatMap(({ used = [], elements = [], states = [] }) => [
       ...used,
-      ...elements.flatMap(({ styles }) => styles.flatMap(s => s.follows)),
+      ...[{ elements }, ...states]
+        .flatMap(seen => seen.elements ?? [])
+        .flatMap(({ styles }) => styles.flatMap(s => s.follows)),
     ]),
   )
 }

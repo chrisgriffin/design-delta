@@ -14,6 +14,13 @@
       "type": "string",
       "description": "The design-delta version that read the pages."
     },
+    "dark": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "The attributes that turned the pages' dark theme on, from the config's `rendered.dark`. Absent when dark mode was not read."
+    },
     "stylesheets": {
       "type": "object",
       "additionalProperties": {
@@ -89,6 +96,43 @@
           "items": {
             "$ref": "#/$defs/element"
           }
+        },
+        "states": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/state"
+          },
+          "description": "What changed in each state read after the page at rest."
+        }
+      }
+    },
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state"],
+      "oneOf": [
+        {
+          "required": ["reason"]
+        },
+        {
+          "required": ["elements"]
+        }
+      ],
+      "properties": {
+        "state": {
+          "enum": ["hover", "focus", "dark", "dark hover", "dark focus"]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why the state was not read."
+        },
+        "elements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/element"
+          },
+          "description": "Each element with only the styles that differ: `dark` from the page at rest, and a hover or focus from the same theme at rest."
         }
       }
     },

@@ -158,6 +158,7 @@ Pages to read rendered styles from (design-delta's ADR-007). `design-delta obser
 | Field | Type | Description |
 | --- | --- | --- |
 | `baseUrl` | string | Where the pages are served, e.g. `http://localhost:3000`. Each component's `url` is resolved against it; `observe --base-url` overrides it for one run. |
+| `dark` | object | Read every page in dark mode too, with these attributes set on its `<html>`: `{"class": "dark"}` or `{"data-theme": "dark"}`. The browser is told the reader prefers dark as well, so `{}` is enough for a page that only asks that. Absent means dark mode is not read. |
 | `components` | object | The page that renders each component, keyed by contract id. |
 
 ## `hook`

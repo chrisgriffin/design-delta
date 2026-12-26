@@ -137,10 +137,40 @@ date. What the page's CSS reads is the whole page's, so an edit to any
 contracted component's code or stylesheet makes every saved list out of date,
 while each component's own styles stand until its own files change.
 
-### 7. The first slice
+### 7. States and themes
 
-Resting styles, one page per component, the browser's default color scheme and
-one viewport.
+Each page is read at rest, then on hover and on keyboard focus, then all three
+again in dark mode when `rendered.dark` is set.
+
+- **A state is forced through the browser's developer protocol**, on the
+  elements the config names. No pointer moves and no handler runs, so a tooltip
+  does not open over the thing being read. Only what the user could reach is
+  put in the state: hover not where `pointer-events` is `none`, focus only on
+  an element that can take it, with `:focus-within` on the ones around it.
+- **Hover and focus read only the styles that changed**, so they cost little.
+  Dark mode reads every style again: a value typed in for dark can equal the
+  light one.
+- **Dark mode is asked for by the config**, because pages turn it on
+  differently. The browser always says the reader prefers dark, and the
+  attributes in `rendered.dark` are set on `<html>` for a page that hangs its
+  theme on a class or a data attribute.
+
+What a contract declares has to hold in dark mode as it does at rest. On hover
+and on focus the page is judged against the variants the contract declares for
+that state (`when: { "state": "hover" }`, on a `code: "none"` prop). A style
+that changes there and is declared nowhere is reported only when it changes to
+a hardcoded value. Following some other token is no finding, because the
+contract never said which.
+
+The same difference is reported once, not again in every state that shows it.
+A state that could not be read is `rendered-unchecked`, and so is a declared
+hover or focus style on a page with nothing to hover or focus.
+
+### 8. The limits
+
+One page per component, one viewport, and a state only a stylesheet makes: a
+style a script sets on `mouseenter`, or one behind an open menu, is not seen.
+Neither is a pressed one.
 
 ## Alternatives considered
 
@@ -181,8 +211,8 @@ one viewport.
 - A component with both a stylesheet and a page is checked by both. They answer
   different questions and can both report.
 
-## Not in this slice
+## Not covered yet
 
-Hover, focus and other states; dark mode and other themes; several pages or
-variants per component; shadows and other composite tokens; a typography token
-the page spells as separate properties, which reads as unchecked.
+Several pages or variants per component; pressed, checked and disabled states;
+themes other than dark; a typography token the page spells as separate
+properties, which reads as unchecked.

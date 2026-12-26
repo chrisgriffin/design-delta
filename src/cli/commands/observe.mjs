@@ -28,6 +28,7 @@ import { RENDERED_FILE } from "../../sources/rendered/snapshot.mjs"
 import { loadContracts } from "../../spec/contracts.mjs"
 import { parseCommandFlags } from "../flags.mjs"
 import {
+  darkTheme,
   missingContract,
   renderedTargets,
   pagesHash,
@@ -96,6 +97,7 @@ export async function runObserve(cmdArgv, ctx) {
       id,
       url: href,
       elements: selectors,
+      dark: darkTheme(config),
     })),
     { root, onPage: id => bus?.update?.("observe", id) },
   )
@@ -127,7 +129,7 @@ export async function runObserve(cmdArgv, ctx) {
   mkdirSync(dirname(join(root, path)), { recursive: true })
   writeFileSync(
     join(root, path),
-    `${JSON.stringify({ schemaVersion: 1, engineVersion: packageVersion(), stylesheets, components }, null, 2)}\n`,
+    `${JSON.stringify({ schemaVersion: 1, engineVersion: packageVersion(), dark: darkTheme(config), stylesheets, components }, null, 2)}\n`,
   )
 
   const failures = components

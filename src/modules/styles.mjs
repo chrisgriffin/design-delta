@@ -344,6 +344,10 @@ const STATE_PSEUDO_CLASSES = {
   checked: ["checked"],
 }
 
+/** The pseudo-classes a design state's name may be written as in code. */
+export const pseudoClassesOf = value =>
+  STATE_PSEUDO_CLASSES[kebabCase(String(value))] || []
+
 /**
  * Candidate selectors for ONE `when` key/value under `parentSelector`, in
  * precedence tiers — each tier is tried alone, so a match in an earlier tier
@@ -362,8 +366,9 @@ function variantCandidateTiers(parentSelector, propName, value, prop) {
   // `.root.disabled` and `.root:disabled` the class tier below is what a
   // prop-driven variant means.
   if (prop?.code === "none") {
-    const pseudo = STATE_PSEUDO_CLASSES[kebabCase(String(value))] || []
-    return [new Set(pseudo.map(name => `${parentSelector}:${name}`))]
+    return [
+      new Set(pseudoClassesOf(value).map(name => `${parentSelector}:${name}`)),
+    ]
   }
 
   const text = String(value)
@@ -720,6 +725,13 @@ export const PROPERTY_DEFS = [
     // shorthand. See `shorthands` in resolveCssFinest: its presence makes the
     // slot INDETERMINATE, never "missing".
     shorthands: BORDER_SHORTHANDS,
+  },
+  {
+    key: "boxShadow",
+    path: ["boxShadow"],
+    finestSlots: SINGLE_FINEST,
+    fallbacks: SINGLE_FALLBACKS,
+    cssNames: { _value: "box-shadow" },
   },
   {
     key: "background",
