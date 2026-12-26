@@ -212,6 +212,13 @@ export const RULES = [
       "The contract binds a token that the last `design-delta snapshot` recorded and the tokens file no longer has. The message names the token it was renamed to, or says that no new token has its value. A token no snapshot ever recorded is not reported. Needs the token census, so `audit --styles` on its own does not run it.",
   },
   {
+    id: "styles/shadow-token-type",
+    surface: "styles",
+    defaultSeverity: "error",
+    description:
+      "A `box-shadow` names a color token, in the stylesheet or in the contract's `boxShadow` binding. A browser drops that declaration, so no shadow is drawn: a shadow binds a token holding a whole shadow (design-delta's ADR-007). Every rule of the stylesheet is read, whether or not it maps to an anatomy element; a color inside a longer shadow value (`0 1px 2px var(--c)`) is not reported. Needs the token census, so `audit --styles` on its own does not run it.",
+  },
+  {
     id: "styles/design-binding-missing",
     surface: "styles",
     defaultSeverity: "review",
@@ -1467,6 +1474,95 @@ export function runGoneTokensCheck(
         data: { token, elements: names, ...data },
       })
     }
+  return sortFindings(findings)
+}
+
+// A whole `box-shadow` value that is one color token's var, or a contract
+// `boxShadow` binding to one (issue #287): the browser drops it, and
+// `compareProperty` compares names only. Read over EVERY rule of the
+// stylesheet, since a selector no anatomy element maps to is otherwise unread.
+function colorTokensByVar(tokens, cssVarPrefix) {
+  // Reversed, so the first id by sort order is the one a shared var keeps.
+  const colors = sortById(tokens.filter(t => t.$type === "color")).reverse()
+  return new Map(
+    colors.map(token => [
+      candidateVarName(token.id, cssVarPrefix),
+      collapseModeId(token.id),
+    ]),
+  )
+}
+
+const NOT_DRAWN =
+  "is a color, not a shadow: a browser drops the declaration, so no shadow is drawn"
+
+/**
+ * Report each `box-shadow` that names a color token: in a stylesheet a
+ * contract names, at any selector, and in a contract's `boxShadow` binding.
+ *
+ * @param {Array<{id: string, contract: object}>} contracts
+ * @param {{files: Array<{file: string, selectors: object[]}>}} styleCensus
+ * @param {{tokens: object[]}} tokenCensus
+ * @param {object} [config] the project's (unresolved) config
+ * @returns {object[]} findings
+ */
+export function runShadowTokenTypeCheck(
+  contracts,
+  styleCensus,
+  { tokens },
+  config = {},
+) {
+  const {
+    rules: rulesConfig,
+    conventions: { cssVarPrefix },
+  } = resolveConfig(config)
+  const findings = []
+  const options = { rulesConfig, registry, subjectKeys: SUBJECT_KEYS }
+  const emitCode = createEmitter(findings, { ...options, side: "code" })
+  const emitSpec = createEmitter(findings, { ...options, side: "spec" })
+  const colorByVar = colorTokensByVar(tokens, cssVarPrefix)
+  const files = new Map(styleCensus.files.map(f => [f.file, f]))
+
+  for (const { id, contract } of sortById(contracts)) {
+    const file = files.get(contract.sources?.code?.styles)
+    for (const { selector, declarations } of file?.selectors ?? []) {
+      const shadow = declarations.find(d => d.property === "box-shadow")
+      const token = shadow?.kind === "var" && colorByVar.get(shadow.varName)
+      if (!token) continue
+      emitCode("styles/shadow-token-type", {
+        entity: id,
+        message: `"${id}"'s stylesheet sets "box-shadow" on "${selector}" to "${shadow.varName}", the token "${token}", which ${NOT_DRAWN}`,
+        data: {
+          file: file.file,
+          selector,
+          property: "boxShadow",
+          var: shadow.varName,
+          token,
+          $type: "color",
+        },
+      })
+    }
+
+    const styles = contract.styles ?? {}
+    for (const element of Object.keys(styles).sort(compareEntities)) {
+      const { base, variants = [] } = styles[element]
+      const bound = new Set(
+        [base, ...variants].map(set => set?.boxShadow?.token).filter(Boolean),
+      )
+      for (const tokenId of [...bound].sort(compareEntities)) {
+        if (!colorByVar.has(candidateVarName(tokenId, cssVarPrefix))) continue
+        emitSpec("styles/shadow-token-type", {
+          entity: id,
+          message: `contract "${id}" binds "${element}"'s "boxShadow" to the token "${tokenId}", which ${NOT_DRAWN}`,
+          data: {
+            element,
+            property: "boxShadow",
+            token: tokenId,
+            $type: "color",
+          },
+        })
+      }
+    }
+  }
   return sortFindings(findings)
 }
 
