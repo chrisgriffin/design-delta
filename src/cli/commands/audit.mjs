@@ -215,6 +215,7 @@ import { todayFor } from "../today.mjs"
 import {
   RULES as styleRules,
   registry as styleRegistry,
+  runShadowTokenTypeCheck,
   runStylesCheck,
   runUnreadStylingCheck,
   runDesignBindingsCheck,
@@ -1069,8 +1070,17 @@ export async function runAudit(cmdArgv, ctx) {
           renames,
           stateResult.state?.tokenParts,
         ),
+        runShadowTokenTypeCheck(
+          contractsResult.contracts,
+          styleCensus,
+          tokenCensus,
+          config,
+        ),
       )
-    else notRun.add("styles/token-gone")
+    else {
+      notRun.add("styles/token-gone")
+      notRun.add("styles/shadow-token-type")
+    }
 
     // Design-side bindings (issue #401): needs the design component census
     // (for `usedVars`), the token census (as the candidate match set), and
