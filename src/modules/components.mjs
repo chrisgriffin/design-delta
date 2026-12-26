@@ -164,6 +164,11 @@ const SUBJECT_KEYS = ["prop"]
 // view, not this module).
 // ---------------------------------------------------------------------------
 
+// A `_` key in a contract is a comment, so no contract can declare a prop with
+// that name, and code uses it for a prop that is not public (`__size`).
+// Reporting one as undeclared would ask for a line the loader drops.
+const isUndeclarable = prop => prop.name.startsWith("_")
+
 export const RULES = [
   {
     id: "components/prop-missing",
@@ -177,7 +182,7 @@ export const RULES = [
     surface: "components",
     defaultSeverity: "warn",
     description:
-      'The compared side (code or design) has a prop the contract does not declare, or one the contract explicitly forbids via a `"none"` deviation marker.',
+      'The compared side (code or design) has a prop the contract does not declare, or one the contract explicitly forbids via a `"none"` deviation marker. A prop named with a leading `_` is never reported as undeclared: in a contract that name is a comment.',
   },
   {
     id: "components/prop-type-mismatch",
@@ -307,7 +312,7 @@ export const RULES = [
     // consumes it from outside the scanned tree is invisible to the census.
     defaultSeverity: "review",
     description:
-      "A contracted component's code file is never imported by any other file under `paths.componentsDir`.",
+      "A contracted component's code file is never imported by any other file under `paths.componentsDir`, relatively or through a path alias.",
   },
 ]
 
@@ -581,7 +586,7 @@ function checkDesignProps(id, apiView, designProps, emit) {
   }
 
   for (const prop of designProps) {
-    if (accountedFor.has(prop.name)) continue
+    if (accountedFor.has(prop.name) || isUndeclarable(prop)) continue
     emit("components/prop-unexpected", {
       side: "design",
       entity: id,
@@ -1082,7 +1087,8 @@ export function runComponentsCheck(
 
     for (const codeProp of component.props) {
       if (Object.prototype.hasOwnProperty.call(apiView, codeProp.name)) continue
-      if (codegenDeclared.has(codeProp.name)) continue
+      if (codegenDeclared.has(codeProp.name) || isUndeclarable(codeProp))
+        continue
       emit("components/prop-unexpected", {
         side: "code",
         entity: id,

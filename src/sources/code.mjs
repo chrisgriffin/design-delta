@@ -50,7 +50,7 @@
  */
 
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
-import { dirname, isAbsolute, join, resolve, sep } from "node:path"
+import { isAbsolute, join, sep } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { Logger, defineConfig, lintRunner, parse } from "@terrazzo/parser"
@@ -76,6 +76,7 @@ import {
   maskCss,
   maskScriptComments,
 } from "./css-tokenizer.mjs"
+import { createImportResolver, importsIn } from "./imports.mjs"
 import { censusStylesheetText } from "./styles.mjs"
 
 // The real filesystem, used unless a caller injects one (tests pass a fake
@@ -2161,10 +2162,10 @@ export function findStyleFiles(
 }
 
 // ---------------------------------------------------------------------------
-// 4. Component-usage census (issue #223) — every relative import/re-export,
-//    plus every dynamic `import(...)` call (issue #254 — see
-//    `DYNAMIC_IMPORT_RE` below), under `paths.componentsDir`, resolved to the
-//    file it points at. Same plain-text-scan tradeoff as `censusCssVars`: a
+// 4. Component-usage census (issue #223) — every import/re-export, plus every
+//    dynamic `import(...)` call (issue #254), under `paths.componentsDir`,
+//    resolved to the project's own file it points at (`imports.mjs`). Same
+//    plain-text-scan tradeoff as `censusCssVars`: a
 //    real module resolver would need the TypeScript program
 //    `sources/react/extract.mjs` already builds, and this census has no
 //    reason to depend on a framework adapter (D16 — `sources/` core stays
@@ -2185,78 +2186,10 @@ export function findStyleFiles(
 //    would hide a component that is truly never rendered anywhere.
 // ---------------------------------------------------------------------------
 
-// Anchored at the start of an `import`/`export` line so a lazy scan across a
-// multi-line named-import list (no trailing `;` in a semicolon-free project)
-// still lands on the `from "…"` clause that belongs to THIS statement, not a
-// later one — `\bfrom\b` (not `from`) so it never fires inside an identifier
-// like `fromDate`.
-const RELATIVE_IMPORT_RE =
-  /^\s*(?:export|import)\s+(?!type\s)[\s\S]*?\bfrom\b\s*["'](\.[^"']+)["']/gm
-
-// A dynamic `import(...)` CALL EXPRESSION — `import("./x")`, `import("./x").then(...)`,
-// or wrapped in `dynamic(() => import("./x"))`/`React.lazy(() => import("./x"))` — has
-// no `from` clause at all, so it is invisible to `RELATIVE_IMPORT_RE` above even though
-// it is a real usage (issue #254: a component only ever reached this way false-
-// positived as unused). Unlike a static import, this is a valid expression anywhere on
-// a line, not just at statement position, so it is matched wherever it appears rather
-// than anchored to line-start — the same lack of comment/string stripping the static
-// regex and `censusCssVars`'s `declRe`/`usageRe` already have (a plain-text scan, not a
-// parse; see the module docblock). Quoted-literal specifier only (`["']`): a template-
-// literal specifier (`import(\`./${x}\`)`) is a dynamically composed path this scan
-// cannot resolve to a real file, so it is left unmatched rather than guessed at — the
-// same "decline to guess" call `censusCssVars`'s `usageRe` makes for an interpolated
-// var name.
-//
-// ponytail: `typeof import("./x")` — TypeScript's type-only dynamic import — is
-// indistinguishable here from the value-position form and will count as usage, the same
-// gap `RELATIVE_IMPORT_RE` closes explicitly for static `import type`. Add a
-// `(?<!typeof\s)` lookbehind if this proves noisy in practice; not implemented since
-// issue #254 doesn't report it and it's a narrower case than the bug being fixed.
-const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*["'](\.[^"']+)["']\s*\)/g
-
-// Tried in this order — extensionless first (`./Icon.tsx` written in full),
-// then each extension, then each as a directory's `index`. First existing
-// candidate wins, so resolution is deterministic even when both `./Icon.tsx`
-// and `./Icon/index.tsx` happen to exist.
-const RESOLVE_SUFFIXES = [
-  "",
-  ".tsx",
-  ".ts",
-  ".jsx",
-  ".js",
-  "/index.tsx",
-  "/index.ts",
-  "/index.jsx",
-  "/index.js",
-]
-
-// A stat that fails (a permission, a link that went away between the two
-// calls) is "not a file": the import resolves to nothing rather than crashing.
-function isFile(absPath, fs) {
-  try {
-    return fs.statSync(absPath).isFile()
-  } catch {
-    return false
-  }
-}
-
-function resolveRelativeImport(fromFileAbs, specifier, fs) {
-  const base = resolve(dirname(fromFileAbs), specifier)
-  for (const suffix of RESOLVE_SUFFIXES) {
-    const candidate = base + suffix
-    // `existsSync` alone is true for a directory too — `./icon` resolving to
-    // the `icon/` directory itself would win over `icon/index.tsx` and the
-    // census would then record a usage for a path nothing ever emits as a
-    // component file (issue #223's own test caught this).
-    if (fs.existsSync(candidate) && isFile(candidate, fs)) return candidate
-  }
-  return null
-}
-
 /**
  * Census every file under `paths.componentsDir` that at least one OTHER file
- * in that same tree imports — via a static, relative `import`/`export …
- * from`, OR a dynamic `import(...)` call (issue #254, e.g. `next/dynamic`,
+ * in that same tree imports, relatively or through a path alias — via a
+ * static `import`/`export … from`, OR a dynamic `import(...)` call (issue #254, e.g. `next/dynamic`,
  * `React.lazy`) — the code-side half of `components/unused-component`
  * (`modules/components.mjs`). Plain-text scan, config-driven, never hardcoded
  * to any project's namespace (see the section docblock above for the scope
@@ -2290,10 +2223,9 @@ export function censusComponentUsage(
   )
 
   const usedByFile = new Map()
-  // Shared by both the static and dynamic branches below so a target resolved
-  // from either import form feeds the exact same map, deterministically.
+  const resolveImport = createImportResolver(dirAbs, fs, root)
   function recordUsage(fileAbs, fileRel, content, specifier, matchIndex) {
-    const targetAbs = resolveRelativeImport(fileAbs, specifier, fs)
+    const targetAbs = resolveImport(fileAbs, specifier)
     if (!targetAbs || targetAbs === fileAbs) return
     const targetRel = toPosixRelative(root, targetAbs)
     if (!usedByFile.has(targetRel)) usedByFile.set(targetRel, [])
@@ -2311,10 +2243,8 @@ export function censusComponentUsage(
     const content = readScannedFile(fileAbs, key, root, fs, diagnostics)
     if (content === null) continue
     const fileRel = toPosixRelative(root, fileAbs)
-    for (const m of content.matchAll(RELATIVE_IMPORT_RE))
-      recordUsage(fileAbs, fileRel, content, m[1], m.index)
-    for (const m of content.matchAll(DYNAMIC_IMPORT_RE))
-      recordUsage(fileAbs, fileRel, content, m[1], m.index)
+    for (const { specifier, index } of importsIn(content))
+      recordUsage(fileAbs, fileRel, content, specifier, index)
   }
 
   const usages = [...usedByFile.entries()]

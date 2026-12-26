@@ -178,9 +178,11 @@ function projectPathOptions(ts, root) {
     if (!configPath) return {}
     const raw = ts.readConfigFile(configPath, ts.sys.readFile)
     if (raw.error) return {}
+    // Only the options are read, so the files the config includes are never
+    // listed: that walk covers the whole project, once per component.
     const parsed = ts.parseJsonConfigFileContent(
       raw.config,
-      ts.sys,
+      { ...ts.sys, readDirectory: () => [] },
       dirname(configPath),
     )
     const { baseUrl, paths } = parsed.options

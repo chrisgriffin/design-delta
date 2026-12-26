@@ -212,6 +212,9 @@ When the config has a `rendered` block, the `--styles` surface also reads
 judges each declared binding by what the page showed. A page that was not read
 is named under `skipped.rendered` and by `styles/rendered-unchecked`.
 
+The `--tokens` surface reads the same file: a token the page's CSS uses counts
+as referenced, which is how one used only through a utility class does.
+
 ### `--staged` — audit the change, not the codebase
 
 `--staged` narrows the run to the files `git diff --staged --name-only`
@@ -822,7 +825,8 @@ without asking (CI scaffolding, not a way to skip the decisions silently); an
 existing `design.provider` is kept as-is rather than being overwritten.
 Re-running against an existing config reads it first and merges in only the
 fields above — everything else a prior run or hand-edit added (e.g. `lint`,
-`rules`, `report`) survives untouched. An existing config `init` cannot parse
+`rules`, `report`) survives untouched, and a config with nothing to add keeps
+its bytes. An existing config `init` cannot parse
 (a trailing comma, a comment) is never replaced: `init` names it, leaves it
 byte for byte, and exits 1. With no terminal (stdin or stdout not a TTY),
 `init` without `--yes` exits 1 having written nothing.
@@ -902,6 +906,14 @@ not wired into `.claude/settings.json` automatically — its own top-of-file
 comment documents the exact `PreToolUse` and `PostToolUse` entries to add. `init` (above) writes
 every linked stub too, through these same templates and this writer; the
 hook and the verify skill are `dock`'s alone.
+
+Recording the first run's drift suits a project adopting design-delta with
+drift already there. A project that holds `verify` at zero gating findings
+sets `"hook": { "missingBaseline": "empty" }` in `design-delta.json` instead
+([config reference](config-reference.md#hook)): a missing baseline is then
+an empty one, so drift made where the hook never runs, by a shell command or
+before `npm install`, blocks the next edit until it is fixed, with no
+baseline file to commit.
 
 It also writes a design-delta section into the project's root `AGENTS.md`,
 for agents that read that file rather than `.claude/`: the same `verify
@@ -1070,8 +1082,9 @@ design-delta impact <entity> [--json]
 ```
 
 A read-only query — never writes anything — answering "what references this,
-before I change it": every file that imports/uses a component, or every place
-a token is referenced. Both branches reuse an existing census rather than
+before I change it": every file that imports/uses a component (relatively,
+through a `tsconfig.json` or `jsconfig.json` path alias, or as the `.js` the
+build emits), or every place a token is referenced. Both branches reuse an existing census rather than
 recomputing "what references this" a second way: the component branch is
 `sources/code.mjs`'s `censusComponentUsage`; the token branch is
 the token census plus the same candidate-custom-property-name hypothesis
@@ -1531,8 +1544,8 @@ design-delta observe [--base-url <url>] [--config <path>] [--json]
 ```
 
 Opens each page the config's `rendered` block names in a headless browser and
-finds which CSS custom properties move which of the component's styles
-([ADR-007](./adr/ADR-007-rendered-styles.md)). It saves that as
+finds which CSS custom properties move which of the component's styles, and
+which the page's CSS uses at all ([ADR-007](./adr/ADR-007-rendered-styles.md)). It saves that as
 `rendered-styles.json` under `paths.snapshotDir`, and `audit`, `verify` and
 `report` compare the file with the contracts. They never open a browser. This
 is how utility classes, CSS-in-JS and preprocessor output are checked.

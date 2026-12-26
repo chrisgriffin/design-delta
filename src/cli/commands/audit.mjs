@@ -207,7 +207,7 @@ import {
   registry as renderedRegistry,
   runRenderedCheck,
 } from "../../modules/rendered.mjs"
-import { readObservations } from "../rendered-pages.mjs"
+import { readObservations, variablesOnPages } from "../rendered-pages.mjs"
 import { todayFor } from "../today.mjs"
 import {
   RULES as styleRules,
@@ -875,17 +875,27 @@ export async function runAudit(cmdArgv, ctx) {
   // -------------------------------------------------------------------
   let tokenCensus = { ok: true, tokens: [], diagnostics: [] }
   let cssVarCensus = { ok: true, vars: [], diagnostics: [] }
+  // What the rendered pages showed (ADR-007), when the config names any. The
+  // styles surface judges it, and a token it saw in use counts as used.
+  // Under --staged no page is read.
+  const observed =
+    config.rendered && !stagedScope && (scopes.styles || scopes.tokens)
+      ? readObservations(config, {
+          root,
+          snapshotDir,
+          contracts: contractsToAddress(),
+        })
+      : null
   let tokenFindings = []
   // `tokenParity` lands here when the design token census ran.
   const tokensReport = {}
 
   if (scopes.tokens) {
     tokenCensus = await censusTokens(config, { root, onProgress: bus })
-    cssVarCensus = censusCssVars(config, {
-      root,
-      onProgress: bus,
-      include: inScope,
-    })
+    cssVarCensus = {
+      ...censusCssVars(config, { root, onProgress: bus, include: inScope }),
+      onPages: variablesOnPages(observed?.observations ?? []),
+    }
 
     // A tokens.json that failed to load/parse leaves no contract to compare
     // against — skip the check with one stated reason rather than running it
@@ -922,7 +932,6 @@ export async function runAudit(cmdArgv, ctx) {
   // Contract bindings compared with a stylesheet: at zero, nothing was graded
   // however many declarations the stylesheets hold (#216).
   let styleBindingsCount = 0
-  // What the rendered pages showed (ADR-007), when the config names any.
   const readsPages = Boolean(config.rendered) && scopes.styles
   let renderedSkipped =
     readsPages && stagedScope ? STAGED_RENDERED_REASON : null
@@ -972,11 +981,7 @@ export async function runAudit(cmdArgv, ctx) {
     }
 
     if (readsPages && !stagedScope) {
-      const { skipped: unread, observations } = readObservations(config, {
-        root,
-        snapshotDir,
-        contracts: contractsResult.contracts,
-      })
+      const { skipped: unread, observations } = observed
       const { findings: renderedFindings, judged } = runRenderedCheck(
         contractsResult.contracts,
         observations,
