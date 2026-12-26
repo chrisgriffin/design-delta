@@ -60,8 +60,12 @@ import { createRequire } from "node:module"
 import { dirname, isAbsolute, join } from "node:path"
 
 import { resolveConventions, resolvePaths } from "../../core/config.mjs"
-import { componentMissMessage, findComponent } from "./find.mjs"
-import { createFileProgram } from "./program.mjs"
+import {
+  componentMissMessage,
+  exportedComponents,
+  findComponent,
+} from "./find.mjs"
+import { createFileProgram, parseFile } from "./program.mjs"
 import { loadPeer } from "../peer.mjs"
 import { collectFilesSorted, toPosixRelative } from "../../core/paths.mjs"
 import { compareStrings } from "../../core/text.mjs"
@@ -309,8 +313,16 @@ function findComponentPropsParam(ts, sourceFile, { title }) {
   })
   if (!found) return { param: null, componentConfirmed: false, shape: null }
 
-  const { fn, propsTypeNode, name, namedExport } = found
-  const answer = { componentConfirmed: true, name: name ?? null, namedExport }
+  const { fn, propsTypeNode, name, namedExport, wrapper, exportName } = found
+  const { declaredTypeNode } = found
+  const answer = {
+    componentConfirmed: true,
+    declaredTypeNode,
+    name: name ?? null,
+    namedExport,
+    wrapper,
+    exportName,
+  }
 
   const param = fn.parameters?.[0]
   // No parameter at all. This is a COMPLETE answer about the component's
@@ -323,7 +335,8 @@ function findComponentPropsParam(ts, sourceFile, { title }) {
   // declared (issue #153) — NOT the propless case above, and it must not
   // report zero props.
   const paramTypeNode = param.type || propsTypeNode
-  if (!paramTypeNode) return { ...answer, param: null, shape: "untyped" }
+  if (!paramTypeNode && !wrapper && !declaredTypeNode)
+    return { ...answer, param: null, shape: "untyped" }
 
   // Destructured in the parameter, or — for a wrapped component, whose
   // parameter must stay an identifier so `ref` can sit beside it — in the
@@ -336,7 +349,7 @@ function findComponentPropsParam(ts, sourceFile, { title }) {
       ? bodyBindingPattern(ts, fn, param.name.text)
       : null
 
-  return { ...answer, param: { paramTypeNode, bindingPattern } }
+  return { ...answer, param: { node: param, paramTypeNode, bindingPattern } }
 }
 
 // ---------------------------------------------------------------------------
@@ -616,7 +629,16 @@ function collectPropsFromReference(
     .join(",")
   if (walk.visited.has(visitKey)) return
   walk.visited.add(visitKey)
+  collectPropsFromDeclarations(ts, checker, declarations, propsMap, walk)
+}
 
+function collectPropsFromDeclarations(
+  ts,
+  checker,
+  declarations,
+  propsMap,
+  walk,
+) {
   for (const declaration of declarations) {
     if (ts.isTypeAliasDeclaration(declaration)) {
       collectPropsFromTypeNode(ts, checker, declaration.type, propsMap, walk)
@@ -638,9 +660,68 @@ function collectPropsFromReference(
       }
       continue
     }
+    if (ts.isTypeLiteralNode(declaration)) {
+      collectMembersOf(ts, declaration.members, propsMap)
+      continue
+    }
     // A class, an enum, a value: not a shape this walk reads.
     walk.partial = true
   }
+}
+
+/**
+ * The type an unknown wrapper gives a component whose own parameter has none:
+ * what the wrapper's signature says the function receives, or, when that is
+ * `any`, what the component it returns accepts. Undefined when neither says.
+ */
+function wrappedPropsType(ts, checker, wrapper, param) {
+  const known = type =>
+    type && !(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))
+      ? type
+      : undefined
+  const received = known(checker.getTypeAtLocation(param))
+  if (received) return received
+  const [accepted] =
+    checker.getTypeAtLocation(wrapper).getCallSignatures()[0]?.parameters ?? []
+  return accepted && known(checker.getTypeOfSymbolAtLocation(accepted, wrapper))
+}
+
+// The same walk from a type rather than a node, for a type nobody wrote down
+// beside the component: each arm is read from where it is declared.
+function collectPropsFromType(ts, checker, type, propsMap, walk) {
+  if (type.isIntersection()) {
+    for (const arm of type.types)
+      collectPropsFromType(ts, checker, arm, propsMap, walk)
+    return
+  }
+  const symbol = type.aliasSymbol ?? type.getSymbol()
+  const declarations = (symbol?.declarations ?? []).filter(
+    declaration => !isNodeModulesPath(declaration.getSourceFile().fileName),
+  )
+  if (declarations.length === 0) walk.partial = true
+  collectPropsFromDeclarations(ts, checker, declarations, propsMap, walk)
+}
+
+/**
+ * The props in the type written beside a component, `Slotted<ChipProps>` or
+ * `Polymorphic<"a", ChipProps> & { Icon: … }`: those of the one type argument
+ * that has any the project declares. Undefined when none does, or when two do
+ * and nothing says which holds the props.
+ */
+function declaredProps(ts, checker, typeNode) {
+  const parts = ts.isIntersectionTypeNode(typeNode)
+    ? typeNode.types
+    : [typeNode]
+  const found = parts
+    .flatMap(part => part.typeArguments ?? [])
+    .map(argument => {
+      const propsMap = new Map()
+      const walk = { visited: new Set(), partial: false }
+      collectPropsFromTypeNode(ts, checker, argument, propsMap, walk)
+      return propsMap
+    })
+    .filter(propsMap => propsMap.size > 0)
+  return found.length === 1 ? found[0] : undefined
 }
 
 /**
@@ -958,35 +1039,30 @@ function classifyAlternatives(ts, checker, typeNodes) {
  *   accepts props that were simply never declared, and censusing that as zero
  *   props would assert something false.
  */
-export function extractComponent(
+export function extractComponent(filePath, options = {}) {
+  const opened = openComponentFile(filePath, options)
+  return opened.failure ?? readComponent(opened, options.title)
+}
+
+// One component file ready to read, or the failed result that says why not.
+function openComponentFile(
   filePath,
-  { ts: injectedTs, tsModuleName, fs = defaultFs, label, root, title } = {},
+  { ts: injectedTs, tsModuleName, fs = defaultFs, label, root },
 ) {
   const file = label || filePath
+  const failed = (code, message) => ({
+    failure: {
+      ok: false,
+      component: null,
+      diagnostics: [{ code, file, message }],
+    },
+  })
   const loaded = resolveTypeScript({ ts: injectedTs, tsModuleName, root })
   const { ts } = loaded
 
-  if (!ts) {
-    return {
-      ok: false,
-      component: null,
-      diagnostics: [{ code: loaded.code, file, message: loaded.message }],
-    }
-  }
-
-  if (!fs.existsSync(filePath)) {
-    return {
-      ok: false,
-      component: null,
-      diagnostics: [
-        {
-          code: "missing-component-file",
-          file,
-          message: `no component file at ${file}`,
-        },
-      ],
-    }
-  }
+  if (!ts) return failed(loaded.code, loaded.message)
+  if (!fs.existsSync(filePath))
+    return failed("missing-component-file", `no component file at ${file}`)
 
   let program
   let sourceFile
@@ -994,40 +1070,47 @@ export function extractComponent(
     program = createFileProgram(ts, filePath, compilerOptions(ts, root), root)
     sourceFile = program.getSourceFile(filePath)
   } catch (err) {
-    return {
-      ok: false,
-      component: null,
-      diagnostics: [
-        {
-          code: "typescript-error",
-          file,
-          message: `TypeScript could not process ${file}: ${err.message}`,
-        },
-      ],
-    }
+    return failed(
+      "typescript-error",
+      `TypeScript could not process ${file}: ${err.message}`,
+    )
   }
+  return sourceFile
+    ? { ts, file, program, sourceFile }
+    : failed("missing-source-file", `TypeScript could not load ${file}`)
+}
 
-  if (!sourceFile) {
-    return {
-      ok: false,
-      component: null,
-      diagnostics: [
-        {
-          code: "missing-source-file",
-          file,
-          message: `TypeScript could not load ${file}`,
-        },
-      ],
-    }
-  }
-
+// The props of the component `title` chooses in an opened file.
+function readComponent({ ts, file, program, sourceFile }, title) {
   const {
     param: target,
     componentConfirmed,
     shape,
     name: componentName,
     namedExport,
+    wrapper,
+    exportName,
+    declaredTypeNode,
   } = findComponentPropsParam(ts, sourceFile, { title })
+  const identity = {
+    ...(componentName ? { name: componentName } : {}),
+    namedExport,
+    ...(exportName ? { exportName } : {}),
+  }
+  const untyped = () => ({
+    ok: false,
+    componentConfirmed: true,
+    component: null,
+    diagnostics: [
+      {
+        code: "untyped-props-parameter",
+        file,
+        message: declaredTypeNode
+          ? `the exported component in ${file} is typed \`${declaredTypeNode.getText(sourceFile).replace(/\s+/g, " ")}\`, which names no single props type of this project's, so its API cannot be read`
+          : `the exported component in ${file} takes a props parameter with no type annotation, so its API is undeclared and cannot be read`,
+      },
+    ],
+  })
   if (!target) {
     // THREE different facts, reported three different ways — never one code
     // meaning "something went wrong here" (issues #152, #153). `no-props-type-
@@ -1055,14 +1138,15 @@ export function extractComponent(
     // A component that takes no parameter HAS no props. That is an answer,
     // so it censuses like any other component — with an empty prop list —
     // and joins `components` rather than the unreadable pile (issue #152).
+    // An unknown wrapper can still add a prop the function never takes.
     if (shape === "propless")
       return {
         ok: true,
         component: {
           file,
           props: [],
-          ...(componentName ? { name: componentName } : {}),
-          namedExport,
+          ...identity,
+          ...(wrapper ? { partialProps: true } : {}),
         },
         diagnostics: [],
       }
@@ -1076,24 +1160,28 @@ export function extractComponent(
     // its own code, worded as an UNDECLARED api rather than a failed read, and
     // still unreadable, so it stays on the contract worklist instead of
     // claiming zero props (issue #153).
-    return {
-      ok: false,
-      componentConfirmed: true,
-      component: null,
-      diagnostics: [
-        {
-          code: "untyped-props-parameter",
-          file,
-          message: `the exported component in ${file} takes a props parameter with no type annotation, so its API is undeclared and cannot be read`,
-        },
-      ],
-    }
+    return untyped()
   }
 
   const checker = program.getTypeChecker()
-  const propsMap = new Map()
+  let propsMap = new Map()
   const walk = { visited: new Set(), partial: false }
-  collectPropsFromTypeNode(ts, checker, target.paramTypeNode, propsMap, walk)
+  if (target.paramTypeNode)
+    collectPropsFromTypeNode(ts, checker, target.paramTypeNode, propsMap, walk)
+  else {
+    const type = wrapper && wrappedPropsType(ts, checker, wrapper, target.node)
+    if (type) collectPropsFromType(ts, checker, type, propsMap, walk)
+    else
+      propsMap =
+        declaredTypeNode && declaredProps(ts, checker, declaredTypeNode)
+    if (!propsMap) return untyped()
+    // React hands `ref` to a component beside its props; the wrapper's type
+    // says so, and the component declared no such prop.
+    propsMap.delete("ref")
+  }
+  // What an unknown wrapper, or the type around the props, adds or takes away
+  // is unknown too.
+  if (wrapper || !target.paramTypeNode) walk.partial = true
   const defaults = collectDefaults(ts, target.bindingPattern)
 
   const props = [...propsMap.entries()]
@@ -1116,8 +1204,7 @@ export function extractComponent(
     component: {
       file,
       props,
-      ...(componentName ? { name: componentName } : {}),
-      namedExport,
+      ...identity,
       // Some arm of the props type could not be read — a third-party or
       // unresolvable type, a mapped type — so a prop missing from `props`
       // may still exist (issue #131). Present only when true.
@@ -1153,13 +1240,15 @@ export function extractComponent(
  * @param {{start?: Function, update?: Function, done?: Function, skip?: Function}} [options.onProgress]
  *   a `core/progress.mjs`-shaped bus, called if given — this module never
  *   imports a renderer itself (ADR-001 D8)
- * @param {Map<string, string>} [options.titles] the contract title naming
- *   each file, keyed by its label — how the component is chosen in a file
- *   exporting more than one (issue #131); a file with no entry falls back to
- *   the finder's own order (`find.mjs`)
- * @returns {{ok: boolean, skipped: boolean, components: object[], unreadableProps: string[], diagnostics: object[]}}
- *   `components` holds only the files that extracted cleanly, sorted by
- *   `file`; `unreadableProps` lists the (relative) files of CONFIRMED
+ * @param {Map<string, string|string[]>} [options.titles] the titles of the
+ *   contracts naming each file, keyed by its label: each chooses its own
+ *   component (issue #131); a file with none falls back to the finder's own
+ *   order (`find.mjs`)
+ * @returns {{ok: boolean, skipped: boolean, components: object[], exported: Array<{file: string, name: string|undefined, titles: string[]}>, unreadableProps: string[], diagnostics: object[]}}
+ *   `components` holds what extracted cleanly, sorted by `file`: one entry a
+ *   title, carrying it as `title`, or one entry a file with no title;
+ *   `exported` lists every component every file exports, each with the titles
+ *   that choose it; `unreadableProps` lists the (relative) files of CONFIRMED
  *   components whose props could not be read — present but propless,
  *   consulted so a component this module cannot read still stays on the
  *   contract worklist (issue #132) — see `findComponentPropsParam`'s
@@ -1185,6 +1274,7 @@ export function extractComponents(
       ok: true,
       skipped: false,
       components: [],
+      exported: [],
       unreadableProps: [],
       diagnostics: [],
     }
@@ -1197,6 +1287,7 @@ export function extractComponents(
       ok: false,
       skipped: true,
       components: [],
+      exported: [],
       unreadableProps: [],
       diagnostics: [{ code: loaded.code, message: loaded.message }],
     }
@@ -1206,21 +1297,28 @@ export function extractComponents(
   onProgress?.start?.("components", `extracting ${sorted.length} file(s)`)
 
   const components = []
+  const exported = []
   const unreadableProps = []
   const diagnostics = []
   for (const file of sorted) {
     const label = root ? toPosixRelative(root, file) : file
     onProgress?.update?.("components", label)
-    const result = extractComponent(file, {
-      ts,
-      fs,
-      label,
-      root,
-      title: titles?.get(label),
-    })
-    diagnostics.push(...result.diagnostics)
-    if (result.ok) components.push(result.component)
-    else if (result.componentConfirmed) unreadableProps.push(label)
+    const opened = openComponentFile(file, { ts, fs, label, root })
+    if (opened.failure) {
+      diagnostics.push(...opened.failure.diagnostics)
+      continue
+    }
+    const wanted = titlesOf(titles, label)
+    exported.push(...exportedComponents(ts, opened.sourceFile, label, wanted))
+    // One entry a contract, or one for a file no contract names.
+    for (const title of wanted.length > 0 ? wanted : [undefined]) {
+      const result = readComponent(opened, title)
+      diagnostics.push(...result.diagnostics)
+      if (result.ok)
+        components.push({ ...result.component, ...(title ? { title } : {}) })
+      else if (result.componentConfirmed && !unreadableProps.includes(label))
+        unreadableProps.push(label)
+    }
   }
 
   components.sort((a, b) => compareStrings(a.file, b.file))
@@ -1234,6 +1332,7 @@ export function extractComponents(
     ok: diagnostics.length === 0,
     skipped: false,
     components,
+    exported,
     // Confirmed components whose props could not be read. NOT part of
     // `components` — they carry no prop list, so letting them into the parity
     // path would report every contracted prop as missing from code. Coverage
@@ -1248,7 +1347,50 @@ export function extractComponents(
 // ---------------------------------------------------------------------------
 
 /** React's own file conventions — see ./adapter.mjs, which re-exports them. */
-export const REACT_NON_COMPONENT_FILE_SUFFIXES = [".stories.tsx", ".test.tsx"]
+export const REACT_NON_COMPONENT_FILE_SUFFIXES = [
+  ".stories.tsx",
+  ".story.tsx",
+  ".test.tsx",
+  ".spec.tsx",
+]
+
+/** The titles that name one file, in order, whichever form a caller gave. */
+export const titlesOf = (titles, label) => [titles?.get(label) ?? []].flat()
+
+/**
+ * Every component `files` export, from their syntax alone: which exist and
+ * which contract chooses each, for a caller that needs no props.
+ *
+ * @param {string[]} files absolute paths
+ * @param {{tsModuleName?: string, root: string, titles?: Map<string, string|string[]>}} options
+ *   as `extractComponents` takes them
+ * @returns {{skipped?: string, exported: Array<{file: string, name: string|undefined, titles: string[]}>, diagnostics: object[]}}
+ *   a file that is missing or cannot be read lists nothing and adds a
+ *   diagnostic, where `extractComponents` records one too
+ */
+export function listComponents(files, { tsModuleName, root, titles }) {
+  const { ts, message } = resolveTypeScript({ tsModuleName, root })
+  if (!ts) return { skipped: message, exported: [], diagnostics: [] }
+  const options = compilerOptions(ts)
+  const diagnostics = []
+  const exported = files.flatMap(file => {
+    const label = toPosixRelative(root, file)
+    const sourceFile = readSyntax(ts, file, options, root)
+    if (sourceFile)
+      return exportedComponents(ts, sourceFile, label, titlesOf(titles, label))
+    diagnostics.push({
+      code: "missing-source-file",
+      file: label,
+      message: `TypeScript could not load ${label}`,
+    })
+    return []
+  })
+  return { exported, diagnostics }
+}
+
+// A file's syntax, or undefined when it is missing or cannot be read.
+const readSyntax = (ts, file, options, root) =>
+  defaultFs.existsSync(file) ? parseFile(ts, file, options, root) : undefined
 
 /**
  * Every `.tsx` file under the configured `paths.componentsDir` that is not

@@ -208,6 +208,7 @@
  * check already follows.
  */
 
+import { componentLookup } from "../core/component-lookup.mjs"
 import { compareEntities, sortById, sortFindings } from "../core/findings.mjs"
 import { isContentNode, isStructuralNode } from "../core/census.mjs"
 import { createEmitter, createRegistry } from "../core/rules.mjs"
@@ -755,12 +756,7 @@ export function runAnatomyCheck(contracts, treeCensus, config = {}) {
     side: "code",
   })
 
-  const componentsByFile = new Map(
-    (treeCensus?.components || []).map(component => [
-      component.file,
-      component,
-    ]),
-  )
+  const entryFor = componentLookup(treeCensus?.components)
 
   const sortedContracts = sortById(contracts)
 
@@ -768,7 +764,7 @@ export function runAnatomyCheck(contracts, treeCensus, config = {}) {
     const codePath = contract?.sources?.code?.path
     if (!codePath) continue // aspirational contract, nothing to compare — same as components.mjs
 
-    const censusEntry = componentsByFile.get(codePath)
+    const censusEntry = entryFor(contract)
     if (!censusEntry) continue // no tree census for this path — components.mjs's coverage rules already say so
 
     const anatomy = isPlainObject(contract.anatomy) ? contract.anatomy : {}

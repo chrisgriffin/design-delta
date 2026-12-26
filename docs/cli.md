@@ -98,6 +98,27 @@ meets `high-contrast`. Sharing a mode name is the gate: a snapshot with no
 `Mode 1` each share nothing, so the folded comparison runs unchanged and no
 mode finding is raised.
 
+A code token can also carry its modes **itself**, one value per mode in
+`$extensions.mode`. They pair with the variable's modes by name and compare the
+same way, with no `tokenMap` entry. A mode in the token's id or a per-mode
+`tokenMap` entry wins over them. Three things differ:
+
+- No shared name is needed. When the two sides have no mode name in common,
+  every mode is reported as missing on the other side.
+- A variable whose single mode the token does not carry counts as having none:
+  its value is compared with the token's `$value`, and only the token's modes
+  are reported.
+- The token's `$value` is compared when the variable's default mode is one the
+  token does not carry.
+
+An alias is read in the mode it is resolved for, on both sides: it takes its
+target's value in that same mode, through a chain of aliases, and the target's
+base value (its `$value`, or the variable's default mode) when the target lacks
+the mode. A bound opacity is read the same way. On the design side `ingest`
+does this, matching a mode by name when the target is in another collection or
+file. On the code side the two tokens must spell the mode the same, as the
+token parser requires.
+
 A text style against
 a `typography` token is compared **field by field** on a canonical form
 (family folded; weight as a number, `SemiBold` → 600; size in px; line
@@ -210,7 +231,9 @@ When the config has a `rendered` block, the `--styles` surface also reads
 `rendered-styles.json`, saved by
 [`observe`](#observe--save-the-rendered-styles-of-each-configured-page), and
 judges each declared binding by what the page showed. A page that was not read
-is named under `skipped.rendered` and by `styles/rendered-unchecked`.
+is named under `skipped.rendered` and by `styles/rendered-unchecked`. One whose
+code or stylesheets changed since it was saved is named under
+`skipped.renderedOutOfDate` instead, and is not scored.
 
 The `--tokens` surface reads the same file: a token the page's CSS uses counts
 as referenced, which is how one used only through a utility class does.
@@ -294,7 +317,9 @@ an unreadable `--config` target, or an unknown rule id in `rules`/`exemptions`.
   },
   counts: {
     contracts?: number,       // present when components/styles/anatomy ran
-    components?: number,      // present when --components ran
+    components?: number,      // present when --components ran — the ones read
+    exportedComponents?: number, // present when --components ran — every
+                              // component the scanned files export, read or not
     tokens?: number,          // present when --tokens ran
     cssVars?: number,         // present when --tokens ran
     styleFiles?: number,      // present when --styles ran
@@ -332,6 +357,8 @@ an unreadable `--config` target, or an unknown rule id in `rules`/`exemptions`.
     designAnatomy?: string,   // anatomy's design half: no layer tree, or --staged
     rendered?: string,        // the config names pages, and some or all were not
                               // read; or --staged, which never reads them
+    renderedOutOfDate?: string, // saved pages older than the code or the styles
+                              // they show, by component, and what changed
     [ruleId: string]: string, // a rule that did not run, keyed by its id:
                               // skipped by --staged, or its parser is missing
   },
@@ -398,7 +425,11 @@ design side (a `design.provider` is set and its `design-components.json` or
 `design-tokens.json` is missing or invalid), or the rendered pages (the config
 has a `rendered` block and `rendered-styles.json` is missing, invalid, or says
 a page could not be read; not under `--staged`). `--allow-skipped` reports those
-as `SKIP` lines instead and lets the run pass on its findings. Every other
+as `SKIP` lines instead and lets the run pass on its findings. A saved page
+older than the code or the styles it shows is named on an `OLD` line and left
+out of the score; each component on it gets a `review`-severity
+`styles/rendered-unchecked` finding, so it fails the run only under
+`--fail-on review`. Every other
 diagnostic (a missing tokens file, a stylesheet that would not parse) is
 reported and does not fail the run.
 
@@ -452,6 +483,7 @@ something was not checked (above) without `--allow-skipped`. `0` otherwise.
   failBelow: number | null,   // null unless --fail-below was given
   allowSkipped: boolean,
   unchecked: { surface: string, reason: string }[],  // what was not checked; gates unless allowSkipped
+  renderedOutOfDate: string | null,  // saved pages older than what they show; never gates
   contracts: { ok: boolean, checked: number, diagnostics: Diagnostic[] },
   findings: {
     counts: {error, warn, review, exempted},
@@ -562,7 +594,7 @@ same findings always give the same ids.
 attribute or mode it is about), so the entry covers that finding and not the
 next one of the same rule on the same entity; it is left out for a finding
 that declares none. An entry already there that covers it is not written
-again.
+again, unless its `expires` date has passed: the new entry replaces that one.
 
 `accept` and `waive` need a reason and `track` an issue reference. An answer
 can cover some of a decision's entities and leave the rest for later. A
@@ -655,21 +687,23 @@ design-delta scaffold --uncontracted [--json] [--config <path>]
 
 Drafts a `*.contract.json` from a component's props census, rather than
 requiring hand-authoring from scratch. `<Component>` is the PascalCase
-exported name (`SampleButton`); it must match a `.tsx` file's basename
+exported name (`SampleButton`); it matches a `.tsx` file's basename
 under the configured `componentsDir`, with case, hyphens and underscores
 ignored (`SampleButton` → `sample-button.tsx` or `SampleButton.tsx`), or the
 directory of an `index.tsx` (`sample-button/index.tsx`) when that directory
 holds no file named for it (an `index.tsx` beside `sample-button.tsx` is its
 barrel, not a second match). In that file the
 component is the export named `<Component>`, never simply the first one, so a
-file that exports `CardHeader` above `Card` drafts `Card`.
+file that exports `CardHeader` above `Card` drafts `Card`. A name no file is
+called by is looked for among the exports, so `scaffold CardHeader` finds it in
+`card.tsx`.
 
 `--uncontracted` drafts a contract for **every** code component with no
 contract in one pass, instead of hand-driving one invocation per component.
 The worklist is the same census `coverage/uncontracted-component` uses: every
-confirmed component plus every confirmed-but-unreadable-props file, minus
-whatever `sources.code.path` an already-loaded contract claims — so an
-existing contract is never overwritten. A per-component refusal (props
+component every file exports, one contract each, minus those an already-loaded
+contract's `sources.code.path` and `title` choose — so an existing contract is
+never overwritten. A per-component refusal (props
 unreadable, or an output path an existing file already occupies) skips only
 that component, with its reason on stderr, and never aborts the pass; the
 title used for a scaffolded component is the component's own real exported
@@ -695,8 +729,7 @@ shell when: no file matches `<Component>`, more than one file matches
 (no TypeScript install, or a confirmed component whose props extraction
 failed), a contract already exists at the target path (never overwrites), a
 contract anywhere under the contracts directory already declares the same
-`id` or claims the same `sources.code.path` (one that fails to load still
-counts), or the drafted contract fails the same checks `contracts` runs (a
+`id` or claims the same component (one that fails to load still counts), or the drafted contract fails the same checks `contracts` runs (a
 title that is not PascalCase, say): scaffold validates it before writing and
 names each failure instead.
 Anatomy is never a refusal reason — a component whose render shape the
@@ -1462,7 +1495,7 @@ judged by its stored values through the provider's own `staleShape`, and a
 provider that cannot tell stays silent rather than call a fresh census stale.
 Every record keeps a comparable string `value`; a
 structured gather adds `kind` (`variable` | `textStyle`), `resolvedType`,
-typed `values` per mode name, `collection`, `aliasOf`, and for a text style
+typed `values` per mode name, `defaultMode`, `collection`, `aliasOf`, and for a text style
 `style` with its unit-bearing fields — additive, so a snapshot written before
 these fields existed still reads. Either way the snapshot is schema-validated
 as the text it is about to write, read back, before a single byte is written,
@@ -1580,9 +1613,14 @@ declared token's property reads as `styles/rendered-unchecked`, never as a
 hardcoded value. Only resting styles are read, at 1280 by 800 in the browser's
 default color scheme.
 
-`audit` reports a component as unchecked when its code file, its stylesheet, its
-URL or its selectors changed since it was observed. An edit to a shared
-stylesheet is not noticed until the next `observe`.
+**A saved page goes out of date** when the component's code file, its
+stylesheet, its URL or its selectors change, and when any file the pages share
+does: a stylesheet under `paths.componentsDir` or `paths.styleRoots`, or the
+tokens. `audit` and `verify` name the file that changed and score nothing from
+that page until the next `observe`. A stylesheet that one contract names as its
+own (`sources.code.styles`) puts only that component out of date. A stylesheet
+outside those folders is not noticed, so list its folder in `paths.styleRoots`;
+nor is a shared code file that styles are written in.
 
 **Exit codes:** `0` when every named component was read. `1` when any was not:
 the file is still written, with the reason in place of its styles. Also `1` on a

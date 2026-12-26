@@ -93,8 +93,14 @@ decision: {
   issue: string | null,     // set for `tracked`, optional otherwise
   exemption: string,        // the entity or glob in config that matched
   subject?: object,         // the entry's subject, when it narrowed by one
+  expires?: string,         // the last day the entry holds, when it has one
 }
 ```
+
+An entry whose `expires` date has passed decides nothing. The finding it hid is
+back in `findings` and gates again, its message ends with the date and the
+recorded reason, and `data.endedExemption` holds `{exemption, expires, reason,
+issue}`.
 
 A decided finding never gates `verify` and never counts toward the severity
 totals; `counts.exempted` equals `decided.length`, including under

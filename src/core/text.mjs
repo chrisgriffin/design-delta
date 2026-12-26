@@ -35,6 +35,18 @@ export function kebabCase(name) {
   return name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase()
 }
 
+/**
+ * A name with case and `-`/`_`/space separators folded away, the identity two
+ * sides spell differently: `Light` meets `light`, `High Contrast` meets
+ * `high-contrast`.
+ *
+ * @param {string} segment
+ * @returns {string}
+ */
+export function foldSegment(segment) {
+  return segment.replace(/[-_\s]/g, "").toLowerCase()
+}
+
 /** Plain code-unit string order — a deterministic sort comparator. */
 export function compareStrings(a, b) {
   return a < b ? -1 : a > b ? 1 : 0

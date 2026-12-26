@@ -508,6 +508,7 @@ describe("censusTokensFromRaw — structured payloads (#380)", () => {
         value: "#9CC0FF",
         resolvedType: "COLOR",
         values: { Light: "#9CC0FF" },
+        defaultMode: "Light",
         collection: "theme",
       },
       {
@@ -516,6 +517,7 @@ describe("censusTokensFromRaw — structured payloads (#380)", () => {
         value: "#9CC0FF", // the default mode, resolved through the alias
         resolvedType: "COLOR",
         values: { Light: "#9CC0FF", Dark: "#00000080" },
+        defaultMode: "Light",
         collection: "theme",
         aliasOf: "color/blue/300",
       },
@@ -525,6 +527,7 @@ describe("censusTokensFromRaw — structured payloads (#380)", () => {
         value: "16",
         resolvedType: "FLOAT",
         values: { Light: 16 },
+        defaultMode: "Light",
         collection: "theme",
       },
     ])
@@ -555,6 +558,7 @@ describe("censusTokensFromRaw — structured payloads (#380)", () => {
         value: "0.15s",
         resolvedType: "TIMING",
         values: { Light: "0.15s" },
+        defaultMode: "Light",
         collection: "theme",
       },
     ])
@@ -1025,6 +1029,7 @@ describe("censusTokensFromRaw — a color alias with a bound opacity (#517)", ()
       value: "#000000E6",
       resolvedType: "COLOR",
       values: { dark: "#000000E6" },
+      defaultMode: "dark",
       collection: "theme",
       aliasOf: "color/black/100",
     })

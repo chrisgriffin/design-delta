@@ -166,7 +166,7 @@
 import { existsSync } from "node:fs"
 
 import { domAttributeName, elementNamespace } from "./dom-attributes.mjs"
-import { compilerOptions, resolveTypeScript } from "./extract.mjs"
+import { compilerOptions, resolveTypeScript, titlesOf } from "./extract.mjs"
 import { componentMissMessage, findComponent } from "./find.mjs"
 import { decodeJsxEntities } from "./jsx-entities.mjs"
 import { parseFile } from "./program.mjs"
@@ -1240,10 +1240,10 @@ export function extractJsxComponent(
  * @param {string} [options.root] when given, each component's `file` label is
  *   made relative to this and POSIX-normalized
  * @param {{start?: Function, update?: Function, done?: Function, skip?: Function}} [options.onProgress]
- * @param {Map<string, string>} [options.titles] the contract title naming
- *   each file, keyed by its label — how the component is chosen in a file
- *   exporting more than one (issue #131); a file with no entry falls back to
- *   the finder's own order (`find.mjs`)
+ * @param {Map<string, string|string[]>} [options.titles] the titles of the
+ *   contracts naming each file, keyed by its label: each chooses its own
+ *   component, whose entry carries it as `title` (issue #131); a file with
+ *   none falls back to the finder's own order (`find.mjs`)
  * @returns {{ok: boolean, skipped: boolean, components: object[], diagnostics: object[]}}
  */
 export function extractJsxComponents(
@@ -1288,15 +1288,13 @@ export function extractJsxComponents(
   for (const file of sorted) {
     const label = root ? toPosixRelative(root, file) : file
     onProgress?.update?.("anatomy", label)
-    const result = extractJsxComponent(file, {
-      ts,
-      fs,
-      label,
-      root,
-      title: titles?.get(label),
-    })
-    diagnostics.push(...result.diagnostics)
-    if (result.ok) components.push(result.component)
+    const wanted = titlesOf(titles, label)
+    for (const title of wanted.length > 0 ? wanted : [undefined]) {
+      const result = extractJsxComponent(file, { ts, fs, label, root, title })
+      diagnostics.push(...result.diagnostics)
+      if (result.ok)
+        components.push({ ...result.component, ...(title ? { title } : {}) })
+    }
   }
 
   components.sort((a, b) => compareStrings(a.file, b.file))

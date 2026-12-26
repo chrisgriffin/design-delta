@@ -150,6 +150,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { componentLookup } from "../../core/component-lookup.mjs"
 import { compareVersions } from "../../core/version.mjs"
 
 import {
@@ -209,6 +210,7 @@ import {
   runRenderedCheck,
 } from "../../modules/rendered.mjs"
 import { readObservations, variablesOnPages } from "../rendered-pages.mjs"
+import { todayFor } from "../today.mjs"
 import {
   RULES as styleRules,
   registry as styleRegistry,
@@ -364,7 +366,7 @@ function renderHuman(result, { componentsDirLabel, tokensFileLabel }) {
   const headerParts = []
   if (result.counts.components !== undefined) {
     headerParts.push(
-      `${result.counts.contracts} contract(s), ${result.counts.components} component(s) under ${componentsDirLabel}`,
+      `${result.counts.contracts} contract(s), ${result.counts.components} component(s) read of ${result.counts.exportedComponents} exported under ${componentsDirLabel}`,
     )
   } else if (result.counts.contracts !== undefined) {
     // `--styles` alone loads contracts (it needs them) without running the
@@ -788,7 +790,13 @@ export async function runAudit(cmdArgv, ctx) {
   // -------------------------------------------------------------------
   // Components surface (Phase 1, #98).
   // -------------------------------------------------------------------
-  let census = { ok: true, components: [], diagnostics: [], skipped: false }
+  let census = {
+    ok: true,
+    components: [],
+    exported: [],
+    diagnostics: [],
+    skipped: false,
+  }
   let usageDiagnostics = []
   let componentFindings = []
 
@@ -829,11 +837,8 @@ export async function runAudit(cmdArgv, ctx) {
   // the same opt-in posture as every convention-gated surface).
   if (scopes.components && designProvider?.bindingPath) {
     // The census knows how a component is exported; the render's import
-    // has to match it (issue #453). Keyed the way `runComponentsCheck` keys
-    // it: by the contract's `sources.code.path`.
-    const componentsByFile = new Map(
-      census.components.map(component => [component.file, component]),
-    )
+    // has to match it (issue #453). Found the way `runComponentsCheck` does.
+    const componentFor = componentLookup(census.components)
     const bindingEntries = []
     for (const { id, contract } of contractsResult.contracts) {
       const bindingFile = designProvider.bindingPath(contract, config)
@@ -842,13 +847,16 @@ export async function runAudit(cmdArgv, ctx) {
       const committed = existsSync(committedPath)
         ? readFileSync(committedPath, "utf8")
         : null
-      const component = componentsByFile.get(contract?.sources?.code?.path)
+      const component = componentFor(contract)
       const status = designProvider.bindingStatus(
         contract,
         config,
         contractApiView(contract),
         committed,
-        { namedExport: component?.namedExport === true },
+        {
+          namedExport: component?.namedExport === true,
+          exportName: component?.exportName,
+        },
       )
       if (status.applicable && status.status !== "match")
         bindingEntries.push({
@@ -944,6 +952,8 @@ export async function runAudit(cmdArgv, ctx) {
   const readsPages = Boolean(config.rendered) && scopes.styles
   let renderedSkipped =
     readsPages && stagedScope ? STAGED_RENDERED_REASON : null
+  let renderedOutOfDate = null
+  let renderedDiagnostics = []
   let renderedCounts = {}
   let everyPageRead = false
   // What a read page could not answer, per binding (ADR-007).
@@ -990,14 +1000,16 @@ export async function runAudit(cmdArgv, ctx) {
     }
 
     if (readsPages && !stagedScope) {
-      const { skipped: unread, observations } = observed
+      const { observations } = observed
+      renderedOutOfDate = observed.outOfDate
+      renderedDiagnostics = observed.diagnostics
       const { findings: renderedFindings, judged } = runRenderedCheck(
         contractsResult.contracts,
         observations,
         config,
       )
       styleFindings = styleFindings.concat(renderedFindings)
-      renderedSkipped = unread
+      renderedSkipped = observed.skipped
       everyPageRead = judged.size === observations.length
       renderedUnchecked = renderedFindings.filter(
         finding => finding.ruleId === "styles/rendered-unchecked",
@@ -1198,6 +1210,7 @@ export async function runAudit(cmdArgv, ctx) {
     ].filter(finding => !stagedSkipped.has(finding.ruleId)),
     resolvedConfig.exemptions,
     {
+      today: todayFor(config),
       // `"off"` for a `--staged`-skipped rule is how
       // `coverage/stale-exemption` is suppressed — `applyExemptions` still
       // applies every waiver, it just does not report what matched nothing
@@ -1249,6 +1262,7 @@ export async function runAudit(cmdArgv, ctx) {
       ? { "styles/styling-unread": stylingUnreadSkipped }
       : {}),
     ...(renderedSkipped ? { rendered: renderedSkipped } : {}),
+    ...(renderedOutOfDate ? { renderedOutOfDate } : {}),
     ...(designTokensReason || designTokenSnapshotMissing
       ? { designTokens: designTokensReason || designTokenSnapshotMissing }
       : {}),
@@ -1330,7 +1344,12 @@ export async function runAudit(cmdArgv, ctx) {
       ...(needsContracts
         ? { contracts: contractsResult.contracts.length }
         : {}),
-      ...(scopes.components ? { components: census.components.length } : {}),
+      ...(scopes.components
+        ? {
+            components: census.components.length,
+            exportedComponents: census.exported.length,
+          }
+        : {}),
       ...(scopes.tokens
         ? {
             tokens: tokenCensus.tokens.length,
@@ -1384,6 +1403,7 @@ export async function runAudit(cmdArgv, ctx) {
         ? [...tokenCensus.diagnostics, ...cssVarCensus.diagnostics]
         : []),
       ...(scopes.styles ? styleCensus.diagnostics : []),
+      ...renderedDiagnostics,
       ...(scopes.anatomy ? jsxCensus.diagnostics : []),
       // Two distinct causes share `designReason`, so the diagnostic names
       // which one applies: a config naming an unknown provider (no

@@ -194,8 +194,8 @@ describe("design-delta snapshot", () => {
 
 // Issue #131: `snapshot` records the hash `components/intent-stale` later
 // recomputes from `audit`'s census, so the two must read the SAME component
-// from a file — through one rule, `componentTitles`.
-describe("snapshot and audit read one component per file", () => {
+// from a file, the one each contract's title chooses.
+describe("snapshot and audit read the same component", () => {
   const root = join(process.cwd(), "__tests__", "fixtures", "shapes")
   const contract = (id, title) => ({
     id,
@@ -224,9 +224,9 @@ describe("snapshot and audit read one component per file", () => {
         config: {},
       })
       expect(skipped).toEqual([])
-      const [auditHash] = auditHashes(contracts)
-      for (const { id } of contracts)
-        expect(entities[`component:${id}`].codeHash).toBe(auditHash)
+      expect(
+        contracts.map(({ id }) => entities[`component:${id}`].codeHash),
+      ).toEqual(auditHashes(contracts))
     },
   )
 })

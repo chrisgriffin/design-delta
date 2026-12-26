@@ -35,23 +35,19 @@ import {
   censusComponentUsage,
   censusTokens,
 } from "../../sources/code.mjs"
-import { resolveFramework } from "../../sources/frameworks.mjs"
 import { parseCommandFlags } from "../flags.mjs"
-import { matchComponentFiles, TITLE_PATTERN } from "./scaffold.mjs"
+import { filesForComponent, TITLE_PATTERN } from "./scaffold.mjs"
 import { toPosixRelative } from "../../core/paths.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = { boolean: ["--json"], value: [], positional: true }
 
 function componentImpact(entity, config, root, bus) {
-  const { files } = resolveFramework(config).findComponentFiles(config, {
-    root,
-  })
-  const matches = matchComponentFiles(files, entity)
+  const matches = filesForComponent(entity, { config, root })
 
   if (matches.length === 0) {
     return {
-      error: `no component file matches "${entity}" under the configured componentsDir`,
+      error: `no component file matches "${entity}", and none exports it, under the configured componentsDir`,
     }
   }
   if (matches.length > 1) {

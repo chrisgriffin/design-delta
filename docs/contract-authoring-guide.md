@@ -69,7 +69,10 @@ Only two fields are required:
 - `id` — stable, kebab-case, unique across the contract set. Every finding,
   report row, and exemption refers to a component by this id — renaming it
   later is a breaking change to a consumer's exemptions config.
-- `title` — PascalCase, matching the exported code component (`Eyebrow`).
+- `title` — PascalCase, matching the exported code component (`Eyebrow`). It
+  picks the component in a file that exports several, so `Card` and
+  `CardHeader` can each have a contract naming `card.tsx`. A part of a
+  namespace file (`Dialog.Root`) is titled `DialogRoot`.
 
 Everything else is optional and additive. A contract with only `id`/`title`
 and no `sources.code.path` is a legitimate draft — `src/modules/components.mjs`
