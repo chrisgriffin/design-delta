@@ -25,11 +25,12 @@ export function loadPeer(name, { root } = {}) {
 // which are not the project's: a name counts only when a `node_modules`
 // between `root` and the filesystem root holds it. A Plug'n'Play project has
 // no such folder; its own resolver answers there, and refuses a name the
-// project does not declare. Node has `findPnpApi` only while one is running.
+// project does not declare. Node has `findPnpApi` only while one is running;
+// it throws on a `.pnp.cjs` it cannot load, which reads as no resolver.
 function fromProject(root, findPnpApi = nodeModule.findPnpApi) {
   const manifest = join(resolve(root), "package.json")
   const require = createRequire(manifest)
-  const pnp = findPnpApi?.(manifest)
+  const pnp = attempt(path => findPnpApi?.(path), manifest)
   if (pnp) return name => require(pnp.resolveRequest(name, manifest))
   const dirs = []
   for (let dir = resolve(root); ; dir = dirname(dir)) {

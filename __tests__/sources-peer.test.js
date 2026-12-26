@@ -64,4 +64,18 @@ describe("a peer in a Plug'n'Play project", () => {
       loadFirstPeer(["typescript"], { root: join(root, "plain"), findPnpApi }),
     ).toEqual({ version: "plain" })
   })
+
+  it("falls back to node_modules and the engine when the runtime throws", () => {
+    setUp()
+    const findPnpApi = () => {
+      throw new Error("cannot load .pnp.cjs")
+    }
+    const plain = join(root, "plain")
+    expect(loadFirstPeer(["typescript"], { root: plain, findPnpApi })).toEqual({
+      version: "plain",
+    })
+    expect(loadFirstPeer(["ajv"], { root: plain, findPnpApi })).toBeInstanceOf(
+      Function,
+    )
+  })
 })
