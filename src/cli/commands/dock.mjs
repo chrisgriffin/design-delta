@@ -234,7 +234,8 @@ function yamlQuoted(value) {
  * The root is found from the path the hook was run by (`process.argv[1]`,
  * which Node does not realpath, so a symlinked `.claude` keeps its place),
  * `dir`'s depth up; under a `--dir` absolute or leaving the project the hook
- * is not in it, so it keeps the shell's folder and names no folder.
+ * is not in it, so it names no folder and runs from `CLAUDE_PROJECT_DIR`,
+ * the root Claude Code sets, keeping the shell's folder only with none set.
  *
  * Takes the dir the file is being written into, because the wiring comment
  * quotes the hook's own path: under `--dir agent-config` the settings snippet
@@ -258,7 +259,12 @@ export function renderHookTemplate(dir = DEFAULT_DIR) {
   // spelled from the project root it names (#239); an absolute one as given.
   const wired = absolute ? hookPath : `\\"$CLAUDE_PROJECT_DIR\\"/${hookPath}`
   const fromRoot = outside
-    ? ""
+    ? `
+// The project root, whichever folder the agent's shell is in. This hook is
+// not inside the project, so the root is the one Claude Code names; run by
+// hand with none set, the hook keeps the shell's folder.
+if (process.env.CLAUDE_PROJECT_DIR) process.chdir(process.env.CLAUDE_PROJECT_DIR)
+`
     : `
 // The project root, whichever folder the agent's shell is in. From the path
 // the hook was run by, not import.meta.url, which follows a symlinked folder.
