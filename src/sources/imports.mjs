@@ -11,7 +11,7 @@
  * nothing.
  */
 
-import { dirname, join, resolve } from "node:path"
+import { dirname, join, relative, resolve } from "node:path"
 
 import { stripBom } from "../core/text.mjs"
 
@@ -98,6 +98,9 @@ function parseJsonc(text) {
 
 const list = value => [value ?? []].flat()
 
+const isObject = value =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
 // The `baseUrl` and `paths` a config ends up with, each with the folder it is
 // relative to: its own, else the last config it extends that has one, else the
 // first project it references. A config that cannot be read has neither.
@@ -126,7 +129,7 @@ function pathOptions(file, fs, seen) {
     {},
     ...inherited(list(config?.extends), "tsconfig.json"),
     typeof own.baseUrl === "string" && { baseUrl: resolve(dir, own.baseUrl) },
-    own.paths && { paths: own.paths, pathsDir: dir },
+    isObject(own.paths) && { paths: own.paths, pathsDir: dir },
   )
   if (options.paths || options.baseUrl) return options
   return (
@@ -137,14 +140,17 @@ function pathOptions(file, fs, seen) {
   )
 }
 
-// The nearest config above `dir` that says how names resolve.
-function nearestPathOptions(dir, fs) {
+// The options of the nearest config at or above `dir`, as TypeScript stops at
+// the first one that exists whether or not it sets any; none above `root`.
+function nearestPathOptions(dir, root, fs) {
+  const top =
+    root && !relative(root, dir).startsWith("..") ? resolve(root) : null
   for (let at = dir; ; at = dirname(at)) {
-    for (const name of ["tsconfig.json", "jsconfig.json"]) {
-      const options = pathOptions(join(at, name), fs, new Set())
-      if (options.paths || options.baseUrl) return options
-    }
-    if (dirname(at) === at) return {}
+    const file = ["tsconfig.json", "jsconfig.json"]
+      .map(name => join(at, name))
+      .find(path => isFile(path, fs))
+    if (file) return pathOptions(file, fs, new Set())
+    if (at === top || dirname(at) === at) return {}
   }
 }
 
@@ -153,15 +159,18 @@ function nearestPathOptions(dir, fs) {
  *
  * @param {string} dir absolute; its nearest path aliases apply
  * @param {{existsSync: Function, readFileSync: Function, statSync: Function}} fs
+ * @param {string} [root] absolute project root: no config above it applies
  * @returns {(fromFile: string, specifier: string) => string|null} the
  *   absolute path of the file named, or null for a package or no file
  */
-export function createImportResolver(dir, fs) {
-  const { baseUrl, paths = {}, pathsDir } = nearestPathOptions(dir, fs)
+export function createImportResolver(dir, fs, root) {
+  const { baseUrl, paths = {}, pathsDir } = nearestPathOptions(dir, root, fs)
   const aliases = Object.entries(paths)
     .map(([pattern, targets]) => {
       const [prefix, suffix] = pattern.split("*")
-      return { pattern, prefix, suffix, targets: list(targets) }
+      // A target that is not a string names no file.
+      const named = list(targets).filter(target => typeof target === "string")
+      return { pattern, prefix, suffix, targets: named }
     })
     // An exact name first, then the longest text before the `*`, as
     // TypeScript picks one.

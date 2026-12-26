@@ -2223,7 +2223,7 @@ export function censusComponentUsage(
   )
 
   const usedByFile = new Map()
-  const resolveImport = createImportResolver(dirAbs, fs)
+  const resolveImport = createImportResolver(dirAbs, fs, root)
   function recordUsage(fileAbs, fileRel, content, specifier, matchIndex) {
     const targetAbs = resolveImport(fileAbs, specifier)
     if (!targetAbs || targetAbs === fileAbs) return

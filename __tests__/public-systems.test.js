@@ -97,11 +97,12 @@ const text = "taken from " + "./e"
 })
 
 describe("the path aliases a project declares", () => {
-  const resolved = (specifier, from = "ui") => {
-    const path = createImportResolver(join(temp.root, from), fs)(
-      join(temp.root, from, "x.tsx"),
-      specifier,
-    )
+  const resolved = (specifier, from = "ui", root = temp.root) => {
+    const path = createImportResolver(
+      join(temp.root, from),
+      fs,
+      root,
+    )(join(temp.root, from, "x.tsx"), specifier)
     return path && path.slice(temp.root.length + 1)
   }
 
@@ -154,6 +155,47 @@ describe("the path aliases a project declares", () => {
     expect(resolved("@/ui/b")).toBe("ui/b.ts")
     expect(resolved("@/b1.js")).toBe("ui/b1.ts")
     expect(resolved("..")).toBeNull()
+  })
+
+  it("come only from the nearest config, even one that sets none", () => {
+    write({
+      "tsconfig.json": { compilerOptions: { paths: { "@/*": ["web/*"] } } },
+      "web/a.ts": "",
+      "ui/tsconfig.json": { compilerOptions: { strict: true } },
+      "ui/a.ts": "",
+      "lib/jsconfig.json": {},
+    })
+    expect(resolved("@/a")).toBeNull()
+    expect(resolved("@/a", "lib")).toBeNull()
+    expect(resolved("@/a", "app")).toBe("web/a.ts")
+    expect(censusComponentUsage(config, { root: temp.root }).usages).toEqual([])
+  })
+
+  it("never come from a config above the project root", () => {
+    write({
+      "tsconfig.json": { compilerOptions: { paths: { "@/*": ["web/*"] } } },
+      "web/a.ts": "",
+    })
+    expect(resolved("@/a", "app/ui", join(temp.root, "app"))).toBeNull()
+    expect(resolved("@/a", "app/ui", "/elsewhere")).toBe("web/a.ts")
+  })
+
+  it("skip a target that is not a string, and paths that are not an object", () => {
+    write({
+      "tsconfig.json": {
+        compilerOptions: {
+          paths: { "@/*": [null, 3, {}, "ui/*"], "#x": 3, "#y": [null] },
+        },
+      },
+      "ui/a.ts": "",
+    })
+    expect(resolved("@/a")).toBe("ui/a.ts")
+    expect(resolved("#x")).toBeNull()
+    expect(resolved("#y")).toBeNull()
+    for (const paths of [["ui/*"], "ui/*", 3]) {
+      write({ "tsconfig.json": { compilerOptions: { paths } } })
+      expect(resolved("ui/a")).toBeNull()
+    }
   })
 
   it("are none when the config cannot be read", () => {
