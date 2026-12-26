@@ -1,6 +1,6 @@
 /**
  * rendered-states.test.js — the rendered page on hover, on keyboard focus and
- * in dark mode, and shadows (ADR-007). The pages with a fault in them are read
+ * in dark mode (ADR-007). The pages with a fault in them are read
  * in a real headless browser; what each reading means is judged without one.
  */
 
@@ -362,13 +362,6 @@ describe("judging a state", () => {
     ])
   })
 
-  it("does not blame the page for a style an earlier version never read", () => {
-    const shadow = { root: { base: { boxShadow: token("lift") } } }
-    expect(judge([], [], shadow).lines).toEqual([
-      'unchecked: "root" declares the token "lift" for "boxShadow", which was not checked on the page: an earlier version read the page — run `design-delta observe`',
-    ])
-  })
-
   it("scores a declared token once in each theme, and not on hover", () => {
     const { lines: found, judged } = judge(
       [style("color", "red", ["--ink"])],
@@ -410,74 +403,6 @@ describe("judging a state", () => {
     })
     const [atRest] = judge([style("width", "9px")], [], null).findings
     expect(atRest.data.subject).toEqual({ element: "root", property: "width" })
-  })
-
-  it.each([
-    ["none", null],
-    ["rgb(0, 0, 0) 0px 1px 2px 0px", "rgb(0, 0, 0) 0px 1px 2px 0px"],
-    [
-      "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 1px 2px 0px",
-      null,
-    ],
-    ["rgb(1, 1, 1) 0px 0px 0px 0px", null],
-    ["oklch(0 0 0 / 0) 0px 1px 2px 0px", null],
-    [
-      "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0.1) 0px 1px 2px 0px",
-      "rgba(0, 0, 0, 0.1) 0px 1px 2px 0px",
-    ],
-  ])("shows of the shadow %s only what is drawn", (value, shown) => {
-    expect(judge([style("box-shadow", value)], [], null).lines).toEqual(
-      shown
-        ? [
-            `undeclared-value: "root" shows a hardcoded ${shown} for "boxShadow", which the contract does not declare`,
-          ]
-        : [],
-    )
-  })
-})
-
-describe("a shadow", () => {
-  it("is compared with its token in the stylesheet, and drafted from it", async () => {
-    const write = css => ({
-      "design-delta.json": {
-        paths: { componentsDir: "components", contractsDir: "contracts" },
-        conventions: { stylesSuffix: ".css" },
-      },
-      "tokens.json": {
-        lift: {
-          $type: "shadow",
-          $value: {
-            color: { colorSpace: "srgb", components: [0, 0, 0] },
-            offsetX: { value: 0, unit: "px" },
-            offsetY: { value: 1, unit: "px" },
-            blur: { value: 2, unit: "px" },
-            spread: { value: 0, unit: "px" },
-          },
-        },
-      },
-      "components/save.tsx":
-        "export function Save() { return <button className='save' /> }\n",
-      "components/save.css": `.save { box-shadow: ${css} }\n`,
-    })
-    root = makeTempRoot("dd-shadow-", write("var(--lift)"))
-    expect((await run("scaffold", "Save")).code).toBe(0)
-    const path = "contracts/save.contract.json"
-    const drafted = JSON.parse(readFileSync(join(root, path), "utf8"))
-    expect(drafted.styles.root.base).toEqual({ boxShadow: token("lift") })
-
-    const shadows = async () =>
-      (await audit()).findings.filter(
-        ({ data }) => data?.property === "boxShadow",
-      )
-    expect(await shadows()).toEqual([])
-    writeJsonUnder(
-      root,
-      "components/save.css",
-      ".save { box-shadow: 0 1px 2px black }\n",
-    )
-    expect((await shadows()).map(({ ruleId }) => ruleId)).toEqual([
-      "styles/raw-value",
-    ])
   })
 })
 

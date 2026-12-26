@@ -166,6 +166,12 @@ The same difference is reported once, not again in every state that shows it.
 A state that could not be read is `rendered-unchecked`, and so is a declared
 hover or focus style on a page with nothing to hover or focus.
 
+A shadow is one property, `box-shadow`, read whole: a contract binds
+`boxShadow` to one token, not to a color and four lengths. The value it is
+changed to is a complete shadow, because `0 1px 2px` with a number swapped in
+it can stop being valid. A list of shadows is reported without the layers that
+draw nothing, which utility classes leave behind.
+
 ### 8. The limits
 
 One page per component, one viewport, and a state only a stylesheet makes: a
