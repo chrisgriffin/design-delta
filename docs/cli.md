@@ -1519,6 +1519,11 @@ so a value with no JSON spelling (a non-finite number becomes `null`) fails
 here rather than at `audit`. A value the tool gives no finite number for, such
 as a text style's `lineHeight: {unit: "AUTO"}`, is omitted; a malformed raw
 entry (`null` in a list) is skipped with its reason, and the rest ingests.
+An easing variable holding a cubic bezier is stored as
+`cubic-bezier(x1, y1, x2, y2)`, the spelling a code `cubicBezier` token
+renders as, and both sides' points are compared rounded to four places; any
+other easing type (a spring, a named preset) is skipped by name, with its
+type as the reason.
 
 ### A partial gather never drops another pass's fields
 
