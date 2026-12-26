@@ -1729,6 +1729,71 @@ describe("bindingStatus — both sides parsed as TSX (#609)", () => {
   })
 })
 
+describe("bindingStatus — one binding file for a code file's several components", () => {
+  const config = { conventions: { codeConnectSuffix: ".figma.tsx" } }
+  const part = (title, nodeId, values) =>
+    baseContract({
+      id: title.toLowerCase(),
+      title,
+      sources: {
+        code: { path: "ui/card.tsx" },
+        design: { fileKey: "TestFileKey000000000001", nodeId },
+      },
+      props: { size: { type: "enum", values } },
+    })
+  const card = part("Card", "1:2", ["sm", "lg"])
+  const header = part("CardHeader", "3:4", ["sm"])
+  const render = (contract, namedExport) =>
+    renderCodeConnect(
+      buildCodeConnectModel(contract, config, contractApiView(contract), {
+        namedExport,
+      }),
+    )
+  const status = (contract, committed, namedExport = true) =>
+    bindingStatus(contract, config, contractApiView(contract), committed, {
+      namedExport,
+    }).status
+  const callOf = text => text.slice(text.indexOf("figma.connect("))
+  const HEAD = 'import figma from "@figma/code-connect"\n'
+  const calls = [callOf(render(card, true)), callOf(render(header, true))]
+
+  it.each([
+    ["one import", 'import { Card, CardHeader } from "./card"\n', true],
+    [
+      "an import each",
+      'import { Card } from "./card"\nimport { CardHeader } from "./card"\n',
+      true,
+    ],
+    [
+      "a default beside a named one",
+      'import Card, { CardHeader } from "./card"\n',
+      false,
+    ],
+  ])("matches every contract, through %s", (_how, imports, cardIsNamed) => {
+    for (const order of [calls, [...calls].reverse()]) {
+      const committed = HEAD + imports + order.join("\n")
+      expect(status(card, committed, cardIsNamed)).toBe("match")
+      expect(status(header, committed)).toBe("match")
+    }
+  })
+
+  it("is stale only for the component whose own part is", () => {
+    const committed =
+      HEAD +
+      'import { Card, CardHeader } from "./card"\n' +
+      calls.join("\n").replace("node-id=1-2", "node-id=9-9")
+    expect(committed).toContain("node-id=9-9")
+    expect(status(card, committed)).toBe("stale")
+    expect(status(header, committed)).toBe("match")
+  })
+
+  it("is stale for a component it does not connect, or imports another way", () => {
+    expect(status(header, render(card, true))).toBe("stale")
+    const imported = 'import { CardHeader, Card as Card } from "./other"\n'
+    expect(status(card, HEAD + imported + calls.join("\n"))).toBe("stale")
+  })
+})
+
 describe("bindingStatus — without `typescript` installed (#609)", () => {
   const config = CODEGEN_CONFIG
   const contract = baseContract({
