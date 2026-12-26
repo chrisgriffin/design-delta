@@ -315,7 +315,7 @@ function findComponentPropsParam(ts, sourceFile, { title }) {
   if (!found) return { param: null, componentConfirmed: false, shape: null }
 
   const { fn, propsTypeNode, name, namedExport, wrapper, exportName } = found
-  const { declaredTypeNode } = found
+  const { declaredTypeNode, built } = found
   const answer = {
     componentConfirmed: true,
     declaredTypeNode,
@@ -325,7 +325,19 @@ function findComponentPropsParam(ts, sourceFile, { title }) {
     exportName,
   }
 
-  const param = fn.parameters?.[0]
+  const param = fn?.parameters?.[0]
+  // Made by a call that was given no function, or typed beside it in a way
+  // that names no single props type: the type beside it is all there is to
+  // read, never the parameter of a function that made it.
+  if (!fn || (built && !propsTypeNode && declaredTypeNode))
+    return {
+      ...answer,
+      param: {
+        paramTypeNode: propsTypeNode,
+        bindingPattern: param ? paramBindingPattern(ts, fn, param) : null,
+      },
+    }
+
   // No parameter at all. This is a COMPLETE answer about the component's
   // API — it has no props — not a failure to read one (issue #152).
   if (!param) return { ...answer, param: null, shape: "propless" }
@@ -334,8 +346,11 @@ function findComponentPropsParam(ts, sourceFile, { title }) {
   // `FC<P>` annotation is the fallback, since such a parameter is usually
   // bare. A parameter carrying no type anywhere accepts props that are never
   // declared (issue #153) — NOT the propless case above, and it must not
-  // report zero props.
-  const paramTypeNode = param.type || propsTypeNode
+  // report zero props. A component that a call built is the other way round:
+  // the type beside it is its own, the function's may be any component's.
+  const paramTypeNode = built
+    ? propsTypeNode || param.type
+    : param.type || propsTypeNode
   if (!paramTypeNode && !wrapper && !declaredTypeNode)
     return { ...answer, param: null, shape: "untyped" }
 
@@ -344,13 +359,17 @@ function findComponentPropsParam(ts, sourceFile, { title }) {
   // body. A pattern is OPTIONAL, never a precondition (issue #154): props
   // come from `paramTypeNode`; the pattern supplies only destructuring
   // defaults.
-  const bindingPattern = ts.isObjectBindingPattern(param.name)
+  const bindingPattern = paramBindingPattern(ts, fn, param)
+
+  return { ...answer, param: { node: param, paramTypeNode, bindingPattern } }
+}
+
+function paramBindingPattern(ts, fn, param) {
+  return ts.isObjectBindingPattern(param.name)
     ? param.name
     : ts.isIdentifier(param.name)
       ? bodyBindingPattern(ts, fn, param.name.text)
       : null
-
-  return { ...answer, param: { node: param, paramTypeNode, bindingPattern } }
 }
 
 // ---------------------------------------------------------------------------
@@ -735,6 +754,11 @@ function declaredProps(ts, checker, typeNode) {
 // `typeNode` is always present: a parameter's or alias's type, a union or
 // intersection member, or a helper's first type argument its arity check kept.
 function collectPropsFromTypeNode(ts, checker, typeNode, propsMap, walk) {
+  // A type known by its name alone (`find.mjs`), declared or imported here.
+  if (ts.isIdentifier(typeNode)) {
+    collectPropsFromReference(ts, checker, typeNode, undefined, propsMap, walk)
+    return
+  }
   if (ts.isParenthesizedTypeNode(typeNode)) {
     collectPropsFromTypeNode(ts, checker, typeNode.type, propsMap, walk)
     return
@@ -1170,7 +1194,10 @@ function readComponent({ ts, file, program, sourceFile }, title) {
   if (target.paramTypeNode)
     collectPropsFromTypeNode(ts, checker, target.paramTypeNode, propsMap, walk)
   else {
-    const type = wrapper && wrappedPropsType(ts, checker, wrapper, target.node)
+    const type =
+      wrapper &&
+      target.node &&
+      wrappedPropsType(ts, checker, wrapper, target.node)
     if (type) collectPropsFromType(ts, checker, type, propsMap, walk)
     else
       propsMap =

@@ -117,6 +117,9 @@
  * guessing which branch "counts" is exactly the false-finding class this
  * check exists to avoid:
  *
+ *   - "built-by-call": the component is what a call returns, `styled("div")`
+ *     or `makeEdge({…})`, so its markup is written in the called function, if
+ *     anywhere in reach, and there in terms of that function's own arguments.
  *   - "multiple-returns": more than one branch RENDERING SOMETHING is
  *     reachable in the component's own scope, and they either share a root
  *     element or include a branch with no nameable root. A branch that
@@ -198,6 +201,7 @@ const defaultFs = { existsSync }
  * test fails otherwise, which is the whole point.
  */
 export const DECLINE_REASONS = Object.freeze([
+  "built-by-call",
   "conditional-render",
   "divergent-roots",
   "fragment",
@@ -1150,11 +1154,11 @@ export function extractJsxComponent(
       `TypeScript could not load ${file}`,
     )
 
-  const fn = findComponent(ts, sourceFile, {
+  const found = findComponent(ts, sourceFile, {
     title,
     fileName: sourceFile.fileName,
-  })?.fn
-  if (!fn)
+  })
+  if (!found)
     // Worded IDENTICALLY to `extract.mjs`'s own `no-component-found` (issue
     // #155). Both phases parse the same file and reach this same conclusion
     // independently, so a consumer saw one fact reported twice, in two
@@ -1171,6 +1175,9 @@ export function extractJsxComponent(
       componentMissMessage(ts, sourceFile, file, title),
     )
 
+  if (found.built) return declinedResult(file, "built-by-call")
+
+  const { fn } = found
   const candidates = findReturnedCandidates(ts, fn)
   // Each branch reads the names visible where it is returned.
   const scopeOf = candidate => buildScope(ts, fn, sourceFile, candidate)

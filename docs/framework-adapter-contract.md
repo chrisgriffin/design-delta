@@ -90,8 +90,17 @@ once for each, and each entry carries its `title`.
 a call to a function the adapter does not know is a component when it is given
 one: a function that makes an element, or a component of the same file. Its
 props are what the wrapper's own types say the function receives, and
-`partialProps` is set, since the wrapper can add a prop or take one away. A
-component built without handing over a function, `makePart("th")`, is not found.
+`partialProps` is set, since the wrapper can add a prop or take one away.
+
+A call given no function at all makes one too, when the file says so: the call
+is given a tag or a component, `styled("div")` or `withPart(Base.Item)`, and
+the file names the props type, in the call's type arguments, as `PartProps` for
+`Part`, or in the type the result is declared or cast as. So does a call to a
+function of the same file that returns a component. `partialProps` is set and
+the structure declined, `built-by-call`. A call with no such type beside it, a
+tagged template and a constant that only renames an imported component are not
+found, and a context never is, whatever type it names.
+
 A file that exports `Root` beside others and nothing under its own name is a
 namespace (`Dialog.Root`): each part goes by the file's name too,
 `DialogRoot`, with `exportName` holding the name it is imported by.
@@ -234,6 +243,7 @@ encountered wins when more than one applies:
 
 | `reason`             | when                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `built-by-call`      | the component is what a call returns, `styled("div")` or `makeEdge({…})`, and no function in the file is it. The markup of a function that made it is not read either: its tags can be that function's own arguments                                                                                                                                                                                                                                |
 | `multiple-returns`   | some rendering branch has no nameable root (a ternary, a bare call), so neither "they share a root" nor "their roots differ" can be claimed. Branches that DO all share a nameable root no longer decline at all — they are intersected, see below                                                                                                                                                                                                  |
 | `divergent-roots`    | every rendering branch resolves to a plain JSX root and those roots are DIFFERENT elements, so no common structure exists to describe. Split from `multiple-returns` because no resolver change can reconcile it — it needs a variant-keyed contract, a schema decision — whereas branches sharing a root can in principle be compared on what is invariant across them. The one reason that carries `branches` (see the branch-bearing form above) |
 | `no-jsx-returned`    | either zero returns exist in a block body, or EVERY return renders nothing, or the sole rendering return's argument isn't a JSX element/self-closing element (a bare identifier, a string)                                                                                                                                                                                                                                                          |
