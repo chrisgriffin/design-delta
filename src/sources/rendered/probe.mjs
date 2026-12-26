@@ -17,8 +17,9 @@
  *   each is read.
  * @returns {{error: string} | {variables: string[], used: string[], elements: Array<{name: string, styles: Array<{property: string, value: string, set: boolean, follows: string[]}>}>}}
  *   `variables` are the custom properties the page gives the component, and
- *   `used` the ones among them that the page's CSS reads for a real property,
- *   on any element and in any state, directly or through one another.
+ *   `used` every custom property the page's CSS reads for a real property, on
+ *   any element and in any state, directly or through one another, whether or
+ *   not the component is given it.
  *   `set` says the element's own rules decide the value, rather than the
  *   browser's defaults or an ancestor. `follows` are the custom properties
  *   that move it. A border side that draws nothing has no width or color here.
@@ -273,7 +274,9 @@ export function probe(selectors) {
 
     return {
       variables,
-      used: variables.filter(name => used.has(name)),
+      // Every one the CSS reads, held here or not: a token the component
+      // declares on itself, or one only a dark rule declares, is used too.
+      used: [...used].sort(),
       elements: targets.map(({ name }, i) => ({
         name,
         styles: styles[i],

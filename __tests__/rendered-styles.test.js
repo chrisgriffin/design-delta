@@ -876,7 +876,8 @@ describe("the probe, on a stand-in for the page", () => {
       icon: "icon",
     })
     expect(variables).toEqual(["--gap", "--ink"])
-    expect(used).toEqual(["--gap", "--ink"])
+    // `--between` is read by a rule though nothing gives it to the component.
+    expect(used).toEqual(["--between", "--gap", "--ink"])
     const [first, second] = elements.map(({ styles }) =>
       Object.fromEntries(styles.map(s => [s.property, [s.set, s.follows]])),
     )
