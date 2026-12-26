@@ -12,7 +12,7 @@ import { runRenderedCheck } from "../src/modules/rendered.mjs"
 
 import {
   renderedLines as lines,
-  runAgainst,
+  renderedProject,
   servePages,
 } from "./helpers/rendered-pages.mjs"
 import {
@@ -67,10 +67,7 @@ const served = servePages((url, response) => {
 })
 
 let root
-afterEach(() => {
-  if (root) removeTempRoot(root)
-  root = undefined
-})
+const { run, audit, observed, saved, states } = renderedProject(() => root)
 
 const token = id => ({ token: id })
 const STYLES = {
@@ -116,16 +113,6 @@ function project(url, elements, { dark, files, ...options } = {}) {
     ...files,
   })
 }
-
-const run = runAgainst(() => root)
-const audit = async () =>
-  JSON.parse((await run("audit", "--styles", "--json")).stdout)
-const observed = async () => {
-  expect(await run("observe")).toMatchObject({ code: 0, stderr: "" })
-  return lines((await audit()).findings)
-}
-const saved = () => JSON.parse(readFileSync(join(root, SNAPSHOT), "utf8"))
-const states = () => saved().components[0].states.map(({ state }) => state)
 
 const BUTTON = { root: ".button", icon: ".icon" }
 

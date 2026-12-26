@@ -9,10 +9,9 @@ import { readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 
 import { importedFiles } from "../src/cli/rendered-pages.mjs"
-import { runMain } from "./helpers/cli-capture.mjs"
+import { renderedProject } from "./helpers/rendered-pages.mjs"
 import {
   makeTempRoot,
-  removeTempRoot,
   writeJsonUnder,
   writeUnder,
 } from "./helpers/temp-dir.mjs"
@@ -73,7 +72,7 @@ const FILES = {
 }
 
 let root
-afterEach(() => removeTempRoot(root))
+const { run, json, outOfDate, saved } = renderedProject(() => root)
 
 const project = async () => {
   root = makeTempRoot("dd-imported-", {
@@ -100,14 +99,6 @@ const project = async () => {
   })
   expect((await run("observe")).code).toBe(0)
 }
-
-const run = (...argv) =>
-  runMain([...argv, "--quiet", "--config", join(root, "design-delta.json")])
-const json = async (...argv) =>
-  JSON.parse((await run(...argv, "--json")).stdout)
-const outOfDate = async () =>
-  (await json("audit", "--styles")).skipped?.renderedOutOfDate
-const saved = () => JSON.parse(readFileSync(join(root, SNAPSHOT), "utf8"))
 
 describe("a page saved before a file its code imports changed", () => {
   it("lists what each component imports, and nothing a style cannot come from", async () => {
