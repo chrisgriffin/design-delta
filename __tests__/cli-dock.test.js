@@ -274,7 +274,7 @@ describe("generated template validity", () => {
 
   it("the hook's wiring comment points at the dir the hook was written into", () => {
     expect(renderHookTemplate()).toContain(
-      '"command": "node .claude/hooks/design-delta-verify.mjs"',
+      '"command": "node \\"$CLAUDE_PROJECT_DIR\\"/.claude/hooks/design-delta-verify.mjs"',
     )
 
     runDock(["--dir", "agent-config"], ctx())
@@ -283,7 +283,7 @@ describe("generated template validity", () => {
       "utf8",
     )
     expect(hook).toContain(
-      '"command": "node agent-config/hooks/design-delta-verify.mjs"',
+      '"command": "node \\"$CLAUDE_PROJECT_DIR\\"/agent-config/hooks/design-delta-verify.mjs"',
     )
     expect(hook).not.toContain(".claude/hooks/design-delta-verify.mjs")
   })
