@@ -59,8 +59,9 @@ The details that make this honest:
   to change would otherwise read as fixed.
 - The rest of the page is hidden meanwhile. A change above the component
   restyles everything that is displayed, thousands of times over on a heavy
-  page. If hiding it changes a style of the component, as the size of a
-  container can, the page stays whole.
+  page. If hiding it resizes a container above the component, or changes one
+  of its styles, the page stays whole: a container rule can switch to another
+  token with the same value, which no style shows.
 - Everything happens in one synchronous step in the page, and every change is
   undone.
 

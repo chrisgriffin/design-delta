@@ -77,6 +77,10 @@ export class FakeElement {
   matches() {
     return this.focusable
   }
+  // How large it is laid out; a test that needs it to resize replaces this.
+  getBoundingClientRect() {
+    return { width: 0, height: 0 }
+  }
   contains(other) {
     for (let up = other; up; up = up.parentElement) if (up === this) return true
     return false
