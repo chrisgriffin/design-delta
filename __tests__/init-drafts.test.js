@@ -187,6 +187,31 @@ it("reads the project from the config's own folder, as every other command does"
   expect(contracts()).toEqual([])
 })
 
+it.each([
+  ["beside it", "design-delta.json", "", "./"],
+  ["in a folder above it", "packages/app/design-delta.json", "", "../../"],
+  [
+    "in its own folder before one above",
+    "packages/app/design-delta.json",
+    "packages/app/",
+    "./",
+  ],
+  ["nowhere yet", "packages/app/design-delta.json", null, "./"],
+])(
+  "points $schema at the installed schema %s",
+  async (_where, config, installed, prefix) => {
+    const SCHEMA = "node_modules/design-delta/schema/config.schema.json"
+    setUp({
+      "package.json": {},
+      ...(installed === null ? {} : { [SCHEMA]: {} }),
+      ...(installed ? { [installed + SCHEMA]: {} } : {}),
+    })
+    await init(["--yes"], { globalOpts: { config } })
+    const written = JSON.parse(readFileSync(join(temp.root, config), "utf8"))
+    expect(written.$schema).toBe(prefix + SCHEMA)
+  },
+)
+
 describe("init — what it could and could not read", () => {
   it("names each component it could not draft, and each file with none", async () => {
     setUp({
