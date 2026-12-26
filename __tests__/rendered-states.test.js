@@ -12,7 +12,7 @@ import { runRenderedCheck } from "../src/modules/rendered.mjs"
 
 import {
   renderedLines as lines,
-  runAgainst,
+  renderedProject,
   servePages,
 } from "./helpers/rendered-pages.mjs"
 import {
@@ -67,10 +67,7 @@ const served = servePages((url, response) => {
 })
 
 let root
-afterEach(() => {
-  if (root) removeTempRoot(root)
-  root = undefined
-})
+const { run, audit, observed, saved, states } = renderedProject(() => root)
 
 const token = id => ({ token: id })
 const STYLES = {
@@ -117,29 +114,26 @@ function project(url, elements, { dark, files, ...options } = {}) {
   })
 }
 
-const run = runAgainst(() => root)
-const audit = async () =>
-  JSON.parse((await run("audit", "--styles", "--json")).stdout)
-const observed = async () => {
-  expect(await run("observe")).toMatchObject({ code: 0, stderr: "" })
-  return lines((await audit()).findings)
-}
-const saved = () => JSON.parse(readFileSync(join(root, SNAPSHOT), "utf8"))
-const states = () => saved().components[0].states.map(({ state }) => state)
-
 const BUTTON = { root: ".button", icon: ".icon" }
+
+// Every state a button is read in, in order. It cannot be checked.
+const ALL = [
+  "disabled",
+  "hover",
+  "focus",
+  "pressed",
+  "dark",
+  "dark disabled",
+  "dark hover",
+  "dark focus",
+  "dark pressed",
+]
 
 describe("read in a real browser", () => {
   it("says nothing when every state follows a token", async () => {
     project("/bound", BUTTON, { dark: { class: "dark" } })
     expect(await observed()).toEqual([])
-    expect(states()).toEqual([
-      "hover",
-      "focus",
-      "dark",
-      "dark hover",
-      "dark focus",
-    ])
+    expect(states()).toEqual(ALL)
   }, 60000)
 
   it("reports each value typed in for one state, once", async () => {
@@ -156,7 +150,7 @@ describe("read in a real browser", () => {
   it("reads no dark mode the config does not ask for", async () => {
     project("/fixed", BUTTON)
     expect((await observed()).join()).not.toContain("dark")
-    expect(states()).toEqual(["hover", "focus"])
+    expect(states()).toEqual(["disabled", "hover", "focus", "pressed"])
   }, 60000)
 
   it("focuses only what can take focus, and hovers what a pointer reaches", async () => {
@@ -237,7 +231,7 @@ describe("read in a real browser, the cases a quick reading gets wrong", () => {
       'undeclared-value: "root" shows a hardcoded rgb(0, 0, 255) for "outlineColor" on keyboard focus: no custom property moves it',
       'undeclared-value: "root" shows a hardcoded rgb(238, 238, 238) for "background" on hover: no custom property moves it',
     ])
-    expect(states()).toEqual(["hover", "focus", "dark"])
+    expect(states()).toEqual(["disabled", "hover", "focus", "pressed", "dark"])
   }, 60000)
 })
 
@@ -259,13 +253,13 @@ describe("a page that breaks in one state", () => {
       newContext: async () => ({ newCDPSession: async () => ({ send }), newPage: async () => ({
         goto: async () => null, waitForFunction: async () => {},
         close: async () => {}, emulateMedia: async () => {},
-        evaluate: async script => script.includes("return probe(") ? answers.shift() : null,
+        evaluate: async script => script.includes("function probe(") ? answers.shift() : null,
       }) }),
     }) } }`
 
   it("keeps the page at rest, and says which state was not read", async () => {
     const rest = {
-      reach: { hover: [], focus: [], within: [] },
+      reach: { checked: [], disabled: [], hover: [], focus: [], within: [] },
       variables: [],
       used: [],
       elements: [{ name: "root", styles: [] }],
@@ -286,7 +280,13 @@ describe("a page that breaks in one state", () => {
   })
 
   const reachable = {
-    reach: { hover: ["root"], focus: ["root"], within: ["root"] },
+    reach: {
+      checked: [],
+      disabled: [],
+      hover: ["root"],
+      focus: ["root"],
+      within: ["root"],
+    },
     variables: [],
     used: [],
     elements: [{ name: "root", styles: [] }],
@@ -306,19 +306,15 @@ describe("a page that breaks in one state", () => {
       [
         " on hover",
         " on keyboard focus",
+        " while pressed",
         " on hover in dark mode",
         " on keyboard focus in dark mode",
+        " while pressed in dark mode",
       ]
         .map(unread)
         .sort(),
     )
-    expect(states()).toEqual([
-      "hover",
-      "focus",
-      "dark",
-      "dark hover",
-      "dark focus",
-    ])
+    expect(states()).toEqual(ALL.filter(state => !state.endsWith("disabled")))
   })
 
   it("reads no dark mode while an element may still be held on focus", async () => {
@@ -326,8 +322,9 @@ describe("a page that breaks in one state", () => {
     expect(await observed()).toEqual([
       'unchecked: the rendered styles of "save" in dark mode were not checked: it could not be read: none failed',
       'unchecked: the rendered styles of "save" on hover were not checked: it could not be read: hover failed',
+      'unchecked: the rendered styles of "save" while pressed were not checked: it could not be read: hover failed',
     ])
-    expect(states()).toEqual(["hover", "focus", "dark"])
+    expect(states()).toEqual(["hover", "focus", "pressed", "dark"])
   })
 })
 
@@ -376,6 +373,7 @@ describe("judging a state", () => {
         {
           id: "save",
           variables: ["--primary", "--ink", "--lift"],
+          interactions: ["checked", "disabled", "hover", "focus", "pressed"],
           elements: [{ name: "root", styles: elements }],
           states: seen.map(([state, ...changed]) => ({
             state,

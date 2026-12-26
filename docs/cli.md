@@ -1633,21 +1633,25 @@ Each token has to reach the page as a custom property. A page without the
 declared token's property reads as `styles/rendered-unchecked`, never as a
 hardcoded value. Pages are read at 1280 by 800.
 
-**Each page is read at rest, on hover and on keyboard focus.** Hover and focus
-are judged against the variants a contract declares for them
+**Each page is read at rest, on hover, on keyboard focus, pressed, checked and
+disabled.** Each state is judged against the variants a contract declares for it
 ([Styling a state](./contract-authoring-guide.md#styling-a-state-when--state-hover-)).
 Any other style that changes there is reported only when it changes to a
-hardcoded value. No pointer moves and no script runs, so a style set by a
-`mouseenter` handler is not seen.
+hardcoded value. Only an element in `elements` is put in a state, and only when
+it can be in it, so name the control itself, or the `<label>` around it. No
+pointer moves, nothing is clicked and no script runs, so a style set by a
+`mouseenter` handler, or by a class a script adds, is not seen.
 
 **A saved page goes out of date** when the component's code file, its
 stylesheet, its URL, its selectors or `rendered.dark` change, and when any file the pages share
 does: a stylesheet under `paths.componentsDir` or `paths.styleRoots`, or the
-tokens. `audit` and `verify` name the file that changed and score nothing from
+tokens. So does a project file the component's code imports, directly or through
+another, such as a shared list of utility classes; an import of types alone does
+not count. `audit` and `verify` name the file that changed and score nothing from
 that page until the next `observe`. A stylesheet that one component with a page
 names as its own (`sources.code.styles`) puts only that component out of date. A stylesheet
-outside those folders is not noticed, so list its folder in `paths.styleRoots`;
-nor is a shared code file that styles are written in.
+outside those folders is noticed only by a component whose code imports it, so
+list its folder in `paths.styleRoots`.
 
 **Exit codes:** `0` when every named component was read. `1` when any was not:
 the file is still written, with the reason in place of its styles. Also `1` on a

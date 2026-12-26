@@ -139,15 +139,25 @@ while each component's own styles stand until its own files change.
 
 ### 7. States and themes
 
-Each page is read at rest, then on hover and on keyboard focus, then all three
-again in dark mode when `rendered.dark` is set.
+Each page is read at rest, then checked, disabled, on hover, on keyboard focus
+and pressed, then all of it again in dark mode when `rendered.dark` is set.
 
-- **A state is forced through the browser's developer protocol**, on the
-  elements the config names. No pointer moves and no handler runs, so a tooltip
-  does not open over the thing being read. Only what the user could reach is
-  put in the state: hover not where `pointer-events` is `none`, focus only on
-  an element that can take it, with `:focus-within` on the ones around it.
-- **Hover and focus read only the styles that changed**, so they cost little.
+- **Hover, focus and a press are forced through the browser's developer
+  protocol**, on the elements the config names. No pointer moves and no handler
+  runs, so a tooltip does not open over the thing being read. Only what the user
+  could reach is put in the state: hover not where `pointer-events` is `none`,
+  focus only on an element that can take it, with `:focus-within` on the ones
+  around it. What is pressed is hovered too, as under a real pointer, and a
+  value hover already shows is not reported again.
+- **Checked and disabled are set on the element.** The protocol can force
+  `:checked`, but not the attributes most libraries style: `aria-checked`,
+  `data-state="checked"`, `data-disabled`. So a native control gets its own
+  property, and it and any other control get those attributes, in the one
+  synchronous step that reads the page and undoes it. Nothing is clicked and
+  nothing on the page can react. A `<label>` stands for its control. Only an
+  element that can be in the state is put in it: a native control, a widget
+  role, or one that already carries such an attribute.
+- **Every state but dark reads only the styles that changed**, so they cost little.
   A style that keeps its value is read again when other custom properties move
   it there than at rest: a hover rule can give the same color through another
   token. Dark mode reads every style again: a value typed in for dark can equal
@@ -157,8 +167,8 @@ again in dark mode when `rendered.dark` is set.
   attributes in `rendered.dark` are set on `<html>` for a page that hangs its
   theme on a class or a data attribute.
 
-What a contract declares has to hold in dark mode as it does at rest. On hover
-and on focus the page is judged against the variants the contract declares for
+What a contract declares has to hold in dark mode as it does at rest. In every
+other state the page is judged against the variants the contract declares for
 that state (`when: { "state": "hover" }`, on a `code: "none"` prop). A style
 that changes there and is declared nowhere is reported only when it changes to
 a hardcoded value. Following some other token is no finding, because the
@@ -166,8 +176,10 @@ contract never said which.
 
 The same difference is reported once, not again in every state that shows it.
 A state that could not be read is `rendered-unchecked`, and what the others
-showed still stands; so is a declared
-hover or focus style on a page with nothing to hover or focus.
+showed still stands; so is a style declared for a state no element the config
+names can be in. So is one declared for checked or disabled on an element where
+nothing changes in that state: a script may draw it with a class of its own,
+and the page cannot tell that from a style nobody wrote.
 
 A shadow is one property, `box-shadow`, read whole: a contract binds
 `boxShadow` to one token, not to a color and four lengths. The value it is
@@ -178,8 +190,8 @@ draw nothing, which utility classes leave behind.
 ### 8. The limits
 
 One page per component, one viewport, and a state only a stylesheet makes: a
-style a script sets on `mouseenter`, or one behind an open menu, is not seen.
-Neither is a pressed one.
+style a script sets on `mouseenter`, a class it adds to a checked control, or
+one behind an open menu, is not seen.
 
 ## Alternatives considered
 
@@ -214,14 +226,17 @@ Neither is a pressed one.
   contract names are hashed, and so is every stylesheet the project configures
   and its tokens, so an edit to any of them is noticed and named. The engine
   cannot tell from a file which pages load it, so an edit to a shared one puts
-  every page out of date: one more `observe` costs less than a wrong answer. An
-  edit to a shared code file, such as a list of utility classes, is not
-  noticed.
+  every page out of date: one more `observe` costs less than a wrong answer.
+- A code file can be shared too, such as a list of utility classes. `observe`
+  follows the imports of each component's code, through any number of files, and
+  saves which project files it reached. An edit to one puts out of date the
+  components that import it, and no others. An import of types alone is not
+  followed, nor is a package's.
 - A component with both a stylesheet and a page is checked by both. They answer
   different questions and can both report.
 
 ## Not covered yet
 
-Several pages or variants per component; pressed, checked and disabled states;
-themes other than dark; a typography token the page spells as separate
+Several pages or variants per component; states besides those, such as
+selected, indeterminate or a toggle that is on; themes other than dark; a typography token the page spells as separate
 properties, which reads as unchecked.

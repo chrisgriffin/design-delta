@@ -9,10 +9,9 @@ import { readFileSync, rmSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
 
 import { sharedStyleHashes, sourceHash } from "../src/cli/rendered-pages.mjs"
-import { runMain } from "./helpers/cli-capture.mjs"
+import { renderedProject } from "./helpers/rendered-pages.mjs"
 import {
   makeTempRoot,
-  removeTempRoot,
   writeJsonUnder,
   writeUnder,
 } from "./helpers/temp-dir.mjs"
@@ -26,7 +25,7 @@ const DRIVER = `module.exports = { chromium: { launch: async () => ({
   close: async () => {},
   newContext: async () => ({ newPage: async () => ({
     goto: async () => null, waitForFunction: async () => {}, close: async () => {},
-    evaluate: async () => ({ reach: { hover: [], focus: [], within: [] }, variables: ["--primary"], elements: [{ name: "root", styles: [
+    evaluate: async () => ({ reach: { checked: [], disabled: [], hover: [], focus: [], within: [] }, variables: ["--primary"], elements: [{ name: "root", styles: [
       { property: "background-color", value: "red", set: true, follows: [] },
     ] }] }),
   }) }),
@@ -47,7 +46,7 @@ const contract = (id, styles) => ({
 })
 
 let root
-afterEach(() => removeTempRoot(root))
+const { run, json, outOfDate } = renderedProject(() => root)
 
 // Two components, `card` and `menu`, each on a page of its own.
 const project = async ({ styles = {}, paths = {}, files = {} } = {}) => {
@@ -82,14 +81,6 @@ const project = async ({ styles = {}, paths = {}, files = {} } = {}) => {
   })
   expect((await run("observe")).code).toBe(0)
 }
-
-const run = (...argv) =>
-  runMain([...argv, "--quiet", "--config", join(root, "design-delta.json")])
-const json = async (...argv) =>
-  JSON.parse((await run(...argv, "--json")).stdout)
-
-const outOfDate = async () =>
-  (await json("audit", "--styles")).skipped?.renderedOutOfDate
 
 describe("a page saved before its styles changed", () => {
   it("is named with the file that changed, and scores nothing", async () => {

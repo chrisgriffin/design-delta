@@ -28,6 +28,20 @@
       },
       "description": "Each stylesheet any page can draw on, and the tokens, hashed when the pages were read, by path from the project root. A stylesheet one contract names as its own is in that component's `sourceHash` instead. Absent on a snapshot an earlier version saved."
     },
+    "imported": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Each project file a component's code imports, directly or through another, hashed when the pages were read, by path from the project root. Those `stylesheets` holds are left out. Absent on a snapshot an earlier version saved."
+    },
+    "interactions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/interaction"
+      },
+      "description": "The states each page was looked for in, at rest and in dark mode aside. One that is here and not among a component's `states` is one none of its elements can be in. Absent on a snapshot an earlier version saved, which knew `hover` and `focus`."
+    },
     "components": {
       "type": "array",
       "items": {
@@ -37,6 +51,9 @@
     }
   },
   "$defs": {
+    "interaction": {
+      "enum": ["checked", "disabled", "hover", "focus", "pressed"]
+    },
     "component": {
       "type": "object",
       "additionalProperties": false,
@@ -72,6 +89,13 @@
         "sourceHash": {
           "type": "string",
           "description": "The component's code and style files when it was read, so a later edit is noticed."
+        },
+        "imports": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The files of `imported` that this component's code imports, sorted. Absent on a snapshot an earlier version saved."
         },
         "variables": {
           "type": "array",
@@ -120,7 +144,19 @@
       ],
       "properties": {
         "state": {
-          "enum": ["hover", "focus", "dark", "dark hover", "dark focus"]
+          "enum": [
+            "checked",
+            "disabled",
+            "hover",
+            "focus",
+            "pressed",
+            "dark",
+            "dark checked",
+            "dark disabled",
+            "dark hover",
+            "dark focus",
+            "dark pressed"
+          ]
         },
         "reason": {
           "type": "string",
@@ -132,7 +168,7 @@
           "items": {
             "$ref": "#/$defs/element"
           },
-          "description": "Each element with only the styles that differ: `dark` from the page at rest, and a hover or focus from the same theme at rest."
+          "description": "Each element with only the styles that differ: `dark` from the page at rest, and any other state from the same theme at rest."
         }
       }
     },

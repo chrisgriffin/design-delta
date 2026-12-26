@@ -23,12 +23,13 @@ import { dirname, join } from "node:path"
 
 import { resolvePaths, resolveRunConfig } from "../../core/config.mjs"
 import { packageVersion } from "../../core/version.mjs"
-import { observePages } from "../../sources/rendered/browser.mjs"
+import { INTERACTIONS, observePages } from "../../sources/rendered/browser.mjs"
 import { RENDERED_FILE } from "../../sources/rendered/snapshot.mjs"
 import { loadContracts } from "../../spec/contracts.mjs"
 import { parseCommandFlags } from "../flags.mjs"
 import {
   darkTheme,
+  importedFiles,
   missingContract,
   renderedTargets,
   pagesHash,
@@ -90,6 +91,7 @@ export async function runObserve(cmdArgv, ctx) {
   })
   for (const { message } of unreadable)
     io.stderr.write(`design-delta observe: ${message}\n`)
+  const { imported, importsOf } = importedFiles(root, targets, stylesheets)
   const pages = targets.filter(target => !target.reason)
   bus?.start?.("observe", `opening ${pages.length} page(s)`)
   const { skipped, results } = await observePages(
@@ -119,6 +121,7 @@ export async function runObserve(cmdArgv, ctx) {
         ? { reason: why }
         : {
             sourceHash: sourceHash(root, contract),
+            imports: importsOf.get(id),
             usedHash,
             ...read.get(id).observed,
           }),
@@ -129,7 +132,7 @@ export async function runObserve(cmdArgv, ctx) {
   mkdirSync(dirname(join(root, path)), { recursive: true })
   writeFileSync(
     join(root, path),
-    `${JSON.stringify({ schemaVersion: 1, engineVersion: packageVersion(), dark: darkTheme(config), stylesheets, components }, null, 2)}\n`,
+    `${JSON.stringify({ schemaVersion: 1, engineVersion: packageVersion(), dark: darkTheme(config), stylesheets, imported, interactions: INTERACTIONS, components }, null, 2)}\n`,
   )
 
   const failures = components

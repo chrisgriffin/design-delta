@@ -93,6 +93,7 @@ describe("on the rendered page", () => {
           variables: ["--lift"],
           elements: [{ name: "root", styles }],
           states: [],
+          interactions: [],
         },
       ],
       { rendered: { components: { save: { url: "/", elements: {} } } } },

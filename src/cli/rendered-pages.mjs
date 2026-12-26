@@ -5,12 +5,13 @@
  */
 
 import * as nodeFs from "node:fs"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 
 import { resolvePaths } from "../core/config.mjs"
 import { collectFilesSorted, toPosixRelative } from "../core/paths.mjs"
 import { hashJson } from "../core/state.mjs"
 import { compareStrings, formatList } from "../core/text.mjs"
+import { createImportResolver, importsIn } from "../sources/imports.mjs"
 import {
   RENDERED_FILE,
   validateRenderedStyles,
@@ -69,6 +70,82 @@ export function sourceHash(root, contract, fs = nodeFs) {
   return hashJson(
     [path, styles].map(file => (file ? textOf(fs, join(root, file)) : null)),
   )
+}
+
+// What a component's styles can come from: not an image or a font it imports.
+const STYLES_COME_FROM = /\.(?:[cm]?[jt]sx?|json|css|scss|sass|less|styl)$/
+
+// `import "./theme"`, which names nothing it takes.
+const BARE_IMPORT = /^[ \t]*import\s*["']([^"']+)["']/gm
+
+// `import { type A, type B } from`, which takes nothing that runs.
+const TYPES_ONLY =
+  /^[ \t]*(?:import|export)\s*\{\s*type\s[^,}]*(?:,\s*type\s[^,}]*)*,?\s*\}/
+
+/**
+ * The project files each component's code imports, directly or through one
+ * another, and each one's hash. A package's files are not the project's, an
+ * import of types alone takes no style, and what `held` names is hashed
+ * already.
+ *
+ * @param {string} root
+ * @param {Array<{id: string, contract?: object}>} targets
+ * @param {Record<string, string>} held `sharedStyleHashes`'s answer
+ * @returns {{imported: Record<string, string>, importsOf: Map<string, string[]>}}
+ *   `importsOf` is keyed by component id; every path is from the root, sorted
+ */
+export function importedFiles(root, targets, held) {
+  const resolvers = new Map()
+  const texts = new Map()
+  const direct = new Map()
+  const read = file => {
+    if (!texts.has(file)) texts.set(file, textOf(nodeFs, join(root, file)))
+    return texts.get(file)
+  }
+  const importsOfFile = file => {
+    const text = read(file) ?? ""
+    const from = join(root, file)
+    const dir = dirname(from)
+    if (!resolvers.has(dir))
+      resolvers.set(dir, createImportResolver(dir, nodeFs, root))
+    return [
+      ...importsIn(text)
+        .filter(({ index }) => !TYPES_ONLY.test(text.slice(index)))
+        .map(({ specifier }) => specifier),
+      ...[...text.matchAll(BARE_IMPORT)].map(match => match[1]),
+    ]
+      .map(specifier => resolvers.get(dir)(from, specifier))
+      .filter(path => path && STYLES_COME_FROM.test(path))
+      .map(path => toPosixRelative(root, path))
+      .filter(path => !path.includes("node_modules/"))
+  }
+
+  const importsOf = new Map()
+  for (const { id, contract } of targets) {
+    const { path, styles } = contract?.sources?.code ?? {}
+    // A set takes in what is added while it is walked.
+    const reached = new Set(path ? [path] : [])
+    for (const file of reached) {
+      if (!direct.has(file)) direct.set(file, importsOfFile(file))
+      for (const next of direct.get(file)) reached.add(next)
+    }
+    importsOf.set(
+      id,
+      [...reached]
+        .filter(
+          file =>
+            file !== path && file !== styles && !Object.hasOwn(held, file),
+        )
+        .sort(compareStrings),
+    )
+  }
+  const files = [...new Set([...importsOf.values()].flat())]
+  return {
+    imported: Object.fromEntries(
+      files.sort(compareStrings).map(file => [file, hashJson(read(file))]),
+    ),
+    importsOf,
+  }
 }
 
 /**
@@ -152,15 +229,11 @@ const some = items =>
       : items,
   )
 
-// The shared files added, edited or removed since the snapshot, or undefined.
-function changedStyles(saved, now) {
-  const changed = [...new Set([...Object.keys(saved), ...Object.keys(now)])]
-    .filter(file => saved[file] !== now[file])
-    .sort(compareStrings)
-  return changed.length > 0
-    ? `${some(changed)} changed since it was observed — ${OBSERVE}`
-    : undefined
-}
+// The files added, edited or removed since the snapshot.
+const changedFiles = (saved, now) =>
+  [...new Set([...Object.keys(saved), ...Object.keys(now)])].filter(
+    file => saved[file] !== now[file],
+  )
 
 // Components by the reason they are out of date, as one line.
 function outOfDateLine(outOfDate) {
@@ -187,11 +260,12 @@ export function pagesHash(root, contracts) {
 /**
  * What a snapshot an earlier version saved leaves out, as diagnostics.
  *
- * @param {{stylesheets?: object, components: object[]}} snapshot
+ * @param {{stylesheets?: object, imported?: object, interactions?: string[], components: object[]}} snapshot
  * @param {string} file the snapshot's path
  * @returns {Array<{code: string, file: string, message: string}>}
  */
-function olderSnapshot({ stylesheets, components }, file) {
+function olderSnapshot(snapshot, file) {
+  const { stylesheets, imported, interactions, components } = snapshot
   const older = (code, what) => ({
     code,
     file,
@@ -206,14 +280,29 @@ function olderSnapshot({ stylesheets, components }, file) {
             "without the project's stylesheets, so an edit to one is not noticed",
           ),
         ]),
+    ...(imported
+      ? []
+      : [
+          older(
+            "rendered-snapshot-no-imports",
+            "without the files each component's code imports, so an edit to one is not noticed",
+          ),
+        ]),
     ...(components.some(({ elements, states }) => elements && !states)
       ? [
           older(
             "rendered-snapshot-no-states",
-            "at rest only, so hover and focus are not checked",
+            "at rest only, so no other state is checked",
           ),
         ]
-      : []),
+      : interactions
+        ? []
+        : [
+            older(
+              "rendered-snapshot-fewer-states",
+              "before it read pages pressed, checked and disabled, so those are not checked",
+            ),
+          ]),
   ]
 }
 
@@ -222,13 +311,13 @@ function olderSnapshot({ stylesheets, components }, file) {
  *
  * @param {object} config
  * @param {{root: string, snapshotDir: string, contracts: object[]}} options
- * @returns {{skipped: string|null, outOfDate: string|null, diagnostics: object[], observations: Array<{id: string, reason?: string, variables?: string[], used?: string[], elements?: object[], states?: object[]}>}}
+ * @returns {{skipped: string|null, outOfDate: string|null, diagnostics: object[], observations: Array<{id: string, reason?: string, variables?: string[], used?: string[], elements?: object[], states?: object[], interactions?: string[]}>}}
  *   `skipped` says what was not read, for `audit`'s `skipped`: no usable
  *   snapshot, or the pages that could not be read. A component whose code or
  *   styles were edited since is in `outOfDate` instead: the page itself was
  *   fine. Both leave the component an observation with only a `reason`.
- *   An edit to another component's files drops only `used`, which is the
- *   page's; the component's own styles still stand.
+ *   An edit to another component's files, or to one it imports, drops only
+ *   `used`, which is the page's; the component's own styles still stand.
  */
 export function readObservations(config, { root, snapshotDir, contracts }) {
   const targets = renderedTargets(config, contracts)
@@ -248,14 +337,22 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
   }
 
   const saved = new Map(snapshot.components.map(entry => [entry.id, entry]))
-  const { stylesheets } = snapshot
+  // An earlier version read a page at rest, on hover and on focus.
+  const {
+    stylesheets,
+    imported = {},
+    interactions = ["hover", "focus"],
+  } = snapshot
   const unreadable = []
-  const restyled =
-    stylesheets &&
-    changedStyles(
-      stylesheets,
-      sharedStyleHashes(config, { root, contracts, diagnostics: unreadable }),
-    )
+  const restyled = stylesheets
+    ? changedFiles(
+        stylesheets,
+        sharedStyleHashes(config, { root, contracts, diagnostics: unreadable }),
+      )
+    : []
+  const edited = Object.keys(imported).filter(
+    file => imported[file] !== hashJson(textOf(nodeFs, join(root, file))),
+  )
   const rethemed =
     hashJson([snapshot.dark]) === hashJson([darkTheme(config)])
       ? undefined
@@ -266,7 +363,14 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
       return `its page or selectors changed since it was observed — ${OBSERVE}`
     if (entry.sourceHash !== sourceHash(root, contract))
       return `its code changed since it was observed — ${OBSERVE}`
-    return rethemed ?? restyled
+    if (rethemed) return rethemed
+    const changed = [
+      ...restyled,
+      ...edited.filter(file => entry.imports.includes(file)),
+    ].sort(compareStrings)
+    return changed.length > 0
+      ? `${some(changed)} changed since it was observed — ${OBSERVE}`
+      : undefined
   }
 
   const pages = pagesHash(root, contracts)
@@ -291,9 +395,10 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
     return {
       id,
       variables,
-      ...(used && usedHash === pages ? { used } : {}),
+      ...(used && usedHash === pages && edited.length === 0 ? { used } : {}),
       elements,
       states,
+      interactions,
     }
   })
   return {
