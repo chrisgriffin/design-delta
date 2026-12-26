@@ -109,10 +109,15 @@
       "properties": {
         "stylesSuffix": {
           "oneOf": [
-            { "$ref": "#/$defs/stringValue" },
+            {
+              "$ref": "#/$defs/stringValue"
+            },
             {
               "type": "array",
-              "items": { "type": "string", "minLength": 1 },
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
               "minItems": 1,
               "uniqueItems": true
             }
@@ -405,6 +410,17 @@
           "type": "string",
           "minLength": 1,
           "description": "Where the pages are served, e.g. `http://localhost:3000`. Each component's `url` is resolved against it; `observe --base-url` overrides it for one run."
+        },
+        "dark": {
+          "type": "object",
+          "patternProperties": {
+            "^_": {}
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Read every page in dark mode too, with these attributes set on its `<html>`: `{\"class\": \"dark\"}` or `{\"data-theme\": \"dark\"}`. The browser is told the reader prefers dark as well, so `{}` is enough for a page that only asks that. Absent means dark mode is not read."
         },
         "components": {
           "type": "object",

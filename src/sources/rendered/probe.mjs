@@ -15,16 +15,23 @@
  * @param {Record<string, string>} selectors anatomy element name → CSS
  *   selector; `root` is the component's outermost element. The first match of
  *   each is read.
- * @returns {{error: string} | {variables: string[], used: string[], elements: Array<{name: string, styles: Array<{property: string, value: string, set: boolean, follows: string[]}>}>}}
+ * @param {Array<{styles: Array<{property: string, value: string, follows: string[]}>}>} [base]
+ *   the `elements` this returned before, to read only the styles whose value
+ *   is another now, or that other custom properties move now; what is true of
+ *   the page and not of its state is then left out
+ * @returns {{error: string} | {reach: {hover: string[], focus: string[], within: string[]}, variables: string[], used: string[], elements: Array<{name: string, styles: Array<{property: string, value: string, set: boolean, follows: string[]}>}>}}
  *   `variables` are the custom properties the page gives the component, and
  *   `used` every custom property the page's CSS reads for a real property, on
  *   any element and in any state, directly or through one another, whether or
  *   not the component is given it.
+ *   `reach` names the elements a pointer can be over, those that can take
+ *   focus, and those that hold one of the second.
  *   `set` says the element's own rules decide the value, rather than the
  *   browser's defaults or an ancestor. `follows` are the custom properties
- *   that move it. A border side that draws nothing has no width or color here.
+ *   that move it. A border side that draws nothing has no width or color here,
+ *   and an outline that draws nothing no color.
  */
-export function probe(selectors) {
+export function probe(selectors, base) {
   const sides = ["top", "right", "bottom", "left"]
   const corners = ["top-left", "top-right", "bottom-right", "bottom-left"]
   const inherited = [
@@ -51,6 +58,8 @@ export function probe(selectors) {
     "height",
     "min-height",
     "max-height",
+    "box-shadow",
+    "outline-color",
   ]
   // Valid nowhere, so a style that uses it falls back to its reset state.
   const invalid = "?"
@@ -68,6 +77,9 @@ export function probe(selectors) {
     "design-delta-probe",
     // A whole `font`, so a token that holds one moves its family too.
     "137 1237px design-delta-probe",
+    // A whole shadow: changing the numbers of `0 1px 2px` leaves a length with
+    // no unit, which is no shadow at all.
+    "13px 17px 19px rgb(1, 2, 3)",
   ]
 
   // The computed value as specified, never the laid-out one: an `auto` height
@@ -131,9 +143,14 @@ export function probe(selectors) {
       if (rule.cssRules) noteRules(rule)
     }
   }
-  for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets])
-    noteRules(sheet)
-  for (const { style } of document.querySelectorAll("[style]")) note(style)
+  if (!base) {
+    for (const sheet of [
+      ...document.styleSheets,
+      ...document.adoptedStyleSheets,
+    ])
+      noteRules(sheet)
+    for (const { style } of document.querySelectorAll("[style]")) note(style)
+  }
   // A set takes in what is added while it is walked, so this follows a chain
   // of custom properties to its end.
   for (const name of used)
@@ -190,25 +207,78 @@ export function probe(selectors) {
         }
     }
 
-    const styles = targets.map(({ element }) => {
+    // The styles in `group` that move when `names` are given each of the
+    // values `triesOf` lists for them, in turn.
+    const moving = (names, triesOf, group) => {
+      const moved = new Set()
+      if (names.length === 0) return moved
+      for (let i = 0; i < triesOf(names[0]).length; i += 1) {
+        for (const name of names) setAll([name], triesOf(name)[i])
+        for (const { element, style } of group)
+          if (read(element, style.property) !== style.value) moved.add(style)
+      }
+      putBack(names)
+      return moved
+    }
+    const own = name => improbable(held.get(name))
+
+    const readings = targets.map(({ element }) => {
       const parent = element.parentElement
       // A reset can leave `border: 0 solid gray` on every element, so a style
       // alone does not draw a border, and neither does a width.
-      const undrawn = sides
-        .filter(
-          side =>
-            ["none", "hidden"].includes(
-              read(element, `border-${side}-style`),
-            ) || parseFloat(read(element, `border-${side}-width`)) === 0,
-        )
-        .flatMap(side => [`border-${side}-width`, `border-${side}-color`])
-      const now = properties
+      const drawsNothing = line =>
+        ["none", "hidden"].includes(read(element, `${line}-style`)) ||
+        parseFloat(read(element, `${line}-width`)) === 0
+      const undrawn = [...sides.map(side => `border-${side}`), "outline"]
+        .filter(drawsNothing)
+        .flatMap(line => [`${line}-width`, `${line}-color`])
+      return properties
         .filter(property => !undrawn.includes(property))
         .map(property => ({
           property,
           value: read(element, property),
           parentValue: inherited.includes(property) && read(parent, property),
         }))
+    })
+
+    // In a state, a style that shows its value at rest can follow another
+    // token there: a hover rule may give the same color through another
+    // custom property. It is read again unless what moved it at rest still
+    // does, each part alone, and nothing else does.
+    const again = new Set()
+    const restOf = (i, property) =>
+      base?.[i].styles.find(style => style.property === property)
+    const byFollows = new Map()
+    readings.forEach((now, i) => {
+      for (const style of now) {
+        const rest = restOf(i, style.property)
+        if (rest?.value !== style.value) continue
+        const key = rest.follows.join(" ")
+        byFollows.set(key, [
+          ...(byFollows.get(key) ?? []),
+          { element: targets[i].element, style },
+        ])
+      }
+    })
+    for (const [key, group] of byFollows) {
+      const follows = key ? key.split(" ") : []
+      if (follows.some(name => !held.has(name))) {
+        group.forEach(({ style }) => again.add(style))
+        continue
+      }
+      const others = variables.filter(name => !follows.includes(name))
+      moving(others, own, group).forEach(style => again.add(style))
+      for (const name of follows) {
+        const still = moving([name], own, group)
+        for (const { style } of group) if (!still.has(style)) again.add(style)
+      }
+    }
+
+    const styles = targets.map(({ element }, i) => {
+      const now = readings[i].filter(
+        style =>
+          style.value !== restOf(i, style.property)?.value || again.has(style),
+      )
       // `all` replaces every inline style, so they are put back from text.
       const inlined = element.style.cssText
       element.style.setProperty("all", "revert", "important")
@@ -247,7 +317,27 @@ export function probe(selectors) {
         .map(style => ({ element, style })),
     )
 
-    for (const name of variables) {
+    // A page can hold a thousand variables, and changing one restyles it all.
+    // So they are changed in groups first, and only a group that moves a style
+    // is taken one at a time.
+    const inGroups = 32
+    const moves = group => {
+      const moved = improbable("").some((_, i) => {
+        for (const name of group) setAll([name], improbable(held.get(name))[i])
+        return candidates.some(
+          ({ element, style }) => read(element, style.property) !== style.value,
+        )
+      })
+      putBack(group)
+      return moved
+    }
+    const movers = variables
+      .filter((_, i) => i % inGroups === 0)
+      .map((_, i) => variables.slice(i * inGroups, (i + 1) * inGroups))
+      .filter(moves)
+      .flat()
+
+    for (const name of movers) {
       setAll([name], invalid)
       // One unusable part voids a whole shorthand: in `1px solid var(--c)` the
       // width resets with the color. A style that only ever resets does not
@@ -272,14 +362,36 @@ export function probe(selectors) {
       putBack([name])
     }
 
+    const focusable = targets.filter(({ element }) =>
+      element.matches(
+        ":is(:enabled, a[href], summary, [tabindex], [contenteditable]):not(:disabled)",
+      ),
+    )
+    const names = list => list.map(({ name }) => name)
     return {
+      reach: {
+        hover: names(
+          targets.filter(t => read(t.element, "pointer-events") !== "none"),
+        ),
+        focus: names(focusable),
+        within: names(
+          targets.filter(t =>
+            focusable.some(f => t.element.contains(f.element)),
+          ),
+        ),
+      },
       variables,
       // Every one the CSS reads, held here or not: a token the component
       // declares on itself, or one only a dark rule declares, is used too.
       used: [...used].sort(),
+      // A style read again that follows what it did at rest says nothing new.
       elements: targets.map(({ name }, i) => ({
         name,
-        styles: styles[i],
+        styles: styles[i].filter(
+          ({ property, value, follows }) =>
+            restOf(i, property)?.value !== value ||
+            restOf(i, property).follows.join(" ") !== follows.join(" "),
+        ),
       })),
     }
   } finally {

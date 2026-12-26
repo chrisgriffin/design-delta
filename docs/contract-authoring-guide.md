@@ -402,6 +402,10 @@ selector; a variant the check cannot place is reported as
 `styles/variant-unmapped` (review) rather than silently skipped, so an
 unstyled state never reads as a clean one.
 
+A component with a page to read is held to these variants there too: `observe`
+puts it in the state and the audit checks which token it follows
+([`observe`](./cli.md#observe--save-the-rendered-styles-of-each-configured-page)).
+
 ### The anatomy that had to decline
 
 `button` renders one of two roots — a Next `<Link>` when `href` is set, a
@@ -562,7 +566,7 @@ mechanics like flex direction or alignment, which are implementation, not
 design contract; including them would turn the contract into a second
 stylesheet to keep hand-synced with the real one. The full property list:
 `padding`, `margin`, `inset`, `borderWidth`, `borderRadius`, `gap`, `border`
-(an object: `width`/`color`/`style`), `background`, `color`, `maxWidth`,
+(an object: `width`/`color`/`style`), `boxShadow`, `background`, `color`, `maxWidth`,
 `font`, `fontFamily`, `fontSize`, `fontWeight`, `lineHeight`.
 
 Every value is either:

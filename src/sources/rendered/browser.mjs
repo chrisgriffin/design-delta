@@ -16,8 +16,133 @@ const VIEWPORT = { width: 1280, height: 800 }
 
 // Read as text, so what runs in the page is what is on disk.
 const PROBE = readFileSync(new URL("./probe.mjs", import.meta.url), "utf8")
-const probeCall = selectors =>
-  `(() => { ${PROBE.replace(/^export /m, "")}\nreturn probe(${JSON.stringify(selectors)}) })()`
+const probeCall = (...args) =>
+  `(() => { ${PROBE.replace(/^export /m, "")}\nreturn probe(${args.map(arg => JSON.stringify(arg)).join(", ")}) })()`
+
+// The class or attributes a project's dark theme hangs on. A `light` class
+// would contradict a new one, so it goes.
+const darkCall = attributes => `(attributes => {
+  const html = document.documentElement
+  for (const [name, value] of Object.entries(attributes))
+    if (name === "class") {
+      html.classList.remove("light")
+      html.classList.add(...value.split(/\\s+/).filter(Boolean))
+    } else html.setAttribute(name, value)
+  return new Promise(done =>
+    requestAnimationFrame(() => requestAnimationFrame(() => done(null))))
+})(${JSON.stringify(attributes)})`
+
+// Holds elements in a state a stylesheet can ask about, as the browser's own
+// developer tools do: no pointer moves and no handler runs.
+async function stateForcer(context, page, selectors) {
+  const session = await context.newCDPSession(page)
+  await session.send("DOM.enable")
+  await session.send("CSS.enable")
+  const { root } = await session.send("DOM.getDocument")
+  const nodeIds = new Map()
+  for (const [name, selector] of Object.entries(selectors)) {
+    const at = { nodeId: root.nodeId, selector }
+    const { nodeId } = await session.send("DOM.querySelector", at)
+    nodeIds.set(name, nodeId)
+  }
+  return async byName => {
+    for (const [name, nodeId] of nodeIds)
+      await session.send("CSS.forcePseudoState", {
+        nodeId,
+        forcedPseudoClasses: byName[name] ?? [],
+      })
+  }
+}
+
+const FOCUSED = ["focus", "focus-visible"]
+
+// The pseudo-classes each state puts on each element.
+const forced = ({ hover, focus, within }) => ({
+  hover: Object.fromEntries(hover.map(name => [name, ["hover"]])),
+  focus: Object.fromEntries(
+    within.map(name => [
+      name,
+      ["focus-within", ...(focus.includes(name) ? FOCUSED : [])],
+    ]),
+  ),
+})
+
+// Each element with only the styles that differ from `base`.
+const changedFrom = (base, elements) =>
+  elements.map(({ name, styles }, i) => ({
+    name,
+    styles: styles.filter(
+      style =>
+        JSON.stringify(style) !==
+        JSON.stringify(
+          base[i].styles.find(({ property }) => property === style.property),
+        ),
+    ),
+  }))
+
+/**
+ * What the component looks like in each state besides at rest: `hover` and
+ * `focus`, then the same again under `dark`, when the config has a dark theme.
+ *
+ * @returns {Promise<Array<{state: string, reason?: string, elements?: object[]}>>}
+ *   `elements` hold only the styles that differ from the same theme at rest,
+ *   and those of `dark` itself from the light theme
+ */
+async function observeStates(context, page, { elements, dark }, rest) {
+  const states = []
+  const add = (state, { error }, seen) =>
+    states.push(error ? { state, reason: error } : { state, elements: seen })
+  // A state the browser could not be put in, or read in, is that state not
+  // checked: what the page showed in the others still stands.
+  const unread = (state, err) =>
+    states.push({ state, reason: `it could not be read: ${firstLine(err)}` })
+  const addForced = async (base, prefix) => {
+    const reached = Object.entries(forced(base.reach)).filter(
+      ([, byName]) => Object.keys(byName).length > 0,
+    )
+    if (reached.length === 0) return null
+    let force
+    try {
+      force = await stateForcer(context, page, elements)
+    } catch (err) {
+      for (const [state] of reached) unread(prefix + state, err)
+      return null
+    }
+    for (const [state, byName] of reached)
+      try {
+        await force(byName)
+        const seen = await page.evaluate(probeCall(elements, base.elements))
+        add(prefix + state, seen, seen.elements)
+      } catch (err) {
+        unread(prefix + state, err)
+      }
+    // An element still held in a state would be read so in dark mode.
+    return force({}).then(
+      () => null,
+      err => err,
+    )
+  }
+
+  const held = await addForced(rest, "")
+  if (!dark) return states
+  if (held) {
+    unread("dark", held)
+    return states
+  }
+  let seen
+  try {
+    await page.emulateMedia({ colorScheme: "dark" })
+    await page.evaluate(darkCall(dark))
+    // Read whole: a value typed in for dark can equal the light one.
+    seen = await page.evaluate(probeCall(elements))
+  } catch (err) {
+    unread("dark", err)
+    return states
+  }
+  add("dark", seen, seen.elements && changedFrom(rest.elements, seen.elements))
+  if (!seen.error) await addForced(seen, "dark ")
+  return states
+}
 
 const firstLine = err => String(err.message).split("\n")[0]
 
@@ -37,7 +162,8 @@ async function launch(chromium) {
   }
 }
 
-async function observeOne(context, { url, elements }, timeout) {
+async function observeOne(context, target, timeout) {
+  const { url, elements } = target
   const page = await context.newPage()
   try {
     const response = await page.goto(url, { timeout })
@@ -53,8 +179,11 @@ async function observeOne(context, { url, elements }, timeout) {
       )
       .catch(() => {})
     await page.evaluate("document.fonts.ready.then(() => null)")
-    const { error, ...observed } = await page.evaluate(probeCall(elements))
-    return error ? { reason: `${url}: ${error}` } : { observed }
+    const { error, ...rest } = await page.evaluate(probeCall(elements))
+    if (error) return { reason: `${url}: ${error}` }
+    const states = await observeStates(context, page, target, rest)
+    const { reach, ...observed } = rest
+    return { observed: { ...observed, states } }
   } catch (err) {
     return { reason: `${url} could not be read: ${firstLine(err)}` }
   } finally {
@@ -63,7 +192,8 @@ async function observeOne(context, { url, elements }, timeout) {
 }
 
 /**
- * @param {Array<{id: string, url: string, elements: Record<string, string>}>} targets
+ * @param {Array<{id: string, url: string, elements: Record<string, string>, dark?: Record<string, string>}>} targets
+ *   `dark` holds the attributes that turn the page's dark theme on
  * @param {object} options
  * @param {string} options.root the project, whose own driver is used
  * @param {number} [options.timeout] milliseconds one page may take to load,

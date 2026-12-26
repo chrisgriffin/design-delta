@@ -5,7 +5,6 @@
  */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
-import { createServer } from "node:http"
 import { join } from "node:path"
 
 import { runObserve } from "../src/cli/commands/observe.mjs"
@@ -13,8 +12,13 @@ import { runRenderedCheck } from "../src/modules/rendered.mjs"
 import { loadFirstPeer, loadPeer } from "../src/sources/peer.mjs"
 import { observePages } from "../src/sources/rendered/browser.mjs"
 import { probe } from "../src/sources/rendered/probe.mjs"
-import { runCommand, runMain } from "./helpers/cli-capture.mjs"
+import { runCommand } from "./helpers/cli-capture.mjs"
 import { FakeElement } from "./helpers/fake-dom.mjs"
+import {
+  renderedLines as lines,
+  runAgainst,
+  servePages,
+} from "./helpers/rendered-pages.mjs"
 import {
   makeTempRoot,
   removeTempRoot,
@@ -76,18 +80,11 @@ const STYLES = {
   },
 }
 
-let server
-let baseUrl
-beforeAll(async () => {
-  server = createServer(({ url }, response) => {
-    response.statusCode = PAGES[url] ? 200 : 500
-    response.setHeader("content-type", "text/html")
-    response.end(PAGES[url] ?? "broken")
-  })
-  await new Promise(done => server.listen(0, "127.0.0.1", done))
-  baseUrl = `http://127.0.0.1:${server.address().port}`
+const served = servePages((url, response) => {
+  response.statusCode = PAGES[url] ? 200 : 500
+  response.setHeader("content-type", "text/html")
+  response.end(PAGES[url] ?? "broken")
 })
-afterAll(() => new Promise(done => server.close(done)))
 
 let root
 afterEach(() => {
@@ -128,7 +125,7 @@ const project = (components, { styles = STYLES, config, files } = {}) => {
   root = makeTempRoot("dd-rendered-", {
     "design-delta.json": {
       paths: { componentsDir: "components", contractsDir: "components" },
-      rendered: { baseUrl, components },
+      rendered: { baseUrl: served.url, components },
       ...config,
     },
     ...Object.fromEntries(
@@ -149,22 +146,9 @@ const page = (url, elements = { root: ".button" }, rest = {}) => ({
   ...rest,
 })
 
-const run = (command, ...flags) =>
-  runMain([
-    command,
-    ...flags,
-    "--quiet",
-    "--config",
-    join(root, "design-delta.json"),
-  ])
+const run = runAgainst(() => root)
 const json = async (command, ...flags) =>
   JSON.parse((await run(command, "--json", ...flags)).stdout)
-
-const lines = findings =>
-  findings
-    .filter(({ ruleId }) => ruleId.startsWith("styles/rendered"))
-    .map(({ ruleId, message }) => `${ruleId.slice(16)}: ${message}`)
-    .sort()
 
 // A saved page, without opening one.
 const save = snapshot => writeJsonUnder(root, SNAPSHOT, snapshot)
@@ -186,7 +170,7 @@ const OPENS = `async options => {
         newContext: async () => ({ newPage: async () => ({
           goto: async url => { if (!url.endsWith("/up")) throw new Error("refused " + url); return null },
           waitForFunction: async () => {}, close: async () => {},
-          evaluate: async () => ({ variables: [], elements: [] }),
+          evaluate: async () => ({ reach: { hover: [], focus: [], within: [] }, variables: [], elements: [] }),
         }) }),
       }
     }`
@@ -196,7 +180,7 @@ describe("read in a real browser", () => {
     project({
       bound: page("/bound", { root: ".button", icon: ".icon" }),
       fixed: page("/fixed"),
-      late: page(`${baseUrl}/late`, { root: ".button", icon: ".icon" }),
+      late: page(`${served.url}/late`, { root: ".button", icon: ".icon" }),
     })
     expect(await run("observe")).toEqual({
       code: 0,
@@ -271,25 +255,28 @@ describe("read in a real browser", () => {
     })
     const { skipped, results } = await observePages(
       [
-        target("status", `${baseUrl}/missing`),
-        target("absent", `${baseUrl}/bound`, { root: ".nope" }),
-        target("part", `${baseUrl}/bound`, { root: ".button", x: ".nope" }),
-        target("selector", `${baseUrl}/bound`, { root: ".button", x: "[[" }),
-        target("page", `${baseUrl}/bound`, { root: "html" }),
+        target("status", `${served.url}/missing`),
+        target("absent", `${served.url}/bound`, { root: ".nope" }),
+        target("part", `${served.url}/bound`, { root: ".button", x: ".nope" }),
+        target("selector", `${served.url}/bound`, { root: ".button", x: "[[" }),
+        target("page", `${served.url}/bound`, { root: "html" }),
         target("refused", "http://127.0.0.1:1/"),
       ],
       { root, timeout: 1000 },
     )
     expect(skipped).toBeNull()
     expect(results.map(({ id, reason }) => [id, reason])).toEqual([
-      ["status", `${baseUrl}/missing answered 500`],
+      ["status", `${served.url}/missing answered 500`],
       [
         "absent",
-        `${baseUrl}/bound: no element matches ".nope" (root) on the page`,
+        `${served.url}/bound: no element matches ".nope" (root) on the page`,
       ],
-      ["part", `${baseUrl}/bound: no element matches ".nope" (x) on the page`],
-      ["selector", `${baseUrl}/bound: "[[" (x) is not a valid CSS selector`],
-      ["page", `${baseUrl}/bound: "html" (root) is the whole page`],
+      [
+        "part",
+        `${served.url}/bound: no element matches ".nope" (x) on the page`,
+      ],
+      ["selector", `${served.url}/bound: "[[" (x) is not a valid CSS selector`],
+      ["page", `${served.url}/bound: "html" (root) is the whole page`],
       ["refused", expect.stringMatching(/could not be read: .*net::ERR_/)],
     ])
   }, 60000)
@@ -514,7 +501,7 @@ describe("a snapshot that does not answer for the code", () => {
       { save: page("/up") },
       {
         config: {
-          rendered: { baseUrl, components: { save: page("/up") } },
+          rendered: { baseUrl: served.url, components: { save: page("/up") } },
           ...exempt,
         },
         files: driver(OPENS),
@@ -538,7 +525,7 @@ describe("a snapshot that does not answer for the code", () => {
         close: async () => {},
         newContext: async () => ({ newPage: async () => ({
           goto: async () => null, waitForFunction: async () => {}, close: async () => {},
-          evaluate: async () => ({ variables: [], elements: [{ name: "root", styles: [
+          evaluate: async () => ({ reach: { hover: [], focus: [], within: [] }, variables: [], elements: [{ name: "root", styles: [
             { property: "background-color", value: "red", set: true, follows },
           ] }] }),
         }) }),
@@ -833,6 +820,7 @@ describe("the probe, on a stand-in for the page", () => {
   const main = new FakeElement(html, { variables: { "--ink": "#123456" } })
   const button = new FakeElement(main, {
     style: "height: 37px",
+    focusable: true,
     styles: {
       color: v => v("--ink"),
       "padding-top": v => v("--gap"),
@@ -846,7 +834,9 @@ describe("the probe, on a stand-in for the page", () => {
       height: "37px",
     },
   })
-  const icon = new FakeElement(button, { styles: { width: "9px" } })
+  const icon = new FakeElement(button, {
+    styles: { width: "9px", "pointer-events": "none" },
+  })
   const found = { html, button, icon }
 
   // A rule's or an attribute's declarations, as `cssText` gives them.
@@ -883,9 +873,14 @@ describe("the probe, on a stand-in for the page", () => {
 
   it("reports what each style follows, and puts the page back", () => {
     const inline = [html, main, button, icon].map(e => e.style.cssText)
-    const { variables, used, elements } = probe({
+    const { reach, variables, used, elements } = probe({
       root: "button",
       icon: "icon",
+    })
+    expect(reach).toEqual({
+      hover: ["root"],
+      focus: ["root"],
+      within: ["root"],
     })
     expect(variables).toEqual(["--gap", "--ink"])
     // `--between` is read by a rule though nothing gives it to the component.
@@ -907,6 +902,34 @@ describe("the probe, on a stand-in for the page", () => {
     ])
     expect(second.width).toEqual([true, []])
     expect([html, main, button, icon].map(e => e.style.cssText)).toEqual(inline)
+  })
+
+  it("reads again only the styles whose value is another now", () => {
+    const selectors = { root: "button", icon: "icon" }
+    const { elements } = probe(selectors)
+    const [height] = elements[0].styles.filter(s => s.property === "height")
+    height.value = "36px"
+    const again = probe(selectors, elements)
+    expect(again.elements).toEqual([
+      { name: "root", styles: [{ ...height, value: "37px" }] },
+      { name: "icon", styles: [] },
+    ])
+    expect(again.used).toEqual([])
+  })
+
+  it("reads again a style whose value stayed but that other custom properties move now", () => {
+    const selectors = { root: "button", icon: "icon" }
+    const { elements } = probe(selectors)
+    const of = property =>
+      elements[0].styles.find(style => style.property === property)
+    of("border-top-color").follows = ["--gap", "--ink"] // every one held
+    of("height").follows = ["--gone"] // one the page no longer gives
+    of("color").follows = [] // and one that moves it now
+    expect(probe(selectors, elements).elements[0].styles).toEqual([
+      { ...of("color"), follows: ["--ink"] },
+      { ...of("border-top-color"), follows: [] },
+      { ...of("height"), follows: [] },
+    ])
   })
 
   it.each([
