@@ -556,26 +556,29 @@ export function tokenPartNames(token) {
 
 /**
  * For a custom property nothing declares: the token it belonged to before
- * that token left, and the property to use now. A token that several others
- * replaced gives them all, never a pick among them.
+ * that token left, and what came in with its value. A token that several
+ * others replaced gives them all, never a pick among them.
  *
  * @param {Map<string, string[]>} renames
  * @param {object[]} tokens the current census's
  * @param {string} cssVarPrefix
  * @param {Record<string, string[]>} recordedParts `state.json`'s `tokenParts`
- * @returns {(name: string) => {note: string, data: object}} an empty note and
- *   no data for a property no recorded token accounts for. The note is the end
- *   of the message and is in `data.advice` too: a later rename or `snapshot`
- *   rewords it while the finding stays the same, so the `dock` hook tells
- *   findings apart without it.
+ * @returns {(name: string) => {gone: string[], now: string[], part: string}|null}
+ *   `gone` are the ids the property was named for, `now` the ones with their
+ *   value, and `part` the `-font-size` a composite's property ends in; null
+ *   for a property no recorded token accounts for
  */
-function formerTokenLookup(renames, tokens, cssVarPrefix, recordedParts) {
+export function formerTokenLookup(
+  renames,
+  tokens,
+  cssVarPrefix,
+  recordedParts,
+) {
   const byId = new Map(tokens.map(token => [token.id, token]))
-  const quoted = ids => ids.map(id => `"${id}"`)
   // The modes of one token share a property, so every gone id behind one
   // property is one answer. Longest name first: `--type-body-size` is a part
   // of `type.body` only when no gone token has the whole name.
-  const gone = [
+  const goneByName = [
     ...Map.groupBy(
       [...renames.keys()].filter(
         id => candidateVarName(id, cssVarPrefix) !== null,
@@ -587,7 +590,7 @@ function formerTokenLookup(renames, tokens, cssVarPrefix, recordedParts) {
     .sort((a, b) => b.parent.length - a.parent.length)
 
   return name => {
-    for (const { ids, parent } of gone) {
+    for (const { ids, parent } of goneByName) {
       if (name !== parent && !name.startsWith(`${parent}-`)) continue
       const part = name.slice(parent.length)
       // A part of a composite (`-font-size`) counts when a new token with
@@ -598,24 +601,40 @@ function formerTokenLookup(renames, tokens, cssVarPrefix, recordedParts) {
         .sort(compareStrings)
       if (now.length === 0 && !ids.some(id => hasPart(recordedParts[id] ?? [])))
         continue
-      const vars = [
-        ...new Set(now.map(to => candidateVarName(to, cssVarPrefix) + part)),
-      ]
-      const left = ` — the ${ids.length === 1 ? "token" : "tokens"} ${formatList(quoted(ids))} it named ${ids.length === 1 ? "is" : "are"} gone since the last \`design-delta snapshot\``
-      const its = ids.length === 1 ? "its" : "their"
-      const [note, successors] =
-        vars.length === 0
-          ? [`${left}, and no new token has ${its} value`, {}]
-          : [
-              `${left}, and ${formatList(quoted(now))} came in with ${its} value: use ${formatList(quoted(vars), "or")}`,
-              { renamedTo: now, useInstead: vars },
-            ]
-      return {
-        note,
-        data: { formerTokens: ids, ...successors, advice: note },
-      }
+      return { gone: ids, now, part }
     }
-    return { note: "", data: {} }
+    return null
+  }
+}
+
+/**
+ * The end of the message about a reference to a token that is gone, and the
+ * same facts as data. It is in `data.advice` too: a later rename or `snapshot`
+ * rewords it while the finding stays the same, so the `dock` hook tells
+ * findings apart without it.
+ *
+ * @param {{gone: string[], now: string[]}} former from `formerTokenLookup`
+ * @param {string} verb what to do with the names in `useInstead`
+ * @param {string[]} useInstead what to write now, empty when nothing has the
+ *   value
+ * @returns {{note: string, data: object}}
+ */
+export function formerTokenNote({ gone, now }, verb, useInstead) {
+  const quoted = ids => ids.map(id => `"${id}"`)
+  const [tokens, are, its] =
+    gone.length === 1 ? ["token", "is", "its"] : ["tokens", "are", "their"]
+  const left = ` — the ${tokens} ${formatList(quoted(gone))} it named ${are} gone since the last \`design-delta snapshot\``
+  const note =
+    now.length === 0
+      ? `${left}, and no new token has ${its} value`
+      : `${left}, and ${formatList(quoted(now))} came in with ${its} value: ${verb} ${formatList(quoted(useInstead), "or")}`
+  return {
+    note,
+    data: {
+      formerTokens: gone,
+      ...(now.length > 0 ? { renamedTo: now, useInstead } : {}),
+      advice: note,
+    },
   }
 }
 
@@ -689,7 +708,7 @@ function kindsForDesignValue(value) {
 
 // A mode-scoped id folded to the one identity its modes share:
 // `system/dark.color.fg` and `system/light.color.fg` are both `system.color.fg`.
-function collapseModeId(id) {
+export function collapseModeId(id) {
   return String(id).replace(/^([^./]+)\/[^.]+/, "$1")
 }
 
@@ -1823,6 +1842,14 @@ export function runTokensCheck(
     cssVarPrefix,
     recordedParts,
   )
+  const formerNote = name => {
+    const former = formerToken(name)
+    if (!former) return { note: "", data: {} }
+    const vars = former.now.map(
+      id => candidateVarName(id, cssVarPrefix) + former.part,
+    )
+    return formerTokenNote(former, "use", [...new Set(vars)])
+  }
   for (const varEntry of vars) {
     if (tokenIdsByCandidate.has(varEntry.name)) continue // some token accounts for it
 
@@ -1837,7 +1864,7 @@ export function runTokensCheck(
 
     // A usage with a fallback (`var(--x, 8px)`) works whether or not `--x`
     // is declared; only one without a fallback is unresolved (issue #133).
-    const former = formerToken(varEntry.name)
+    const former = formerNote(varEntry.name)
     if (varEntry.usages.some(usage => !usage.fallback)) {
       emit("tokens/var-unresolved", {
         entity: varEntry.name,

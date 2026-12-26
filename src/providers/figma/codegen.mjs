@@ -717,13 +717,7 @@ export function comparableBindingSource(
   ts,
   { maskExample = false, component } = {},
 ) {
-  const file = ts.createSourceFile(
-    "binding.tsx",
-    String(source ?? ""),
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TSX,
-  )
+  const file = parseBinding(ts, source)
   const connects = file.statements.filter(
     ({ expression }) => expression && isFigmaCall(ts, expression, "connect"),
   )
@@ -755,6 +749,15 @@ export function comparableBindingSource(
   return JSON.stringify(canonical(ctx, file, {}))
 }
 
+const parseBinding = (ts, source) =>
+  ts.createSourceFile(
+    "binding.tsx",
+    String(source ?? ""),
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  )
+
 // `figma.<method>(…)`, as the render writes it.
 function isFigmaCall(ts, node, method) {
   return (
@@ -769,6 +772,49 @@ function isFigmaCall(ts, node, method) {
 function findConnectCall(ts, node) {
   if (isFigmaCall(ts, node, "connect")) return node
   return ts.forEachChild(node, child => findConnectCall(ts, child))
+}
+
+/**
+ * Each component a binding file connects, with the import it comes from. A
+ * call that names no component (a bare URL), or one the file declares itself,
+ * is left out; so is everything when `typescript` is not installed.
+ *
+ * @param {string|null} source the binding file's text, null when unread
+ * @param {{tsModuleName?: string}} [options] as `bindingStatus` takes it
+ * @returns {Array<{component: string, specifier: string, exportName: string|null}>}
+ *   `component` as the call writes it (`Dialog.Root`); `exportName` is what
+ *   the import asks its file for, `default` included, or null for all of it
+ */
+export function connectedComponents(source, { tsModuleName } = {}) {
+  const ts = loadTypeScript(tsModuleName)
+  if (!ts) return []
+  const file = parseBinding(ts, source)
+  const imported = new Map()
+  for (const { importClause: clause, moduleSpecifier } of file.statements) {
+    if (!clause) continue
+    const add = (name, exportName) =>
+      imported.set(name.text, { specifier: moduleSpecifier.text, exportName })
+    if (clause.name) add(clause.name, "default")
+    const bindings = clause.namedBindings
+    if (bindings && ts.isNamespaceImport(bindings)) add(bindings.name, null)
+    if (bindings && ts.isNamedImports(bindings))
+      for (const { name, propertyName } of bindings.elements)
+        add(name, (propertyName ?? name).text)
+  }
+
+  const found = []
+  const visit = node => {
+    if (isFigmaCall(ts, node, "connect") && node.arguments.length > 0) {
+      const [target] = node.arguments
+      let from = target
+      while (ts.isPropertyAccessExpression(from)) from = from.expression
+      const source = ts.isIdentifier(from) && imported.get(from.text)
+      if (source) found.push({ component: target.getText(file), ...source })
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(file)
+  return found
 }
 
 // Another component's connect call, or its name in an import it shares.

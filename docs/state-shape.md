@@ -66,7 +66,8 @@ couldn't read, has no entry at all — never a placeholder hash.
 **Tokens are not entities.** A token's own DTCG entry already is both its code
 and its spec, so it doesn't split into a `codeHash`/`specHash` pair the way a
 component does. `tokens` keeps one hash each instead, for one question: what a
-missing token was renamed to. A rename is an id that left and another that came
+missing token was renamed to, asked of the code that still reads it and of the
+contracts that still bind it. A rename is an id that left and another that came
 in with the same type and value, so `audit` compares `tokens` with the current
 ones, and `snapshot` writes each pair it finds to `renamedTokens`, following a
 second rename to the token that is there now. Two arrivals with one value are

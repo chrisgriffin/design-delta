@@ -423,4 +423,4 @@ export function censusLayers(ctx) {
  * provider) and `modules/components.mjs` turns the statuses into findings;
  * the deleted `codegen` command's compare semantics live on here unchanged.
  */
-export { bindingPath, bindingStatus } from "./codegen.mjs"
+export { bindingPath, bindingStatus, connectedComponents } from "./codegen.mjs"

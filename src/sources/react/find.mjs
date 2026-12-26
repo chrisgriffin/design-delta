@@ -344,6 +344,48 @@ function collectExports(ts, sourceFile, declarations) {
   return exports
 }
 
+// The names a declaration binds: one, or each in `const { Root, Item } = …`.
+const boundNames = (ts, name) =>
+  ts.isIdentifier(name)
+    ? [name.text]
+    : name.elements.flatMap(element =>
+        element.name ? boundNames(ts, element.name) : [],
+      )
+
+/**
+ * Every value a file exports, component or not, by name.
+ *
+ * @param {object} ts the TypeScript module
+ * @param {object} sourceFile
+ * @returns {{names: string[], from: string[]}|null} `from` are the files
+ *   whose every export it passes on (`export * from`); null for a file whose
+ *   exports have no names to read (`export =`, or none at all, as CommonJS)
+ */
+export function exportedNames(ts, sourceFile) {
+  const names = []
+  const from = []
+  for (const statement of sourceFile.statements) {
+    if (ts.isExportAssignment(statement)) {
+      if (statement.isExportEquals) return null
+      names.push("default")
+    } else if (ts.isExportDeclaration(statement)) {
+      const { exportClause: clause, moduleSpecifier } = statement
+      if (!clause) from.push(moduleSpecifier.text)
+      else if (ts.isNamespaceExport(clause)) names.push(clause.name.text)
+      else names.push(...clause.elements.map(({ name }) => name.text))
+    } else if (hasModifier(ts, statement, ts.SyntaxKind.ExportKeyword)) {
+      if (hasModifier(ts, statement, ts.SyntaxKind.DefaultKeyword))
+        names.push("default")
+      else if (ts.isVariableStatement(statement))
+        for (const { name } of statement.declarationList.declarations)
+          names.push(...boundNames(ts, name))
+      // `export class {}` mid-edit parses with no name (or an empty one): no binding.
+      else if (statement.name?.text) names.push(statement.name.text)
+    }
+  }
+  return names.length + from.length > 0 ? { names, from } : null
+}
+
 const isPascalCase = name => /^[A-Z]/.test(name)
 
 // `sample-button` / `SampleButton` / `sample_button` -> `samplebutton`.

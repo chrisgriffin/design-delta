@@ -1064,7 +1064,8 @@ the live props census) and `specHash` (from the contract body), plus a
 when a provider is configured, its snapshot reads and `sources.design`
 resolves; otherwise `designHash` is omitted, never null. It also records every
 token's id with a hash of its value, so that when one is renamed `audit` can
-say what a leftover `var(--old)` should be now (`tokens/var-unresolved`). See
+say what a leftover `var(--old)`, or a contract still binding the old path,
+should be now (`tokens/var-unresolved`, `styles/token-gone`). See
 [`docs/state-shape.md`](./state-shape.md) for the full schema.
 
 The **only** command that writes state — `audit`/`verify` read it (never
@@ -1132,8 +1133,8 @@ design-delta impact <entity> [--json]
 
 A read-only query — never writes anything — answering "what references this,
 before I change it": every file that imports/uses a component (relatively,
-through a `tsconfig.json` or `jsconfig.json` path alias, or as the `.js` the
-build emits), or every place a token is referenced. Both branches reuse an existing census rather than
+through a `tsconfig.json` or `jsconfig.json` path alias, through the package's
+own `imports` or name, or as the `.js` the build emits), or every place a token is referenced. Both branches reuse an existing census rather than
 recomputing "what references this" a second way: the component branch is
 `sources/code.mjs`'s `censusComponentUsage`; the token branch is
 the token census plus the same candidate-custom-property-name hypothesis
