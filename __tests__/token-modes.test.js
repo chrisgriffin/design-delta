@@ -124,24 +124,29 @@ async function auditTokens(tokens, designTokens) {
   )
 }
 
-// `{id: {mode: css}}` for every token that has modes, from a real parse.
-async function censusModes(doc) {
+async function census(doc, config) {
   const root = mkdtempSync(join(tmpdir(), "dd-token-modes-"))
   try {
     writeFileSync(join(root, "tokens.json"), JSON.stringify(doc))
-    const { ok, tokens } = await censusTokens(
-      { paths: { tokensFile: "tokens.json" } },
+    const result = await censusTokens(
+      { paths: { tokensFile: "tokens.json" }, ...config },
       { root },
     )
-    expect(ok).toBe(true)
-    return Object.fromEntries(
-      tokens
-        .filter(token => token.modeCssValues)
-        .map(token => [token.id, token.modeCssValues]),
-    )
+    expect(result.ok).toBe(true)
+    return result
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+}
+
+// `{id: {mode: css}}` for every token that has modes, from a real parse.
+async function censusModes(doc, config) {
+  const { tokens } = await census(doc, config)
+  return Object.fromEntries(
+    tokens
+      .filter(token => token.modeCssValues)
+      .map(token => [token.id, token.modeCssValues]),
+  )
 }
 
 const censusFigma = (payload, others = []) =>
@@ -220,6 +225,55 @@ describe("censusTokens — an alias resolves in its own mode (#255)", () => {
     })
     expect(modes["shadow.card"].dark).toMatch(/#000$/)
     expect(modes["shadow.card"].light).toMatch(/#fff$/)
+  })
+})
+
+describe("censusTokens — the opacity extension in a mode (#255)", () => {
+  const OPACITY = {
+    conventions: { opacityExtension: "acme.opacity", opacityScale: 100 },
+  }
+  const number = $value => ({ $type: "number", $value })
+  const withOpacity = (opacity, mode) => ({
+    ...moded("color", "{color.border.default}", mode),
+    $extensions: { mode, "acme.opacity": opacity },
+  })
+  const both = target => ({ dark: target, light: target })
+  const docWith = half => ({
+    color: {
+      ...COLOR_TOKENS.color,
+      scrim: withOpacity("{opacity.half}", both("{color.border.default}")),
+      overlay: moded("color", "{color.scrim}", both("{color.scrim}")),
+    },
+    opacity: { half },
+  })
+
+  it("an alias to a color with an opacity keeps it, in each mode", async () => {
+    const modes = await censusModes(docWith(number(50)), OPACITY)
+    const expected = { dark: "#00000080", light: "#ffffff80" }
+    expect(modes["color.scrim"]).toEqual(expected)
+    expect(modes["color.overlay"]).toEqual(expected)
+  })
+
+  it("reads the opacity token in each mode, else at its base value", async () => {
+    const half = moded("number", 50, { light: 80 })
+    const modes = await censusModes(docWith(half), OPACITY)
+    const expected = { dark: "#00000080", light: "#fffc" }
+    expect(modes["color.scrim"]).toEqual(expected)
+    expect(modes["color.overlay"]).toEqual(expected)
+  })
+
+  it("an opacity that cannot be read in one mode is reported for that mode", async () => {
+    const half = moded("number", 50, { light: 900 })
+    const { tokens, diagnostics } = await census(docWith(half), OPACITY)
+    const scrim = tokens.find(token => token.id === "color.scrim")
+    expect(scrim.modeCssValues).toEqual({ dark: "#00000080", light: "#fff" })
+    expect(diagnostics.map(d => [d.code, d.tokenId, d.message])).toEqual([
+      [
+        "opacity-extension-unresolved",
+        "color.scrim",
+        expect.stringMatching(/in mode "light" resolves to 900/),
+      ],
+    ])
   })
 })
 
@@ -307,6 +361,22 @@ describe("censusTokensFromRaw — an alias resolves in its own mode (#255)", () 
         light: { alias: "V:border" },
       })
     }
+  })
+
+  it("names the default mode, and falls back to a mode's id when its name is not text", () => {
+    const odd = {
+      ...THEME,
+      defaultModeId: "1:1",
+      modes: [{ modeId: "1:0", name: 1 }, THEME.modes[1]],
+    }
+    const focus = censusFigma(payloadOf([BORDER, FOCUS], [odd])).find(
+      token => token.name === "color/focus-ring",
+    )
+    expect(focus).toMatchObject({
+      value: "#FFFFFF",
+      defaultMode: "light",
+      values: { "1:0": "#000000", light: "#FFFFFF" },
+    })
   })
 
   it("an alias between variables whose collection was not gathered still keeps the mode", () => {

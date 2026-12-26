@@ -3130,6 +3130,12 @@ describe("runTokensCheck — modes a code token carries itself (#255)", () => {
     ])
   })
 
+  it("a mode the token spells twice is compared under both spellings", () => {
+    const code = { XS: "16px", xs: "4px", xl: "48px" }
+    const findings = check(gutter(code), variable({ xs: 16, xl: 48 }))
+    expect(findings.map(f => f.data.expected)).toEqual([["4px"]])
+  })
+
   it("a mode only one side has is reported, in both directions", () => {
     const findings = check(
       gutter({ xs: "16px", lg: "32px", xl: "48px" }),
@@ -3186,9 +3192,41 @@ describe("runTokensCheck — modes a code token carries itself (#255)", () => {
     ])
   })
 
-  it("a mode whose value the census could not render is a mode, not a missing one", () => {
+  it("a default mode is told apart from another mode holding the same value", () => {
+    const token = {
+      ...gutter({ md: "16px" }),
+      cssValue: "20px",
+    }
+    const entry = variable({ xs: 16, md: 16 }, "16")
+    const both = [
+      ["token-mismatch", undefined, undefined],
+      ["mode-missing", "xs", "code"],
+    ]
+    expect(summary(check(token, { ...entry, defaultMode: "XS" }))).toEqual(both)
+    // The token carries the default mode and agrees with it.
+    expect(summary(check(token, { ...entry, defaultMode: "md" }))).toEqual([
+      ["mode-missing", "xs", "code"],
+    ])
+    // A snapshot that does not name it keeps the finding.
+    expect(summary(check(token, entry))).toEqual(both)
+  })
+
+  it("a single mode the token also carries is compared as that mode", () => {
+    expect(
+      summary(
+        check(gutter({ xs: "4px", xl: "48px" }), variable({ xs: 16 }, "16")),
+      ),
+    ).toEqual([
+      ["token-mismatch", "xs", undefined],
+      ["mode-missing", "xl", "design"],
+    ])
+  })
+
+  it("a mode whose value the census could not render is not missing, nor compared with the base value", () => {
     const token = gutter({ xs: "16px" }, { modes: [".", "xl", "xs"] })
     expect(check(token, variable({ xs: 16, xl: 48 }))).toEqual([])
+    const none = gutter({}, { modes: [".", "xl", "xs"] })
+    expect(check(none, variable({ xs: 16, xl: 48 }))).toEqual([])
   })
 
   it("a token with no modes, or a snapshot with no values, compares as before", () => {

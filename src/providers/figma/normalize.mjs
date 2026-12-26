@@ -562,9 +562,13 @@ function resolveColorOpacityPair(pair, lookup, mode) {
   return rgbaToHex({ ...color, a: (color.a ?? 1) * alpha }) ?? null
 }
 
-// A collection's mode names by mode id.
+// A collection's mode names by mode id, a name that is not text left out.
 const modeNamesOf = collection =>
-  new Map(recordsOf(collection?.modes).map(mode => [mode.modeId, mode.name]))
+  new Map(
+    recordsOf(collection?.modes)
+      .filter(mode => typeof mode.name === "string")
+      .map(mode => [mode.modeId, mode.name]),
+  )
 
 /**
  * One variable's raw values as an alias reads them: `(mode) => raw`, the value
@@ -821,6 +825,7 @@ function censusVariables(payload, index) {
       value,
       resolvedType: variable.resolvedType,
       values,
+      defaultMode,
     }
     if (collection?.name) token.collection = collection.name
     if (aliasOf) token.aliasOf = aliasOf

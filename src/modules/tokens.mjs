@@ -192,7 +192,7 @@
  * so no shared name is needed to trust them: with none, every mode is still
  * reported as one-sided. The token's `$value` belongs to no named mode. It is
  * what the token holds in a mode it lacks, so it stands in for the variable's
- * default mode when that is a mode the token lacks, or its only one.
+ * default mode when that is a mode the token lacks.
  *
  * A per-mode `tokenMap` entry (issue #646) is the other way a variable gets
  * modes on the code side: `{"sm": "acme.layout.sm.gutter", "lg": […]}` names
@@ -1006,8 +1006,7 @@ function tokenModeName(id) {
 // with that mode's CSS value: `undefined` for one the census could not render,
 // which is still a mode the token has.
 function ownModes(token) {
-  const names = token.modes ?? Object.keys(token.modeCssValues || {})
-  return names
+  return (token.modes || [])
     .filter(name => name !== ".")
     .map(name => ({
       name,
@@ -1049,20 +1048,23 @@ function designModeValue(raw) {
  * only one side is a real gap worth reporting.
  *
  * Modes a token carries itself (issue #255) are read only when no id and no
- * `tokenMap` entry named one, and need no shared name. A variable with a
- * single mode is then an unmoded one: that mode is the token's base value,
- * whatever it is called, so only the token's modes are missing.
+ * `tokenMap` entry named one, and need no shared name. A variable whose single
+ * mode the token does not carry is then an unmoded one: that mode is the
+ * token's base value, whatever it is called, so only the token's modes are
+ * missing.
  *
- * `baseUncompared` is `true` when the variable's default mode is one the
- * token does not carry, so the token's base value is what it has to agree
- * with, and the folded comparison still has to run.
+ * `compareBase` says whether the folded comparison still has to run. For ids
+ * and `tokenMap` entries, when nothing was comparable per mode. For a token's
+ * own modes, when the variable's default mode is one the token does not carry,
+ * so its base value is what has to agree; never when it does carry it, since
+ * the base value then says nothing about that mode.
  *
  * @param {{values?: object}} entry a design token census entry
  * @param {Array<{id: string, cssValue?: string}>} matched the code tokens
  *   sharing the collapsed id the entry's identity resolved to
  * @param {{unit?: string, type?: string}} options the declared unit for the entry's name, and its token's `$type`
  * @returns {{compared: number, mismatches: object[], missingInDesign:
- *   object[], missingInCode: object[], baseUncompared: boolean}|null}
+ *   object[], missingInCode: object[], compareBase: boolean}|null}
  */
 function compareModes(entry, matched, { unit, type }) {
   const designModes = new Map()
@@ -1090,8 +1092,9 @@ function compareModes(entry, matched, { unit, type }) {
   if (own)
     for (const { name, token } of matched.flatMap(ownModes)) {
       const key = foldSegment(name)
-      if (!codeModes.has(key))
-        codeModes.set(key, { name, token, tokens: [token] })
+      const known = codeModes.get(key)
+      if (known) known.tokens.push(token)
+      else codeModes.set(key, { name, token, tokens: [token] })
     }
 
   const shared = [...codeModes.keys()]
@@ -1141,16 +1144,21 @@ function compareModes(entry, matched, { unit, type }) {
     shared.length === 0 && designModes.size === 1
       ? []
       : missing(designModes, codeModes)
-  const isDefault = ({ value }) => value === entry.value
+  // A snapshot that does not name its default mode shows it only by value.
+  const defaultModes =
+    typeof entry.defaultMode === "string"
+      ? [foldSegment(entry.defaultMode)]
+      : [...designModes.keys()].filter(
+          key => designModes.get(key).value === entry.value,
+        )
   return {
     compared,
     mismatches,
     missingInDesign: missing(codeModes, designModes),
     missingInCode,
-    baseUncompared:
-      own &&
-      missingInCode.some(isDefault) &&
-      !shared.some(key => isDefault(designModes.get(key))),
+    compareBase: own
+      ? shared.length === 0 || defaultModes.some(key => !codeModes.has(key))
+      : compared === 0,
   }
 }
 
@@ -2159,7 +2167,7 @@ export function runTokensCheck(
         })
         if (modes) {
           emitModeFindings(entry, modes, () => candidates[0])
-          if (modes.compared > 0 && !modes.baseUncompared) continue
+          if (modes.compared > 0 && !modes.compareBase) continue
         }
 
         const design = comparableForm(entry.value, {
@@ -2178,7 +2186,8 @@ export function runTokensCheck(
         // contradict, so the comparison falls through to value coverage
         // below, exactly as before Amendment 4, rather than manufacturing
         // an error out of a unit the engine cannot convert.
-        if (design !== null && forms.length > 0) {
+        const compareBase = modes === null || modes.compareBase
+        if (compareBase && design !== null && forms.length > 0) {
           if (forms.some(form => sameForm(form, design))) continue
           emitDisagreement("tokens/design-token-mismatch", {
             side: "design",

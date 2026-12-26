@@ -155,6 +155,7 @@ describe("censusTokensFromRaw — raw variable values", () => {
         value: "4",
         resolvedType: "FLOAT",
         values: { mX: 4 },
+        defaultMode: "mX",
       },
     ])
   })
