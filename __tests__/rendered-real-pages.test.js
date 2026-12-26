@@ -12,12 +12,13 @@ import {
   renderedProject,
   servePages,
 } from "./helpers/rendered-pages.mjs"
-import { FakeElement } from "./helpers/fake-dom.mjs"
 import {
-  makeTempRoot,
-  writeJsonUnder,
-  writeUnder,
-} from "./helpers/temp-dir.mjs"
+  cardContract,
+  cardOnPage,
+  makeCardProject,
+} from "./helpers/card-project.mjs"
+import { FakeElement } from "./helpers/fake-dom.mjs"
+import { writeJsonUnder, writeUnder } from "./helpers/temp-dir.mjs"
 
 const SNAPSHOT = ".agents/design-delta/snapshots/rendered-styles.json"
 
@@ -90,30 +91,9 @@ let root
 const { run, json, audit, observed, saved } = renderedProject(() => root)
 
 const token = id => ({ token: id })
-const contract = base => ({
-  schemaVersion: 1,
-  id: "card",
-  title: "Card",
-  sources: { code: { path: "components/card.tsx" } },
-  anatomy: { root: { type: "container", element: "div" } },
-  props: {},
-  styles: { root: { base: { color: token("ink"), ...base } } },
-})
-const rendered = (url, rest) => ({
-  baseUrl: served.url,
-  components: { card: { url, elements: { root: ".card" } } },
-  ...rest,
-})
+const declared = base => ({ color: token("ink"), ...base })
 const project = (url, base, rest) => {
-  root = makeTempRoot("dd-real-pages-", {
-    "design-delta.json": {
-      paths: { componentsDir: "components", contractsDir: "components" },
-      rendered: rendered(url, rest),
-    },
-    "components/card.tsx":
-      "export function Card() { return <div className='card' /> }\n",
-    "components/card.contract.json": contract(base),
-  })
+  root = makeCardProject(cardOnPage(served.url, url, rest), declared(base))
 }
 
 const PAPER = { background: token("paper") }
@@ -336,7 +316,12 @@ describe("judging a page read at two widths", () => {
   const judge = narrow =>
     renderedLines(
       runRenderedCheck(
-        [{ id: "card", contract: contract({ gap: token("near") }) }],
+        [
+          {
+            id: "card",
+            contract: cardContract(declared({ gap: token("near") })),
+          },
+        ],
         [
           {
             id: "card",
@@ -346,7 +331,7 @@ describe("judging a page read at two widths", () => {
             narrow,
           },
         ],
-        { rendered: rendered("/wide") },
+        { rendered: cardOnPage(served.url, "/wide") },
       ).findings,
     ).filter(line => line.includes("gap"))
 

@@ -5,9 +5,9 @@
  */
 
 import { probe } from "../src/sources/rendered/probe.mjs"
+import { cardOnPage, makeCardProject } from "./helpers/card-project.mjs"
 import { FakeElement } from "./helpers/fake-dom.mjs"
 import { renderedProject, servePages } from "./helpers/rendered-pages.mjs"
-import { makeTempRoot } from "./helpers/temp-dir.mjs"
 
 describe("the probe, on a stand-in for a heavy page", () => {
   afterEach(() => {
@@ -100,27 +100,8 @@ const { observed, saved } = renderedProject(() => root)
 
 describe("read in a real browser", () => {
   it("reads a component as wide as its container is on the page", async () => {
-    root = makeTempRoot("dd-speed-", {
-      "design-delta.json": {
-        paths: { componentsDir: "components", contractsDir: "components" },
-        rendered: {
-          baseUrl: served.url,
-          components: {
-            card: { url: "/container", elements: { root: ".card" } },
-          },
-        },
-      },
-      "components/card.tsx":
-        "export function Card() { return <div className='card' /> }\n",
-      "components/card.contract.json": {
-        schemaVersion: 1,
-        id: "card",
-        title: "Card",
-        sources: { code: { path: "components/card.tsx" } },
-        anatomy: { root: { type: "container", element: "div" } },
-        props: {},
-        styles: { root: { base: { color: { token: "near" } } } },
-      },
+    root = makeCardProject(cardOnPage(served.url, "/container"), {
+      color: { token: "near" },
     })
     expect(await observed()).toEqual([])
     expect(
