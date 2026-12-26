@@ -242,12 +242,21 @@ describe("read in a real browser, the cases a quick reading gets wrong", () => {
 })
 
 describe("a page that breaks in one state", () => {
-  // A driver whose probe answers in turn: at rest, then in dark mode.
-  const answers = (...list) => `
+  // A driver whose probe answers in turn, and whose developer protocol fails
+  // each call `fails` names: a method, or a forced pseudo-class ("none" when
+  // the element is let go).
+  const answers = (list, fails = []) => `
     const answers = ${JSON.stringify(list)}
+    const fails = ${JSON.stringify(fails)}
+    const send = async (method, params) => {
+      const call = method === "CSS.forcePseudoState"
+        ? params.forcedPseudoClasses[0] ?? "none" : method
+      if (fails.includes(call)) throw new Error(call + " failed")
+      return method === "DOM.getDocument" ? { root: { nodeId: 1 } } : { nodeId: 2 }
+    }
     module.exports = { chromium: { launch: async () => ({
       close: async () => {},
-      newContext: async () => ({ newPage: async () => ({
+      newContext: async () => ({ newCDPSession: async () => ({ send }), newPage: async () => ({
         goto: async () => null, waitForFunction: async () => {},
         close: async () => {}, emulateMedia: async () => {},
         evaluate: async script => script.includes("return probe(") ? answers.shift() : null,
@@ -265,14 +274,60 @@ describe("a page that breaks in one state", () => {
       styles: null,
       dark: { class: "dark" },
       files: {
-        "node_modules/playwright/index.js": answers(rest, {
-          error: "it went away",
-        }),
+        "node_modules/playwright/index.js": answers([
+          rest,
+          { error: "it went away" },
+        ]),
       },
     })
     expect(await observed()).toEqual([
       'unchecked: the rendered styles of "save" in dark mode were not checked: it went away',
     ])
+  })
+
+  const reachable = {
+    reach: { hover: ["root"], focus: ["root"], within: ["root"] },
+    variables: [],
+    used: [],
+    elements: [{ name: "root", styles: [] }],
+  }
+  const breaking = (list, fails, elements = BUTTON) =>
+    project("/bound", elements, {
+      styles: null,
+      dark: { class: "dark" },
+      files: { "node_modules/playwright/index.js": answers(list, fails) },
+    })
+
+  it("says which states could not be entered, and reads dark mode still", async () => {
+    breaking([reachable, reachable], ["DOM.querySelector"])
+    const unread = state =>
+      `unchecked: the rendered styles of "save"${state} were not checked: it could not be read: DOM.querySelector failed`
+    expect(await observed()).toEqual(
+      [
+        " on hover",
+        " on keyboard focus",
+        " on hover in dark mode",
+        " on keyboard focus in dark mode",
+      ]
+        .map(unread)
+        .sort(),
+    )
+    expect(states()).toEqual([
+      "hover",
+      "focus",
+      "dark",
+      "dark hover",
+      "dark focus",
+    ])
+  })
+
+  it("reads no dark mode while an element may still be held on focus", async () => {
+    breaking([reachable, reachable], ["hover", "none"], { root: ".button" })
+    expect(await observed()).toEqual([
+      'unchecked: the rendered styles of "save" in dark mode were not checked: it could not be read: none failed',
+      'unchecked: the rendered styles of "save" on hover were not checked: it could not be read: hover failed',
+    ])
+    expect(states()).toEqual(["hover", "focus", "dark"])
   })
 })
 

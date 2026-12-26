@@ -917,6 +917,21 @@ describe("the probe, on a stand-in for the page", () => {
     expect(again.used).toEqual([])
   })
 
+  it("reads again a style whose value stayed but that other custom properties move now", () => {
+    const selectors = { root: "button", icon: "icon" }
+    const { elements } = probe(selectors)
+    const of = property =>
+      elements[0].styles.find(style => style.property === property)
+    of("border-top-color").follows = ["--gap", "--ink"] // every one held
+    of("height").follows = ["--gone"] // one the page no longer gives
+    of("color").follows = [] // and one that moves it now
+    expect(probe(selectors, elements).elements[0].styles).toEqual([
+      { ...of("color"), follows: ["--ink"] },
+      { ...of("border-top-color"), follows: [] },
+      { ...of("height"), follows: [] },
+    ])
+  })
+
   it.each([
     [{ root: "[[" }, '"[[" (root) is not a valid CSS selector'],
     [{ root: "gone" }, 'no element matches "gone" (root) on the page'],
