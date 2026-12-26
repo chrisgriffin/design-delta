@@ -70,9 +70,16 @@ export function leftoverBindings(
   }).flatMap(path => {
     const file = toPosixRelative(root, path)
     if (!inScope(file)) return []
+    // One component connected once per variant is one leftover, not several.
+    const seen = new Set()
     return provider
       .connectedComponents(textOf(fs, path))
-      .filter(({ component }) => !expected.has(`${file}\n${component}`))
+      .filter(({ component, specifier }) => {
+        const key = `${component}\n${specifier}`
+        if (seen.has(key) || expected.has(`${file}\n${component}`)) return false
+        seen.add(key)
+        return true
+      })
       .flatMap(({ component, specifier, exportName }) => {
         const at = resolveImport(path, specifier)
         const isLeft = at

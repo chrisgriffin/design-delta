@@ -379,7 +379,8 @@ export function exportedNames(ts, sourceFile) {
       else if (ts.isVariableStatement(statement))
         for (const { name } of statement.declarationList.declarations)
           names.push(...boundNames(ts, name))
-      else names.push(statement.name.text)
+      // `export class {}` mid-edit parses with no name (or an empty one): no binding.
+      else if (statement.name?.text) names.push(statement.name.text)
     }
   }
   return names.length + from.length > 0 ? { names, from } : null

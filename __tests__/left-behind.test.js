@@ -264,7 +264,7 @@ figma.connect(${name}, "https://figma.com/design/a/B?node-id=1-2", {})
       "node_modules/@acme/icons/package.json": {},
       "ui/card.tsx": component("Card"),
       "ui/card.figma.tsx": connect("Card", "./card"),
-      "ui/gone.figma.tsx": connect("Gone", "./gone"),
+      "ui/gone.figma.tsx": `${connect("Gone", "./gone")}figma.connect(Gone, "https://figma.com/design/a/B?node-id=1-3", {})\n`,
       "ui/aliased.figma.tsx": connect("Aliased", "@/ui/aliased"),
       "ui/part.figma.tsx": connect("CardOld", "./card"),
       "ui/phone.native.tsx": component("Phone"),
@@ -311,11 +311,17 @@ figma.connect(${name}, "https://figma.com/design/a/B?node-id=1-2", {})
       ),
       "ui/d.figma.tsx": connect("Gone", "./open"),
       "ui/e.figma.tsx": connect("Gone", "./common"),
+      "ui/draft.tsx": "export class {}\nexport const Other = 1\n",
+      "ui/g.figma.tsx": connect("Draft", "./draft"),
       "ui/f.figma.tsx": connect("* as Kit", "./card")
         .replace("{ * as Kit }", "* as Kit")
         .replace("connect(* as Kit", "connect(Kit.Gone"),
     })
-    expect(await left()).toEqual(["ui/b.figma.tsx Gone", "ui/c.figma.tsx Card"])
+    expect(await left()).toEqual([
+      "ui/b.figma.tsx Gone",
+      "ui/c.figma.tsx Card",
+      "ui/g.figma.tsx Draft",
+    ])
   })
 
   it("reads only the staged binding files under --staged", async () => {
@@ -383,6 +389,12 @@ const hidden = 1
     ).toEqual({
       names: ["Root", "Item", "Solo", "default", "Box", "a", "c", "All"],
       from: ["./y"],
+    })
+    expect(
+      names("export class {}\nexport function () {}\nexport const A = 1"),
+    ).toEqual({
+      names: ["A"],
+      from: [],
     })
     expect(names("export default 1")).toEqual({ names: ["default"], from: [] })
     expect(names("export = thing")).toBeNull()
