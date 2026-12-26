@@ -82,9 +82,15 @@
  *     comma-selector parent, has no single "one" parent to name). An
  *     at-rule is transparent here too: a selector re-emitted through one
  *     keeps the parent it would have had without it, never itself.
- *   - SCSS `#{…}` interpolation inside a value is skipped as text, never
- *     read as a block. Interpolation in a HEADER (`.#{$name}`) is not
- *     resolved — the header keeps its literal text and matches nothing.
+ *   - `#{…}` interpolation (`@{…}` in Less) inside a value is skipped as
+ *     text, never read as a block. Interpolation in a HEADER (`.#{$name}`) is
+ *     not resolved — the header keeps its literal text and matches nothing.
+ *   - Nothing a preprocessor works out is worked out here (issue #161): a
+ *     value written with its own variable is `unresolved`, never a literal,
+ *     and a selector that takes a mixin or extends another is marked `mixes`,
+ *     since a property missing from it may come from there. A file in an
+ *     indented syntax has no braces to walk, so it is not read at all and is
+ *     marked `indented`. The rendered page answers for all of them (ADR-007).
  *
  * Determinism (the working-method gate, ADR-001): a file's selectors are
  * sorted by selector text; a selector's declarations are sorted by property
@@ -99,6 +105,7 @@ import {
   CUSTOM_PROPERTY_SOURCE,
   closingParen,
   hasLineComments,
+  isIndented,
   maskCss,
 } from "./css-tokenizer.mjs"
 
@@ -116,6 +123,13 @@ const LEADING_VAR_RE = new RegExp(
   String.raw`^var\(\s*(${CUSTOM_PROPERTY_SOURCE})`,
   "id",
 )
+// A stylesheet language's own variable or interpolation: `$ink`, `@ink`,
+// `#{$ink}`, `@{ink}`. Plain CSS writes neither sign outside a string.
+const OWN_VARIABLE_RE = /[$@]\{?[\w-]|#\{/
+// A statement that brings in declarations written elsewhere: `@include pad;`,
+// `@extend .a;`, `.pad();`, `&:extend(.a);`.
+const MIXES_RE = /^(@include\b|@extend\b|[.#]|&:extend\()/
+
 const EMBEDDED_VAR_RE = new RegExp(
   String.raw`(?<![A-Za-z0-9_\-])var\(\s*(${CUSTOM_PROPERTY_SOURCE})`,
   "gid",
@@ -144,6 +158,7 @@ const EMBEDDED_VAR_RE = new RegExp(
  * @param {string} value already trimmed, semicolon/`!important` stripped
  * @returns {{kind: "var", varName: string, raw: string}
  *   |{kind: "compound", varNames: string[], raw: string}
+ *   |{kind: "unresolved", raw: string}
  *   |{kind: "literal", value: string}}
  */
 export function classifyDeclarationValue(value) {
@@ -170,6 +185,8 @@ export function classifyDeclarationValue(value) {
       varNames: [...new Set(embedded)].sort(),
       raw: cleaned,
     }
+
+  if (OWN_VARIABLE_RE.test(masked)) return { kind: "unresolved", raw: cleaned }
 
   return { kind: "literal", value: cleaned }
 }
@@ -278,7 +295,11 @@ const SHORTHAND_RESETS = {
 // escape is found.
 function flushDeclaration(frame, text, masked) {
   if (text.trim() === "") return
-  if (text.trim().startsWith("@")) return // `@include x;`, `@import …;`
+  if (MIXES_RE.test(text.trim())) {
+    frame.mixes = true
+    return
+  }
+  if (text.trim().startsWith("@")) return // `@import …;`, `@ink: …;`
   const colonIndex = masked.indexOf(":")
   if (colonIndex === -1) return // stray text, not a declaration — ignore
   const name = text.slice(0, colonIndex).trim()
@@ -322,11 +343,11 @@ export function censusStylesheetText(rawText, { lineComments = true } = {}) {
     const ch = text[i]
 
     if (ch === "{") {
-      // SCSS `#{…}` interpolation is a value, not a block: `transform 1s
-      // #{$easing}` must not open a frame whose "header" is the half-read
+      // `#{…}` interpolation (`@{…}` in Less) is a value, not a block:
+      // `transform 1s #{$easing}` must not open a frame whose "header" is the half-read
       // declaration (issue #363 — measured: four phantom selectors under one
       // real component root). Skip to its closing brace and keep buffering.
-      if (text[i - 1] === "#") {
+      if (text[i - 1] === "#" || text[i - 1] === "@") {
         const close = text.indexOf("}", i)
         if (close === -1) break
         i = close
@@ -338,12 +359,13 @@ export function censusStylesheetText(rawText, { lineComments = true } = {}) {
       const enclosing = stack.length > 0 ? stack[stack.length - 1] : null
       const header = normalizeWhitespace(headerRaw)
       const atRule = /^@(-?[A-Za-z][\w-]*)/.exec(header)?.[1].toLowerCase()
-      // A `@keyframes` step (`from`, `50%`) and a CSS-modules `:export` key
-      // are not selectors: the whole body is skipped, nested blocks included.
+      // A `@keyframes` step (`from`, `50%`), a CSS-modules `:export` key and a
+      // Less mixin (`.pad() { … }`) are not selectors: the whole body is skipped, nested blocks included.
       if (
         enclosing?.skip ||
         atRule?.endsWith("keyframes") ||
-        header === ":export"
+        header === ":export" ||
+        /^[.#][\w-]+\s*\(/.test(header)
       ) {
         stack.push({ skip: true })
         continue
@@ -403,6 +425,7 @@ export function censusStylesheetText(rawText, { lineComments = true } = {}) {
             })
           }
           const entry = results.get(selector)
+          if (frame.mixes) entry.mixes = true
           for (const [property, decl] of frame.declarations) {
             // "Last wins" only among equals. A responsive re-opening
             // (`@include mq.sm { &.big { margin: var(--lg) } }`) after the
@@ -439,6 +462,7 @@ export function censusStylesheetText(rawText, { lineComments = true } = {}) {
     .map(entry => ({
       selector: entry.selector,
       parent: entry.parent,
+      ...(entry.mixes ? { mixes: true } : {}),
       declarations: [...entry.declarations.entries()]
         .map(([property, decl]) => ({ property, ...decl }))
         .sort((a, b) => compareStrings(a.property, b.property)),
@@ -500,12 +524,14 @@ export function censusStyleFile(filePath, { fs = defaultFs, label } = {}) {
 
   return {
     ok: true,
-    file: {
-      file,
-      selectors: censusStylesheetText(raw, {
-        lineComments: hasLineComments(filePath),
-      }),
-    },
+    file: isIndented(filePath)
+      ? { file, selectors: [], indented: true }
+      : {
+          file,
+          selectors: censusStylesheetText(raw, {
+            lineComments: hasLineComments(filePath),
+          }),
+        },
     diagnostics: [],
   }
 }

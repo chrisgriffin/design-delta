@@ -129,7 +129,7 @@ const RULE_OVERRIDES = {
     options: ["change-contract", "accept", "waive", "track"],
     recommended: "change-contract",
     reason:
-      "If the component has a stylesheet, name it in the contract and declare the styles it binds, and they are checked from then on. Accept it if the component is styled another way on purpose.",
+      "If the component has a stylesheet, name it in the contract and declare the styles it binds, and they are checked from then on. If a mixin or a variable sets them, name its page and run `design-delta observe`. Accept it if the component is styled another way on purpose.",
   },
   "styles/rendered-undeclared-value": {
     recommended: "fix-code",

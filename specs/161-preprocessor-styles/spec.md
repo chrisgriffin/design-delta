@@ -23,9 +23,9 @@ if it had: a variable as a hardcoded value, a mixin's styles as missing.
 
 ## Success criteria
 
-- [ ] 1. A variable is never reported as hardcoded, nor a mixin's style as missing.
-- [ ] 2. One finding per component names what was not checked; none when its page was read.
-- [ ] 3. An indented stylesheet gets that same one finding.
-- [ ] 4. A value typed in plainly is still reported.
-- [ ] 5. A token used only in a `.sass`, `.less` or `.styl` file counts as used.
-- [ ] 6. **Runnable:** `NODE_OPTIONS=--experimental-vm-modules npx jest __tests__/preprocessor-styles.test.js` exits 0. It exits 1 today; the work adds that file.
+- [x] 1. A variable is never reported as hardcoded, nor a mixin's style as missing.
+- [x] 2. One finding per component names what was not checked; none when its page was read.
+- [x] 3. An indented stylesheet gets that same one finding.
+- [x] 4. A value typed in plainly is still reported.
+- [x] 5. A token used only in a `.sass`, `.less` or `.styl` file counts as used.
+- [x] 6. **Runnable:** `NODE_OPTIONS=--experimental-vm-modules npx jest __tests__/preprocessor-styles.test.js` exits 0. It exits 1 today; the work adds that file.

@@ -593,16 +593,17 @@ A component with no stylesheet to name, such as one styled with utility
 classes, declares the same `styles`. How it is written decides what checks
 them:
 
-| Styled with                              | Read from                                                                                    |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------- |
-| CSS, or CSS Modules                      | the file `sources.code.styles` names, as text                                                |
-| SCSS                                     | the same file as text, with no mixin, function or `$variable` worked out; or the page        |
-| Tailwind or other utility classes        | the page, by [`observe`](./cli.md#observe--save-the-rendered-styles-of-each-configured-page) |
-| CSS-in-JS, Sass (indented), Less, Stylus | the page                                                                                     |
+| Styled with                        | Read from                                                                                    |
+| ---------------------------------- | -------------------------------------------------------------------------------------------- |
+| CSS, or CSS Modules                | the file `sources.code.styles` names, as text                                                |
+| SCSS, Less                         | the same file as text, with no mixin or variable worked out; or the page                     |
+| Tailwind or other utility classes  | the page, by [`observe`](./cli.md#observe--save-the-rendered-styles-of-each-configured-page) |
+| CSS-in-JS, Sass (indented), Stylus | the page                                                                                     |
 
 The page answers for anything a browser can draw, as long as its tokens reach
 it as CSS custom properties. With neither a stylesheet nor a page,
-`styles/styling-unread` says the styling was not checked.
+`styles/styling-unread` says the styling was not checked. It also names each
+declared style that a mixin or a variable sets, until the page is read.
 
 ## `sources`
 
