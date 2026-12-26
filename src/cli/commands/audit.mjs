@@ -1034,6 +1034,11 @@ export async function runAudit(cmdArgv, ctx) {
         finding => finding.ruleId === "styles/rendered-unchecked",
       )
       styledOnPage = new Set([...judged.keys()].filter(id => judged.get(id)))
+      // The page shows what the stylesheet's text could not.
+      styleFindings = styleFindings.filter(
+        ({ ruleId, entity }) =>
+          ruleId !== "styles/styling-unread" || !styledOnPage.has(entity),
+      )
       renderedCounts = {
         renderedComponents: judged.size,
         renderedBindings: [...judged.values()].reduce((sum, n) => sum + n, 0),

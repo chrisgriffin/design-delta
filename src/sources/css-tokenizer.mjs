@@ -254,10 +254,18 @@ export function closingParen(masked, open) {
   return -1
 }
 
+/** Every language a stylesheet is written in, by its file's extension. */
+export const STYLE_EXTENSIONS = [".css", ".scss", ".sass", ".less", ".styl"]
+
 /**
- * Whether a stylesheet at `path` has `//` line comments: SCSS does, plain
- * CSS does not.
+ * Whether a stylesheet at `path` has `//` line comments: plain CSS has none,
+ * and every language that compiles to it does.
  */
 export function hasLineComments(path) {
-  return /\.scss$/i.test(path)
+  return /\.(scss|sass|less|styl)$/i.test(path)
+}
+
+/** Whether a stylesheet at `path` nests by indentation, with no braces to read. */
+export function isIndented(path) {
+  return /\.(sass|styl)$/i.test(path)
 }

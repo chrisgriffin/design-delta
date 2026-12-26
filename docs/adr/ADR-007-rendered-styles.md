@@ -233,7 +233,9 @@ one behind an open menu, is not seen.
   components that import it, and no others. An import of types alone is not
   followed, nor is a package's.
 - A component with both a stylesheet and a page is checked by both. They answer
-  different questions and can both report.
+  different questions and can both report. What the stylesheet sets through a
+  mixin or a variable is the page's alone to answer: until it is read,
+  `styles/styling-unread` names those styles.
 
 ## Not covered yet
 
