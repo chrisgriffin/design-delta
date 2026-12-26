@@ -31,7 +31,7 @@ rather than decide. This guide is the reference that procedure points at.
 
 Before hand-authoring, run `design-delta scaffold <Component>` (or
 `design-delta scaffold --uncontracted` for every uncontracted component in
-one pass) — see [`docs/cli.md`'s `scaffold` section](./cli.md#scaffold--draft-a-contract-from-the-props-census-phase-6)
+one pass, which `design-delta init` also offers) — see [`docs/cli.md`'s `scaffold` section](./cli.md#scaffold--draft-a-contract-from-the-props-census-phase-6)
 for flags and exit codes. It drafts `id`, `title`, `sources.code.path`,
 `props`, `anatomy`, and `styles` from the code's own census, so the
 hand-authoring walkthrough below starts from a draft to review rather than an

@@ -13,7 +13,7 @@ npm install --save-dev design-delta
 npx design-delta init
 ```
 
-Needs Node 22 or newer. `init` finds your components, contracts and token file, asks you to confirm each one and writes `design-delta.json`. You don't need a design tool to start.
+Needs Node 22 or newer. `init` finds your components, contracts and token file, asks you to confirm each one and writes `design-delta.json`. Then it offers to draft a contract for each component from the code, and lists what it could not read. You don't need a design tool to start.
 
 ## A contract
 

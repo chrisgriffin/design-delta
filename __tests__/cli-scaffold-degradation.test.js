@@ -47,6 +47,7 @@ jest.unstable_mockModule("../src/modules/styles.mjs", () => ({
       : realStyles.locateVariantSelector(...args),
 }))
 
+const { runInit } = await import("../src/cli/commands/init.mjs")
 const { runScaffold } = await import("../src/cli/commands/scaffold.mjs")
 // Imported after the mocks: the helper loads `main.mjs`, which would load the
 // real modules first.
@@ -160,6 +161,20 @@ describe("design-delta scaffold — a skipped components census (#598)", () => {
         )
         expect(existsSync(contractPath(project, "button"))).toBe(false)
       })
+    })
+  })
+
+  it("`init --draft` says no component was read, and why", async () => {
+    await withSyntheticProject([button], async project => {
+      extractComponentsOverride = skippedCensus([TYPESCRIPT_DIAGNOSTIC])
+      const { code, stdout } = await runCommand(runInit, ["--yes", "--draft"], {
+        config: project.configPath,
+      })
+      expect(code).toBe(0)
+      expect(stdout).toContain(
+        `No component was read: ${TYPESCRIPT_DIAGNOSTIC.message}\n`,
+      )
+      expect(existsSync(contractPath(project, "button"))).toBe(false)
     })
   })
 })
