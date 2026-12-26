@@ -617,7 +617,7 @@ const titledComponent = (components, title) =>
  * @param {{title?: string, fileName?: string}} [options] `title` is the
  *   contract's PascalCase title when a contract names this file; `fileName`
  *   the file's path, whose basename breaks a tie when there is no title
- * @returns {{fn: object, propsTypeNode: object|null, declaredTypeNode: object|undefined, name: string|undefined, namedExport: boolean, wrapper: object|undefined, built: true|undefined, exportName: string|undefined}|null}
+ * @returns {{fn: object|null, propsTypeNode: object|null, declaredTypeNode: object|undefined, name: string|undefined, namedExport: boolean, wrapper: object|undefined, built: true|undefined, exportName: string|undefined}|null}
  *   `wrapper` is the call of an unknown wrapper around it; `built` says a call
  *   made it, so what it renders is not known, and `fn` is null when no function
  *   was given or found; `propsTypeNode` is then the type beside it, which can
