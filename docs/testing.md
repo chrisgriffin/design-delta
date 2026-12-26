@@ -119,7 +119,8 @@ fixtures hold only the shapes somebody thought of.
 
 - `scripts/public-systems/systems.json` pins each to one commit, so a number
   that moves moved because the engine did. The first run fetches only the
-  folders it reads, into the system's temp folder. Nothing in them is installed
+  folders it reads, into this repo's `tmp-public-systems/`, which git
+  ignores. Nothing in them is installed
   or executed.
 - What there was to read is counted without the engine
   (`count-exports.mjs`), and errs high.

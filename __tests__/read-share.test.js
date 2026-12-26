@@ -73,10 +73,18 @@ describe("countableExports", () => {
         "ui/date-picker.tsx",
       ),
     ).toEqual({
-      Cell: ["Cell", "Box"],
-      Tag: ["Tag", "Root"],
+      Cell: ["Cell", "DatePickerCell", "Box", "DatePickerBox"],
+      Tag: ["Tag", "Root", "DatePickerRoot"],
       default: ["default", "DatePicker"],
     })
+  })
+
+  it("knows a part by the name of a file that has more than one word", () => {
+    const [names] = countableExports(
+      "ui/tab-list.primitive.tsx",
+      "export function Item() {}",
+    ).values()
+    expect([...names]).toEqual(["Item", "TabListPrimitiveItem"])
   })
 
   it("counts a default export with no name, and one named default", () => {

@@ -34,8 +34,9 @@ const has = (statement, kind) =>
  * @param {string} text
  * @returns {Map<string, Set<string>>} each by its local name, a default
  *   export with no name as `default`, to every name it is known by: the local
- *   one, each it is exported as, and a nameless default's file name in
- *   PascalCase; one exported twice is listed once
+ *   one, each it is exported as, that name after the file's (`Root` in
+ *   `dialog.tsx` is `DialogRoot`), and for a nameless default the file's alone;
+ *   one exported twice is listed once
  */
 export function countableExports(fileName, text) {
   const source = ts.createSourceFile(
@@ -55,7 +56,7 @@ export function countableExports(fileName, text) {
   // `name` is what an importer sees, which is what makes it a component's.
   const add = (local, name = local) => {
     if (COMPONENT_NAME.test(name) && data.get(local) === false)
-      known(local, name)
+      known(local, name, `${fromFile(fileName)}${name}`)
   }
   const nameless = () => known("default", fromFile(fileName))
   const declares = statement =>
@@ -94,12 +95,12 @@ export function countableExports(fileName, text) {
   return found
 }
 
-// The title the engine gives a nameless default: `date-picker.tsx` → `DatePicker`.
+// A file's name as a title spells it: `date-picker.tsx` → `DatePicker`.
 function fromFile(fileName) {
   return fileName
     .slice(fileName.lastIndexOf("/") + 1)
     .replace(/\.tsx$/, "")
-    .split("-")
+    .split(/[-._]/)
     .filter(Boolean)
     .map(part => part[0].toUpperCase() + part.slice(1))
     .join("")

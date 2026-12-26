@@ -30,7 +30,6 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
@@ -250,6 +249,9 @@ if (isMain(import.meta.url)) {
   process.exitCode = await runPublicSystems(process.argv.slice(2), {
     systems: readJson(here("systems.json")),
     baselinePath: here("baseline.json"),
-    cacheDir: join(tmpdir(), "design-delta-public-systems"),
+    // Inside this repo, never the machine's shared temp folder: the engine
+    // loads `typescript` from any `node_modules` above the files it reads. Not
+    // under one either, where TypeScript reads a type by other rules.
+    cacheDir: here("../../tmp-public-systems"),
   })
 }
