@@ -6,6 +6,7 @@
 
 import { renderedProject, servePages } from "./helpers/rendered-pages.mjs"
 import { makeTempRoot } from "./helpers/temp-dir.mjs"
+import { draftStyleProperty } from "../src/spec/scaffold.mjs"
 import { censusStylesheetText } from "../src/sources/styles.mjs"
 
 const token = id => ({ token: id })
@@ -182,6 +183,15 @@ it.each(Object.keys(SOURCES))(
   },
   60000,
 )
+
+it("leaves such a value for a human when a contract is drafted", () => {
+  const slots = { _value: { kind: "unresolved", raw: "$ink" } }
+  const def = { key: "color", finestSlots: ["_value"] }
+  expect(draftStyleProperty(def, slots, () => [])).toMatchObject({
+    value: undefined,
+    todo: "color ($ink) is a variable of the stylesheet's own language — fill in by hand",
+  })
+})
 
 describe("the census of a stylesheet's text", () => {
   const declared = (text, options) =>
