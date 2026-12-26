@@ -330,7 +330,7 @@ v1's: `"<id>": "off" | severity | [severity, options]`) is the **only** severity
 mechanism — v1's `lint.severityOverrides`, `tokenHygiene.flagRawFills`, and the
 separate hygiene annotator are not ported. Path-level exceptions use one
 `exemptions` block (`{ "<ruleId>": ["<entity-or-glob>", …] }` with an optional
-reason), which also absorbs v1's `ignore.waived/trackedGaps/separateEfforts`;
+reason and an optional last day), which also absorbs v1's `ignore.waived/trackedGaps/separateEfforts`;
 exempted entities that no longer exist in the census are reported
 (`coverage/stale-exemption`) per the v1 lesson that ignore entries are claims.
 

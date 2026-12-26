@@ -208,6 +208,7 @@ import {
   runRenderedCheck,
 } from "../../modules/rendered.mjs"
 import { readObservations, variablesOnPages } from "../rendered-pages.mjs"
+import { todayFor } from "../today.mjs"
 import {
   RULES as styleRules,
   registry as styleRegistry,
@@ -1192,6 +1193,7 @@ export async function runAudit(cmdArgv, ctx) {
     ].filter(finding => !stagedSkipped.has(finding.ruleId)),
     resolvedConfig.exemptions,
     {
+      today: todayFor(config),
       // `"off"` for a `--staged`-skipped rule is how
       // `coverage/stale-exemption` is suppressed — `applyExemptions` still
       // applies every waiver, it just does not report what matched nothing

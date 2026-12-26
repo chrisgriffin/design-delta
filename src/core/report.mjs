@@ -86,7 +86,10 @@ export function renderDecisionsHuman(decided) {
     for (const { entity, ruleId, decision } of group) {
       const reason = decision.reason ? ` — ${decision.reason}` : ""
       const issue = decision.issue ? ` (${decision.issue})` : ""
-      lines.push(`    ${entity.padEnd(width)}  ${ruleId}${reason}${issue}`)
+      const until = decision.expires ? ` until ${decision.expires}` : ""
+      lines.push(
+        `    ${entity.padEnd(width)}  ${ruleId}${until}${reason}${issue}`,
+      )
     }
   }
   return lines.join("\n")
