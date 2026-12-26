@@ -24,7 +24,12 @@
  *   - a wrapper this package has never heard of, `factory(fn)` or
  *     `observer(Chip)`: a call is one when it is given a function that renders
  *     markup, or a component declared in the file. What it adds to the props
- *     is unknown, so the entry carries the call as `wrapper`.
+ *     is unknown, so the entry carries the call as `wrapper`;
+ *   - a call given no function at all, `styled("div")`, `withPart(Base.Item)`
+ *     or a call to a function of the same file that returns a component. The
+ *     first two only when the file names the props type, which is all that
+ *     tells them from `createStore("cart")`. Nothing here says what such a
+ *     component renders, so its entry is marked `built`.
  *
  * A name that starts lowercase (`useThing`, `formatLabel`) is never a
  * component: React renders a lowercase tag as a DOM element, so such a
@@ -208,12 +213,24 @@ function withDeclaredType(ts, resolved, typeNode) {
   }
 }
 
-// Every top-level function or variable declaration, by its local name.
-function localDeclarations(ts, sourceFile) {
+// Every function, variable or type a file or a block declares at its own top
+// level, by its local name. A type goes under `type <Name>`, since a type and
+// a value may share a name, and is kept as the identifier that names it.
+function localDeclarations(ts, { statements }) {
   const declarations = new Map()
-  for (const statement of sourceFile.statements) {
+  const addType = name => declarations.set(typeKey(name.text), name)
+  for (const statement of statements) {
     if (ts.isFunctionDeclaration(statement) && statement.name && statement.body)
       declarations.set(statement.name.text, statement)
+    if (
+      ts.isInterfaceDeclaration(statement) ||
+      ts.isTypeAliasDeclaration(statement)
+    )
+      addType(statement.name)
+    if (ts.isImportDeclaration(statement))
+      for (const { name } of statement.importClause?.namedBindings?.elements ??
+        [])
+        addType(name)
     if (ts.isVariableStatement(statement))
       for (const declaration of statement.declarationList.declarations)
         if (ts.isIdentifier(declaration.name))
@@ -221,6 +238,8 @@ function localDeclarations(ts, sourceFile) {
   }
   return declarations
 }
+
+const typeKey = name => `type ${name}`
 
 function resolveDeclaration(ts, declaration, declarations, seen) {
   if (!declaration || seen.has(declaration)) return null
@@ -235,12 +254,9 @@ function resolveDeclaration(ts, declaration, declarations, seen) {
   }
   // Every other declaration reaching here is a variable declaration with an
   // identifier name: `localDeclarations` and `collectExports` keep no other.
-  const resolved = resolveExpression(
-    ts,
-    declaration.initializer,
-    declarations,
-    seen,
-  )
+  const resolved =
+    resolveExpression(ts, declaration.initializer, declarations, seen) ??
+    resolveBuilt(ts, declaration, declarations, seen)
   if (!resolved) return null
   return {
     ...withDeclaredType(ts, resolved, declaration.type),
@@ -284,7 +300,87 @@ function resolveUnknownWrapper(ts, expr, declarations, seen) {
   if (!ts.isCallExpression(expr)) return null
   for (const argument of expr.arguments) {
     const inner = resolveExpression(ts, argument, declarations, seen)
-    if (inner && rendersMarkup(ts, inner.fn)) return { ...inner, wrapper: expr }
+    if (inner && (inner.built || rendersMarkup(ts, inner.fn)))
+      return { ...inner, wrapper: expr }
+  }
+  return null
+}
+
+const TAG_NAME = /^[a-z][a-z0-9-]*$/
+
+// A call that makes a context, `createSafeContext("dialog")`: the string is
+// its name, not a tag. `withContext("div")` takes a component's place in one.
+const MAKES_A_CONTEXT = /^(?!with[A-Z]).*Context$/
+
+// `"div"`, `Chip` or `Primitive.Root`: what a library's call makes a component
+// from when it is given no function.
+function isTagOrComponent(ts, node) {
+  if (!node) return false
+  if (ts.isStringLiteral(node)) return TAG_NAME.test(node.text)
+  const name = ts.isPropertyAccessExpression(node) ? node.name : node
+  return ts.isIdentifier(name) && isPascalCase(name.text)
+}
+
+const isContextType = (ts, typeNode) =>
+  typeNode &&
+  ts.isTypeReferenceNode(typeNode) &&
+  lastName(ts, typeNode.typeName) === "Context"
+
+// Whether a type is a props type by its name, or is written around one:
+// `ChipProps`, `FC<ChipProps>`.
+function namesProps(ts, typeNode) {
+  if (!typeNode || !ts.isTypeReferenceNode(typeNode)) return false
+  return (
+    lastName(ts, typeNode.typeName).endsWith("Props") ||
+    Boolean(typeNode.typeArguments?.some(argument => namesProps(ts, argument)))
+  )
+}
+
+// `const Card = styled("div")`, `const Next = makeEdge({…})`: a component its
+// file never writes out as a function. The type beside it is the only record
+// of its props, so it comes before one read inside the function that made it.
+function resolveBuilt(ts, declaration, declarations, seen) {
+  const { name, initializer, type } = declaration
+  const call = stripExpression(ts, initializer)
+  if (!call || !ts.isCallExpression(call)) return null
+  if (!isPascalCase(name.text)) return null
+  const callee = call.expression.name ?? call.expression
+  const declaredTypeNode = castType(ts, initializer) ?? type
+  if (MAKES_A_CONTEXT.test(callee.text) || isContextType(ts, declaredTypeNode))
+    return null
+
+  const given = call.typeArguments?.filter(node => namesProps(ts, node)) ?? []
+  const propsTypeNode =
+    given.length === 1
+      ? given[0]
+      : declarations.get(typeKey(`${name.text}Props`))
+  const returned = returnedComponent(ts, call.expression, declarations, seen)
+  const built = { built: true, wrapper: call, localName: name.text }
+  if (returned)
+    return {
+      ...returned,
+      ...built,
+      propsTypeNode: propsTypeNode ?? returned.propsTypeNode,
+    }
+  if (!isTagOrComponent(ts, call.arguments[0])) return null
+  if (!propsTypeNode && !namesProps(ts, declaredTypeNode)) return null
+  return { ...built, fn: null, propsTypeNode, declaredTypeNode }
+}
+
+// The component a function of this file returns, or null.
+function returnedComponent(ts, callee, declarations, seen) {
+  const declared = ts.isIdentifier(callee) && declarations.get(callee.text)
+  if (!declared) return null
+  const maker = declared.initializer
+    ? stripExpression(ts, declared.initializer)
+    : declared
+  if (!ts.isFunctionLike(maker)) return null
+  const inside = ts.isBlock(maker.body)
+    ? new Map([...declarations, ...localDeclarations(ts, maker.body)])
+    : declarations
+  for (const expression of returnedExpressions(ts, maker)) {
+    const found = resolveExpression(ts, expression, inside, seen)
+    if (found && (found.built || rendersMarkup(ts, found.fn))) return found
   }
   return null
 }
@@ -442,7 +538,9 @@ function findExportedComponents(ts, sourceFile) {
     // rules it out.
     if (
       !isPascalCase(name ?? "Anonymous") &&
-      (!entry.isDefault || HOOK_NAME.test(name) || isFactory(ts, resolved.fn))
+      (!entry.isDefault ||
+        HOOK_NAME.test(name) ||
+        (resolved.fn && isFactory(ts, resolved.fn)))
     )
       continue
     const viaExport = {
@@ -450,6 +548,7 @@ function findExportedComponents(ts, sourceFile) {
       declaredTypeNode: resolved.declaredTypeNode,
       localName: resolved.localName,
       wrapper: resolved.wrapper,
+      built: resolved.built,
     }
     // What an unknown wrapper returns is a component of its own, not another
     // name for the one it was given.
@@ -518,9 +617,12 @@ const titledComponent = (components, title) =>
  * @param {{title?: string, fileName?: string}} [options] `title` is the
  *   contract's PascalCase title when a contract names this file; `fileName`
  *   the file's path, whose basename breaks a tie when there is no title
- * @returns {{fn: object, propsTypeNode: object|null, declaredTypeNode: object|undefined, name: string|undefined, namedExport: boolean, wrapper: object|undefined, exportName: string|undefined}|null}
- *   `wrapper` is the call of an unknown wrapper around it; `exportName` the
- *   name it is imported by, when a namespace file's component goes by another
+ * @returns {{fn: object, propsTypeNode: object|null, declaredTypeNode: object|undefined, name: string|undefined, namedExport: boolean, wrapper: object|undefined, built: true|undefined, exportName: string|undefined}|null}
+ *   `wrapper` is the call of an unknown wrapper around it; `built` says a call
+ *   made it, so what it renders is not known, and `fn` is null when no function
+ *   was given or found; `propsTypeNode` is then the type beside it, which can
+ *   be the identifier that names it; `exportName` is the name it is imported
+ *   by, when a namespace file's component goes by another
  */
 export function findComponent(ts, sourceFile, { title, fileName } = {}) {
   const candidates = findExportedComponents(ts, sourceFile)
@@ -543,6 +645,7 @@ export function findComponent(ts, sourceFile, { title, fileName } = {}) {
       name: exportName === "default" ? (via.name ?? via.localName) : exportName,
       namedExport: imported !== "default",
       wrapper: via.wrapper,
+      built: via.built,
       exportName: imported === "default" ? undefined : via.exportName,
     }
   }

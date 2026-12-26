@@ -314,7 +314,7 @@ function findComponentPropsParam(ts, sourceFile, { title }) {
   if (!found) return { param: null, componentConfirmed: false, shape: null }
 
   const { fn, propsTypeNode, name, namedExport, wrapper, exportName } = found
-  const { declaredTypeNode } = found
+  const { declaredTypeNode, built } = found
   const answer = {
     componentConfirmed: true,
     declaredTypeNode,
@@ -323,6 +323,13 @@ function findComponentPropsParam(ts, sourceFile, { title }) {
     wrapper,
     exportName,
   }
+
+  // Made by a call that was given no function: the type is all there is.
+  if (!fn)
+    return {
+      ...answer,
+      param: { paramTypeNode: propsTypeNode, bindingPattern: null },
+    }
 
   const param = fn.parameters?.[0]
   // No parameter at all. This is a COMPLETE answer about the component's
@@ -333,8 +340,11 @@ function findComponentPropsParam(ts, sourceFile, { title }) {
   // `FC<P>` annotation is the fallback, since such a parameter is usually
   // bare. A parameter carrying no type anywhere accepts props that are never
   // declared (issue #153) — NOT the propless case above, and it must not
-  // report zero props.
-  const paramTypeNode = param.type || propsTypeNode
+  // report zero props. A component that a call built is the other way round:
+  // the type beside it is its own, the function's may be any component's.
+  const paramTypeNode = built
+    ? propsTypeNode || param.type
+    : param.type || propsTypeNode
   if (!paramTypeNode && !wrapper && !declaredTypeNode)
     return { ...answer, param: null, shape: "untyped" }
 
@@ -734,6 +744,11 @@ function declaredProps(ts, checker, typeNode) {
 // `typeNode` is always present: a parameter's or alias's type, a union or
 // intersection member, or a helper's first type argument its arity check kept.
 function collectPropsFromTypeNode(ts, checker, typeNode, propsMap, walk) {
+  // A type known by its name alone (`find.mjs`), declared or imported here.
+  if (ts.isIdentifier(typeNode)) {
+    collectPropsFromReference(ts, checker, typeNode, undefined, propsMap, walk)
+    return
+  }
   if (ts.isParenthesizedTypeNode(typeNode)) {
     collectPropsFromTypeNode(ts, checker, typeNode.type, propsMap, walk)
     return
@@ -1169,7 +1184,10 @@ function readComponent({ ts, file, program, sourceFile }, title) {
   if (target.paramTypeNode)
     collectPropsFromTypeNode(ts, checker, target.paramTypeNode, propsMap, walk)
   else {
-    const type = wrapper && wrappedPropsType(ts, checker, wrapper, target.node)
+    const type =
+      wrapper &&
+      target.node &&
+      wrappedPropsType(ts, checker, wrapper, target.node)
     if (type) collectPropsFromType(ts, checker, type, propsMap, walk)
     else
       propsMap =
