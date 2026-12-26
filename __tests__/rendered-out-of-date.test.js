@@ -4,9 +4,11 @@
  * tokens, change, `audit` and `verify` say so and score nothing from it.
  */
 
-import { readFileSync, rmSync } from "node:fs"
+import * as nodeFs from "node:fs"
+import { readFileSync, rmSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
 
+import { sharedStyleHashes, sourceHash } from "../src/cli/rendered-pages.mjs"
 import { runMain } from "./helpers/cli-capture.mjs"
 import {
   makeTempRoot,
@@ -192,5 +194,92 @@ describe("a page saved before its styles changed", () => {
           "an earlier version saved it without the project's stylesheets, so an edit to one is not noticed — run `design-delta observe`",
       },
     ])
+  })
+})
+
+describe("a file the hashes cannot read", () => {
+  // The real filesystem, except that `file` throws as an unreadable one does.
+  const failing = file => ({
+    ...nodeFs,
+    readFileSync: (path, ...rest) => {
+      if (path === join(root, file)) throw new Error("EACCES: denied")
+      return nodeFs.readFileSync(path, ...rest)
+    },
+  })
+  const config = () =>
+    JSON.parse(readFileSync(join(root, "design-delta.json"), "utf8"))
+
+  it.each([
+    ["a shared stylesheet", "styles/theme.css", "paths.styleRoots", {}],
+    [
+      "one in the components folder",
+      "ui/shared.css",
+      "paths.componentsDir",
+      { files: { "ui/shared.css": "a {}" } },
+    ],
+    [
+      "a tokens file",
+      "tokens.json",
+      "paths.tokensFile",
+      { paths: { tokensFile: "tokens.json" }, files: { "tokens.json": {} } },
+    ],
+  ])("is left out and reported, for %s", async (_, file, key, setup) => {
+    await project(setup)
+    const diagnostics = []
+    const hashes = sharedStyleHashes(config(), {
+      root,
+      contracts: [],
+      diagnostics,
+      fs: failing(file),
+    })
+    expect(Object.keys(hashes)).not.toContain(file)
+    expect(diagnostics).toEqual([
+      {
+        code: "read-error",
+        file,
+        key,
+        message: `could not read ${file} (under ${key}): EACCES: denied`,
+      },
+    ])
+  })
+
+  it("hashes a component's unreadable own file as a missing one", async () => {
+    await project()
+    const card = { sources: { code: { path: "ui/card.tsx" } } }
+    expect(sourceHash(root, card, failing("ui/card.tsx"))).toBe(
+      sourceHash(root, { sources: { code: { path: "ui/none.tsx" } } }),
+    )
+  })
+
+  it("names a dangling link among the stylesheets, and observe still runs", async () => {
+    await project()
+    symlinkSync(join(root, "gone"), join(root, "styles/lost.css"))
+    const result = await run("audit", "--styles", "--json")
+    expect(result.code).not.toBe(2)
+    const { diagnostics } = JSON.parse(result.stdout)
+    expect(diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "path-unreadable",
+          file: "styles/lost.css",
+        }),
+      ]),
+    )
+    expect((await run("observe")).code).toBe(0)
+  })
+})
+
+describe("verify with a page saved before its styles changed", () => {
+  it("passes by default and fails under --fail-on review", async () => {
+    await project()
+    writeUnder(root, "styles/theme.css", ":root { --primary: green }")
+    expect((await json("verify")).ok).toBe(true)
+    const review = await json("verify", "--fail-on", "review")
+    expect(review.ok).toBe(false)
+    expect(review.findings.gating).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ ruleId: "styles/rendered-unchecked" }),
+      ]),
+    )
   })
 })

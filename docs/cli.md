@@ -401,7 +401,9 @@ has a `rendered` block and `rendered-styles.json` is missing, invalid, or says
 a page could not be read; not under `--staged`). `--allow-skipped` reports those
 as `SKIP` lines instead and lets the run pass on its findings. A saved page
 older than the code or the styles it shows is named on an `OLD` line and left
-out of the score; it fails nothing by itself. Every other
+out of the score; each component on it gets a `review`-severity
+`styles/rendered-unchecked` finding, so it fails the run only under
+`--fail-on review`. Every other
 diagnostic (a missing tokens file, a stylesheet that would not parse) is
 reported and does not fail the run.
 

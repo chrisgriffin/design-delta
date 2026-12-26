@@ -248,7 +248,8 @@ export async function runVerify(cmdArgv, ctx) {
     opts.staged,
   )
   // An edit since the last `observe` is expected between two runs of it, so it
-  // is said and left out of the score, and fails nothing by itself.
+  // is said and left out of the score; only its `review` rendered-unchecked
+  // findings can fail the run, under `--fail-on review`.
   const outOfDate = audit.skipped?.renderedOutOfDate ?? null
   const uncheckedGates = unchecked.length > 0 && !opts.allowSkipped
   const failed =

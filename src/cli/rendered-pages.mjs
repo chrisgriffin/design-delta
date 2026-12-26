@@ -4,7 +4,7 @@
  * both agree on which components are named and when a saved one is out of date.
  */
 
-import * as fs from "node:fs"
+import * as nodeFs from "node:fs"
 import { join, resolve } from "node:path"
 
 import { resolvePaths } from "../core/config.mjs"
@@ -49,16 +49,21 @@ export function renderedTargets(config, contracts) {
 export const missingContract = ({ id, contract }) =>
   contract ? undefined : `no valid contract has the id "${id}"`
 
+// A file's text, or null when it is missing or cannot be read: the census
+// that reads it for the audit reports why.
+const textOf = (fs, file) => {
+  try {
+    return fs.readFileSync(file, "utf8")
+  } catch {
+    return null
+  }
+}
+
 /** The component's own files, hashed: its code and its named stylesheet. */
-export function sourceHash(root, contract) {
+export function sourceHash(root, contract, fs = nodeFs) {
   const { path, styles } = contract.sources?.code ?? {}
   return hashJson(
-    [path, styles].map(file => {
-      const absolute = file && join(root, file)
-      return absolute && fs.existsSync(absolute)
-        ? fs.readFileSync(absolute, "utf8")
-        : null
-    }),
+    [path, styles].map(file => (file ? textOf(fs, join(root, file)) : null)),
   )
 }
 
@@ -67,10 +72,16 @@ export function sourceHash(root, contract) {
  * stylesheet under `paths.componentsDir` and `paths.styleRoots`, and the
  * tokens. A stylesheet that one contract names as its own is left to that
  * component's `sourceHash`, so editing it leaves the other pages standing.
+ * A folder or a file that cannot be read is left out and reported in
+ * `diagnostics`, worded as the style census words it so `audit` says it once.
+ * `fs` is injectable, as `collectFilesSorted`'s is.
  *
  * @returns {Record<string, string>}
  */
-export function sharedStyleHashes(config, { root, contracts }) {
+export function sharedStyleHashes(
+  config,
+  { root, contracts, diagnostics = [], fs = nodeFs },
+) {
   const { componentsDir, styleRoots, tokensFile, ignore } = resolvePaths(config)
   const named = contracts
     .map(({ contract }) => contract.sources?.code?.styles)
@@ -79,26 +90,47 @@ export function sharedStyleHashes(config, { root, contracts }) {
   const isOwn = file => named.filter(name => name === file).length === 1
 
   const tokens = tokensFile && resolve(root, tokensFile)
-  const under = (dir, suffixes) =>
-    collectFilesSorted(resolve(root, dir), suffixes, fs, { root, ignore })
+  const under = (dir, suffixes, key) =>
+    collectFilesSorted(resolve(root, dir), suffixes, fs, {
+      root,
+      ignore,
+      key,
+      diagnostics,
+    })
   const files = [
-    ...[componentsDir, ...styleRoots]
-      .filter(Boolean)
-      .flatMap(dir => under(dir, STYLESHEETS))
-      .filter(file => !isOwn(file)),
+    ...[
+      [componentsDir, "paths.componentsDir"],
+      ...styleRoots.map(dir => [dir, "paths.styleRoots"]),
+    ]
+      .filter(([dir]) => Boolean(dir))
+      .flatMap(([dir, key]) =>
+        under(dir, STYLESHEETS, key)
+          .filter(file => !isOwn(file))
+          .map(file => [file, key]),
+      ),
     ...(!tokens || !fs.existsSync(tokens)
       ? []
       : fs.statSync(tokens).isDirectory()
-        ? under(tokens, [".json"])
-        : [tokens]),
+        ? under(tokens, [".json"], "paths.tokensFile")
+        : [tokens]
+    ).map(file => [file, "paths.tokensFile"]),
   ]
+  const read = ([file, key]) => {
+    const label = toPosixRelative(root, file)
+    try {
+      return [[label, hashJson(fs.readFileSync(file, "utf8"))]]
+    } catch (err) {
+      diagnostics.push({
+        code: "read-error",
+        file: label,
+        key,
+        message: `could not read ${label} (under ${key}): ${err.message}`,
+      })
+      return []
+    }
+  }
   return Object.fromEntries(
-    files
-      .map(file => [
-        toPosixRelative(root, file),
-        hashJson(fs.readFileSync(file, "utf8")),
-      ])
-      .sort(([a], [b]) => compareStrings(a, b)),
+    files.flatMap(read).sort(([a], [b]) => compareStrings(a, b)),
   )
 }
 
@@ -163,9 +195,13 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
 
   const saved = new Map(snapshot.components.map(entry => [entry.id, entry]))
   const { stylesheets } = snapshot
+  const unreadable = []
   const restyled =
     stylesheets &&
-    changedStyles(stylesheets, sharedStyleHashes(config, { root, contracts }))
+    changedStyles(
+      stylesheets,
+      sharedStyleHashes(config, { root, contracts, diagnostics: unreadable }),
+    )
   // Why a saved entry no longer describes the component, or undefined.
   const staleReason = ({ url, selectors, contract }, entry) => {
     if (hashJson([entry.url, entry.selectors]) !== hashJson([url, selectors]))
@@ -198,7 +234,7 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
     skipped: unread.length > 0 ? unread.join("; ") : null,
     outOfDate: stale.length > 0 ? outOfDateLine(stale) : null,
     diagnostics: stylesheets
-      ? []
+      ? unreadable
       : [
           {
             code: "rendered-snapshot-no-stylesheets",

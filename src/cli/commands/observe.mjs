@@ -80,7 +80,14 @@ export async function runObserve(cmdArgv, ctx) {
   })
 
   // Before the pages open, so an edit made while they are read is noticed.
-  const stylesheets = sharedStyleHashes(config, { root, contracts })
+  const unreadable = []
+  const stylesheets = sharedStyleHashes(config, {
+    root,
+    contracts,
+    diagnostics: unreadable,
+  })
+  for (const { message } of unreadable)
+    io.stderr.write(`design-delta observe: ${message}\n`)
   const pages = targets.filter(target => !target.reason)
   bus?.start?.("observe", `opening ${pages.length} page(s)`)
   const { skipped, results } = await observePages(
