@@ -4,6 +4,20 @@ design-delta was cut from its earlier, privately developed source at 0.26.0.
 Entries start with the first release from this repo; `release-pr.yml` writes
 each one from the Conventional Commits since the previous tag.
 
+## [0.34.0](https://github.com/chrisgriffin/design-delta/compare/v0.33.0...v0.34.0) (2026-12-26)
+
+### Features
+
+* **figma:** read a native EASING variable as the cubic bezier it holds ([#278](https://github.com/chrisgriffin/design-delta/issues/278)) ([e4fd75e](https://github.com/chrisgriffin/design-delta/commit/e4fd75e2e29097abe4932d1c2153dc5a966866b3))
+
+### Bug Fixes
+
+* **tokens:** compare a cubic-bezier at four places on both sides; count an easing skip by its default mode ([#278](https://github.com/chrisgriffin/design-delta/issues/278)) ([9f7cdbf](https://github.com/chrisgriffin/design-delta/commit/9f7cdbfc6092845c82be6ffb7ed9b2c3de62f0d5))
+
+### Code Refactoring
+
+* **figma:** one easingOf for an easing's value or its reason ([#278](https://github.com/chrisgriffin/design-delta/issues/278)) ([c9b13c2](https://github.com/chrisgriffin/design-delta/commit/c9b13c2ab3397641c1f8e695b0c8f751758aa839))
+
 ## [0.33.0](https://github.com/chrisgriffin/design-delta/compare/v0.32.1...v0.33.0) (2026-12-26)
 
 ### Features

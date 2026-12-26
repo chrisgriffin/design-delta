@@ -9,6 +9,8 @@
  * spike used the same tool) — not guessed at.
  */
 
+import { writeFileSync } from "node:fs"
+
 import {
   censusComponentsFromRaw,
   censusTokensFromRaw,
@@ -22,6 +24,7 @@ import {
   validateDesignTokens,
 } from "../src/providers/figma/normalize.mjs"
 import { hashJson } from "../src/core/state.mjs"
+import { runMain, withSyntheticProject } from "./helpers/cli-capture.mjs"
 
 describe("normalizeNodeId", () => {
   it("passes a colon-separated nodeId through unchanged", () => {
@@ -1148,5 +1151,241 @@ describe("censusTokensFromRaw — a color alias with a bound opacity (#517)", ()
     expect(tokens.find(token => token.name === "bg/scrim/default").value).toBe(
       "#FF000080",
     )
+  })
+})
+
+// Issue #278 — Figma's native EASING type. A cubic bezier is stored in the
+// spelling the code side renders a `cubicBezier` token in; any other easing
+// has no such spelling and is named, with its type, rather than counted.
+describe("censusTokensFromRaw — a native easing variable (#278)", () => {
+  const COLLECTIONS = [
+    {
+      id: "C:1",
+      name: "motion",
+      defaultModeId: "1:0",
+      modes: [
+        { modeId: "1:0", name: "Value" },
+        { modeId: "1:1", name: "Reduced" },
+      ],
+    },
+  ]
+  const bezier = (x1, y1, x2, y2) => ({
+    type: "CUSTOM_CUBIC_BEZIER",
+    easingFunctionCubicBezier: { x1, y1, x2, y2 },
+  })
+  const easing = (id, name, valuesByMode) => ({
+    id,
+    name,
+    resolvedType: "EASING",
+    variableCollectionId: "C:1",
+    valuesByMode,
+  })
+  const census = variables =>
+    censusTokensFromRaw(
+      { data: { variableCollections: COLLECTIONS, variables } },
+      { tool: "figma_get_variables" },
+    )
+
+  it("a native easing variable holding a cubic bezier is stored as cubic-bezier(), rounded, in every mode", () => {
+    const { tokens, skipped, unresolved } = census([
+      easing("VariableID:1:1", "easing/out", {
+        "1:0": bezier(0.21500000357627869, 0.61, 0.355, 1),
+        "1:1": bezier(0, 0, 1, 1),
+      }),
+    ])
+    expect(skipped).toBe(0)
+    expect(unresolved).toBeUndefined()
+    expect(tokens).toEqual([
+      {
+        name: "easing/out",
+        kind: "variable",
+        value: "cubic-bezier(0.215, 0.61, 0.355, 1)",
+        resolvedType: "EASING",
+        values: {
+          Value: "cubic-bezier(0.215, 0.61, 0.355, 1)",
+          Reduced: "cubic-bezier(0, 0, 1, 1)",
+        },
+        defaultMode: "Value",
+        collection: "motion",
+      },
+    ])
+    expect(validateDesignTokens({ tokens }).valid).toBe(true)
+  })
+
+  it("a native easing variable aliasing a cubic bezier resolves to it, in the mode it is read in", () => {
+    const { tokens } = census([
+      easing("VariableID:1:1", "easing/base", {
+        "1:0": bezier(0.4, 0, 0.2, 1),
+        "1:1": bezier(0, 0, 1, 1),
+      }),
+      easing("VariableID:1:2", "easing/enter", {
+        "1:0": { type: "VARIABLE_ALIAS", id: "VariableID:1:1" },
+        "1:1": { type: "VARIABLE_ALIAS", id: "VariableID:1:1" },
+      }),
+    ])
+    expect(tokens.find(token => token.name === "easing/enter")).toEqual({
+      name: "easing/enter",
+      kind: "variable",
+      value: "cubic-bezier(0.4, 0, 0.2, 1)",
+      resolvedType: "EASING",
+      values: {
+        Value: "cubic-bezier(0.4, 0, 0.2, 1)",
+        Reduced: "cubic-bezier(0, 0, 1, 1)",
+      },
+      defaultMode: "Value",
+      collection: "motion",
+      aliasOf: "easing/base",
+    })
+  })
+
+  it("a native easing variable that is not a cubic bezier is skipped by name, its type the reason, and not counted", () => {
+    const spring = {
+      type: "CUSTOM_SPRING",
+      easingFunctionSpring: { mass: 1, stiffness: 100, damping: 15 },
+    }
+    const { tokens, skipped, unresolved } = census([
+      easing("VariableID:1:1", "easing/bounce", { "1:0": spring }),
+      easing("VariableID:1:2", "easing/alias-of-bounce", {
+        "1:0": { type: "VARIABLE_ALIAS", id: "VariableID:1:1" },
+      }),
+      easing("VariableID:1:3", "easing/mixed", {
+        "1:0": bezier(0.4, 0, 0.2, 1),
+        "1:1": spring,
+      }),
+    ])
+    expect(skipped).toBe(0)
+    expect(tokens.map(token => token.name)).toEqual(["easing/mixed"])
+    expect(tokens[0].values).toEqual({ Value: "cubic-bezier(0.4, 0, 0.2, 1)" })
+    expect(unresolved).toEqual([
+      {
+        name: "easing/alias-of-bounce",
+        reason: expect.stringMatching(
+          /"Value" is CUSTOM_SPRING, not a custom cubic bezier/,
+        ),
+      },
+      {
+        name: "easing/bounce",
+        reason: expect.stringMatching(
+          /"Value" is CUSTOM_SPRING, not a custom cubic bezier/,
+        ),
+      },
+      {
+        name: "easing/mixed",
+        reason: expect.stringMatching(
+          /"Reduced" is CUSTOM_SPRING, not a custom cubic bezier/,
+        ),
+      },
+    ])
+  })
+
+  it("a native easing variable with no four finite points, or no type, is named for what it lacks", () => {
+    const { tokens, skipped, unresolved } = census([
+      easing("VariableID:1:1", "easing/no-curve", {
+        "1:0": { type: "CUSTOM_CUBIC_BEZIER" },
+      }),
+      easing("VariableID:1:2", "easing/bad-point", {
+        "1:0": bezier(0.4, Number.NaN, 0.2, 1),
+      }),
+      easing("VariableID:1:3", "easing/untyped", { "1:0": 0.5 }),
+    ])
+    expect(tokens).toEqual([])
+    expect(skipped).toBe(0)
+    expect(unresolved.map(({ name, reason }) => [name, reason])).toEqual([
+      [
+        "easing/bad-point",
+        expect.stringContaining(
+          '"Value" is CUSTOM_CUBIC_BEZIER without four finite points',
+        ),
+      ],
+      [
+        "easing/no-curve",
+        expect.stringContaining(
+          '"Value" is CUSTOM_CUBIC_BEZIER without four finite points',
+        ),
+      ],
+      [
+        "easing/untyped",
+        expect.stringContaining(
+          '"Value" is of no type, not a custom cubic bezier',
+        ),
+      ],
+    ])
+  })
+
+  it("a native easing variable aliasing one no gathered file carries is counted, not named — its type is unknown", () => {
+    const { tokens, skipped, unresolved } = census([
+      easing("VariableID:1:1", "easing/library", {
+        "1:0": { type: "VARIABLE_ALIAS", id: "VariableID:lib/9:9" },
+      }),
+    ])
+    expect(tokens).toEqual([])
+    expect(skipped).toBe(1)
+    expect(unresolved).toBeUndefined()
+  })
+
+  it("a native easing variable whose default mode aliases an ungathered variable is still counted when another mode is named", () => {
+    const { skipped, unresolved } = census([
+      easing("VariableID:1:1", "easing/half-library", {
+        "1:0": { type: "VARIABLE_ALIAS", id: "VariableID:lib/9:9" },
+        "1:1": { type: "CUSTOM_SPRING" },
+      }),
+    ])
+    expect(skipped).toBe(1)
+    expect(unresolved.map(entry => entry.name)).toEqual(["easing/half-library"])
+  })
+
+  // The issue's case, from the code's `tokens.json` through the report.
+  const auditEasing = async (
+    codeCurve,
+    designCurve = [0.215, 0.61, 0.355, 1],
+  ) =>
+    withSyntheticProject(
+      async project => {
+        writeFileSync(
+          project.paths.tokensFile,
+          JSON.stringify({
+            easing: { out: { $type: "cubicBezier", $value: codeCurve } },
+          }),
+        )
+        const { tokens } = census([
+          easing("VariableID:1:1", "easing/out", {
+            "1:0": bezier(...designCurve),
+          }),
+          {
+            id: "VariableID:1:2",
+            name: "duration/fast",
+            resolvedType: "TIMING",
+            variableCollectionId: "C:1",
+            valuesByMode: { "1:0": 0.15 },
+          },
+        ])
+        writeFileSync(
+          project.paths.designTokensFile,
+          JSON.stringify({ tokens }),
+        )
+        const { stdout } = await runMain([
+          "audit",
+          "--tokens",
+          "--json",
+          "--config",
+          project.configPath,
+        ])
+        return JSON.parse(stdout).findings.filter(
+          f => f.ruleId === "tokens/design-token-mismatch",
+        )
+      },
+      { design: { provider: "figma" } },
+    )
+
+  it("a native easing variable is compared by audit: a wrong curve is one mismatch, the right one none", async () => {
+    const wrong = await auditEasing([0.9, 0.9, 0.9, 0.9])
+    expect(wrong).toHaveLength(1)
+    expect(wrong[0].message).toContain("easing")
+    expect(await auditEasing([0.215, 0.61, 0.355, 1])).toEqual([])
+  })
+
+  it("a native easing variable is compared at the rounding both sides share: points past four places still agree", async () => {
+    const curve = [0.333333, 0, 0.666667, 1]
+    expect(await auditEasing(curve, curve)).toEqual([])
   })
 })
