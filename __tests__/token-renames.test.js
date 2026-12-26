@@ -237,13 +237,15 @@ describe("the commands", () => {
     writeJsonUnder(root, "tokens.json", {
       color: { accent: color("#0000ff") },
     })
+    const advice =
+      ' — the token "color.brand" it named is gone since the last `design-delta snapshot`, and "color.accent" came in with its value: use "--color-accent"'
     const expected = {
       var: "--color-brand",
       formerTokens: ["color.brand"],
       renamedTo: ["color.accent"],
       useInstead: ["--color-accent"],
-      message:
-        '"--color-brand" is used by a component but never declared, and no token in the contract accounts for it — the token "color.brand" it named is gone since the last `design-delta snapshot`, and "color.accent" came in with its value: use "--color-accent"',
+      advice,
+      message: `"--color-brand" is used by a component but never declared, and no token in the contract accounts for it${advice}`,
     }
     const found = await unresolved()
     expect(found).toEqual([
@@ -255,6 +257,7 @@ describe("the commands", () => {
       {
         var: "--color-gone",
         formerTokens: ["color.gone"],
+        advice: expect.stringMatching(/^ — the token "color\.gone"/),
         message: expect.stringMatching(
           /the fallback always renders — the token "color\.gone" it named is gone since the last `design-delta snapshot`, and no new token has its value$/,
         ),

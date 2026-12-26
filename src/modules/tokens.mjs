@@ -553,7 +553,10 @@ export function tokenPartNames(token) {
  * @param {string} cssVarPrefix
  * @param {Record<string, string[]>} recordedParts `state.json`'s `tokenParts`
  * @returns {(name: string) => {note: string, data: object}} an empty note and
- *   no data for a property no recorded token accounts for
+ *   no data for a property no recorded token accounts for. The note is the end
+ *   of the message and is in `data.advice` too: a later rename or `snapshot`
+ *   rewords it while the finding stays the same, so the `dock` hook tells
+ *   findings apart without it.
  */
 function formerTokenLookup(renames, tokens, cssVarPrefix, recordedParts) {
   const byId = new Map(tokens.map(token => [token.id, token]))
@@ -588,14 +591,17 @@ function formerTokenLookup(renames, tokens, cssVarPrefix, recordedParts) {
         ...new Set(now.map(to => candidateVarName(to, cssVarPrefix) + part)),
       ]
       const left = ` — the ${ids.length === 1 ? "token" : "tokens"} ${formatList(quoted(ids))} it named ${ids.length === 1 ? "is" : "are"} gone since the last \`design-delta snapshot\``
-      if (vars.length === 0)
-        return {
-          note: `${left}, and no new token has ${ids.length === 1 ? "its" : "their"} value`,
-          data: { formerTokens: ids },
-        }
+      const its = ids.length === 1 ? "its" : "their"
+      const [note, successors] =
+        vars.length === 0
+          ? [`${left}, and no new token has ${its} value`, {}]
+          : [
+              `${left}, and ${formatList(quoted(now))} came in with ${its} value: use ${formatList(quoted(vars), "or")}`,
+              { renamedTo: now, useInstead: vars },
+            ]
       return {
-        note: `${left}, and ${formatList(quoted(now))} came in with ${ids.length === 1 ? "its" : "their"} value: use ${formatList(quoted(vars), "or")}`,
-        data: { formerTokens: ids, renamedTo: now, useInstead: vars },
+        note,
+        data: { formerTokens: ids, ...successors, advice: note },
       }
     }
     return { note: "", data: {} }

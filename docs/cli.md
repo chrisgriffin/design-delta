@@ -876,7 +876,8 @@ entity and message + exit 2 (run before the first edit with `--before-edit`, it 
 in `.design-delta/hook-baseline.json`, machine-local, so add it to
 `.gitignore`, and never blocks that edit; run after an edit with no baseline, it
 cannot tell the edit's drift from older drift, so it reports all of it once,
-exits 2 and records it; the baseline only shrinks as drift is fixed, never on a run that
+exits 2 and records it; the token to use now, which can end a message, is shown but
+not compared, so an older finding whose advice changed blocks nothing; the baseline only shrinks as drift is fixed, never on a run that
 checked less (a contract newly invalid, a surface newly unchecked), and
 deleting it re-records; the hook also exits 2 when `verify` cannot run or
 writes no usable JSON, or the baseline is unreadable, never passing
