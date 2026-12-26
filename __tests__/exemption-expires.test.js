@@ -100,6 +100,16 @@ describe("the date a command compares with", () => {
     expect(utc).toBe(new Date().toISOString().slice(0, 10))
     expect(ahead >= utc).toBe(true)
   })
+
+  it.each(["", "Pacific Time", 42])(
+    "is today in UTC when the time zone is %p",
+    timeZone => {
+      const exemptions = { [RULE]: [entry("2027-01-31")] }
+      expect(todayFor({ exemptions, report: { timeZone } })).toBe(
+        new Date().toISOString().slice(0, 10),
+      )
+    },
+  )
 })
 
 describe("deciding again on a finding that came back", () => {
