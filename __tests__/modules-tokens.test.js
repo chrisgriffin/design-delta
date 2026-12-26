@@ -3192,6 +3192,23 @@ describe("runTokensCheck — modes a code token carries itself (#255)", () => {
     ])
   })
 
+  it("modes with nothing comparable are never value coverage, nor base-compared", () => {
+    const token = { ...gutter({}), modes: [".", "xl", "xs"] }
+    delete token.modeCssValues
+    const run = (value, extra) =>
+      runTokensCheck(
+        tokenCensus([token]),
+        varCensus([]),
+        config(),
+        designTokenCensus([
+          { ...variable({ xs: 16, xl: 48 }, value), ...extra },
+        ]),
+      ).filter(f => f.side === "design")
+    expect(run("48", { defaultMode: "xl" })).toEqual([])
+    expect(run("48")).toEqual([])
+    expect(run("16", { defaultMode: "xs" })).toEqual([])
+  })
+
   it("a default mode is told apart from another mode holding the same value", () => {
     const token = {
       ...gutter({ md: "16px" }),

@@ -254,6 +254,26 @@ describe("censusTokens — the opacity extension in a mode (#255)", () => {
     expect(modes["color.overlay"]).toEqual(expected)
   })
 
+  it("an alias with its own opacity multiplies it into its target's, at any depth", async () => {
+    const doc = docWith(number(50))
+    const over = target => ({
+      ...withOpacity("{opacity.half}", both(target)),
+      $value: target,
+    })
+    doc.color.veil = over("{color.scrim}")
+    doc.color.shade = over("{color.overlay}")
+    const { tokens } = await census(doc, OPACITY)
+    for (const id of ["color.veil", "color.shade"]) {
+      const token = tokens.find(entry => entry.id === id)
+      expect(token.cssValue).toBe("#00000040")
+      expect(token.value.alpha).toBe(0.25)
+      expect(token.modeCssValues).toEqual({
+        dark: "#00000040",
+        light: "#ffffff40",
+      })
+    }
+  })
+
   it("reads the opacity token in each mode, else at its base value", async () => {
     const half = moded("number", 50, { light: 80 })
     const modes = await censusModes(docWith(half), OPACITY)

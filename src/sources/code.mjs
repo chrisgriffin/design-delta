@@ -749,13 +749,29 @@ function readToken(authored, tokensSet, opacity, mode) {
       problem: `'s "${opacity.key}" extension ${where}${resolved.error} — its value is censused with no opacity applied`,
     }
   }
-  const applied = withOpacity(token, resolved.alpha)
+  const applied = withOpacity(
+    { ...token, $value: censusedValue(token, tokensSet, opacity, mode) },
+    resolved.alpha,
+  )
   return applied
     ? { token: applied, ref: resolved.ref }
     : {
         token,
         problem: ` carries a "${opacity.key}" extension but its own value is not a color — no opacity applied`,
       }
+}
+
+// A token's value in `mode` with every opacity extension along its alias chain
+// applied: an alias's own `$value` is its final target's RAW value, so each
+// link is read as it is censused and the alphas multiply.
+function censusedValue(token, tokensSet, opacity, mode) {
+  const target = token.aliasChain?.[0] && tokensSet[token.aliasChain[0]]
+  if (!target) return token.$value
+  const read = readToken(target, tokensSet, opacity, mode).token
+  // An applied opacity drops the alias links; a link without one keeps them.
+  return read.aliasChain?.length
+    ? censusedValue(read, tokensSet, opacity, mode)
+    : read.$value
 }
 
 function isPlainObject(value) {

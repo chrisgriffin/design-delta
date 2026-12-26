@@ -2169,7 +2169,9 @@ export function runTokensCheck(
         })
         if (modes) {
           emitModeFindings(entry, modes, () => candidates[0])
-          if (modes.compared > 0 && !modes.compareBase) continue
+          // Modes that stand in for the base value settle it, compared or not:
+          // a name-matched variable is never value coverage.
+          if (!modes.compareBase) continue
         }
 
         const design = comparableForm(entry.value, {
