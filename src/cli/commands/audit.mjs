@@ -198,6 +198,7 @@ import {
   registry as componentRegistry,
   runComponentsCheck,
   runBindingFilesCheck,
+  runLeftoverBindingsCheck,
 } from "../../modules/components.mjs"
 import {
   RULES as tokenRules,
@@ -217,6 +218,7 @@ import {
   runStylesCheck,
   runUnreadStylingCheck,
   runDesignBindingsCheck,
+  runGoneTokensCheck,
 } from "../../modules/styles.mjs"
 import {
   RULES as anatomyRules,
@@ -225,6 +227,7 @@ import {
   runDesignAnatomyCheck,
 } from "../../modules/anatomy.mjs"
 import { componentTitles } from "../component-titles.mjs"
+import { leftoverBindings } from "../leftover-bindings.mjs"
 import { parseCommandFlags } from "../flags.mjs"
 import { stagedFileScope } from "../staged.mjs"
 import { parseJson } from "../../core/text.mjs"
@@ -799,6 +802,9 @@ export async function runAudit(cmdArgv, ctx) {
   }
   let usageDiagnostics = []
   let componentFindings = []
+  // Rules that need more than their own surface and did not get it, so an
+  // exemption on one has no evidence either way.
+  const notRun = new Set()
 
   if (scopes.components) {
     census = framework.extractComponents(componentFiles, {
@@ -875,8 +881,18 @@ export async function runAudit(cmdArgv, ctx) {
     }
     componentFindings = componentFindings.concat(
       runBindingFilesCheck(bindingEntries, config),
+      runLeftoverBindingsCheck(
+        leftoverBindings(config, {
+          root,
+          provider: designProvider,
+          framework,
+          contracts: contractsResult.contracts,
+          inScope,
+        }),
+        config,
+      ),
     )
-  }
+  } else notRun.add("components/binding-left-over")
 
   // -------------------------------------------------------------------
   // Tokens surface (Phase 2a, #102).
@@ -898,6 +914,7 @@ export async function runAudit(cmdArgv, ctx) {
         })
       : null
   let tokenFindings = []
+  let renames = new Map()
   // `tokenParity` lands here when the design token census ran.
   const tokensReport = {}
 
@@ -913,6 +930,12 @@ export async function runAudit(cmdArgv, ctx) {
     // against an empty token list, which would misreport every emitted var
     // as untracked (the same "surface skips, it doesn't fail the run"
     // principle as the components surface above).
+    if (tokenCensus.ok)
+      renames = findRenames(
+        stateResult.state ?? {},
+        tokenCensus.tokens,
+        tokenCensus.excluded,
+      )
     tokenFindings = tokenCensus.ok
       ? runTokensCheck(
           tokenCensus,
@@ -920,11 +943,7 @@ export async function runAudit(cmdArgv, ctx) {
           tokensConfig,
           designTokenCensus,
           tokensReport,
-          findRenames(
-            stateResult.state ?? {},
-            tokenCensus.tokens,
-            tokenCensus.excluded,
-          ),
+          renames,
           stateResult.state?.tokenParts,
         )
       : []
@@ -1040,6 +1059,18 @@ export async function runAudit(cmdArgv, ctx) {
       styleFindings = styleFindings.concat(
         runUnreadStylingCheck(scoped, stylingCensus, config),
       )
+
+    if (scopes.tokens && tokenCensus.ok)
+      styleFindings = styleFindings.concat(
+        runGoneTokensCheck(
+          contractsResult.contracts,
+          tokenCensus,
+          config,
+          renames,
+          stateResult.state?.tokenParts,
+        ),
+      )
+    else notRun.add("styles/token-gone")
 
     // Design-side bindings (issue #401): needs the design component census
     // (for `usedVars`), the token census (as the candidate match set), and
@@ -1171,6 +1202,7 @@ export async function runAudit(cmdArgv, ctx) {
       // `"off"` cases above.
       if (stagedSkipped.has(rule.id)) continue
       if (stylingUnreadSkipped && rule.id === "styles/styling-unread") continue
+      if (notRun.has(rule.id)) continue
       if (isDisabled(rule.id, resolvedConfig.rules, moduleRegistry)) continue
       evaluatedRuleIds.add(rule.id)
     }

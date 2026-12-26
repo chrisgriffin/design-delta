@@ -25,7 +25,7 @@ symmetric twin" — this one covers only the framework adapter.)
 config key:
 `{ name, conventions: { componentFileExtension, nonComponentFileSuffixes },
 extractComponent, extractComponents, findComponentFiles, extractJsxComponent,
-extractJsxComponents, censusStyling }`. The shapes those functions return are documented
+extractJsxComponents, censusStyling, listComponents, listExports }`. The shapes those functions return are documented
 below; the object was shaped against the one adapter that exists, so a
 second adapter gets a vote on the interface when it arrives.
 
@@ -118,7 +118,10 @@ check can compare against a contract. `exported` is every component every file
 exports, as `{file, name, titles}`: `titles` are the contract titles that chose
 it, and an empty list means no contract does. `listComponents` returns the same
 list from syntax alone, for a caller that needs no props, as `{exported, diagnostics}`: a
-file it cannot read lists nothing and adds a diagnostic. `unreadableProps` is a separate list of
+file it cannot read lists nothing and adds a diagnostic. `listExports(file,
+{ root })` is every value one file exports, component or not, as `{names, from}`,
+`from` being the files whose every export it passes on; null when that cannot be
+told, so a caller never reads "not listed" as "not there". `unreadableProps` is a separate list of
 relative file paths: CONFIRMED components (`componentConfirmed: true`) whose
 props could not be read. The two lists are kept apart deliberately — an entry
 with no prop list must never reach the parity path, where it would report

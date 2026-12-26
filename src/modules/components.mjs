@@ -233,6 +233,13 @@ export const RULES = [
       "The committed design-to-code binding file differs from what the contract renders — the contract moved and the binding did not, so a design tool shows this component's code wrongly. Applies only to a contract that declares a design source, the same gate as `binding-file-missing`. The comparison is structural, not textual: both sides are parsed, so formatting, comments, semicolons, trailing commas and key quoting never count, imports an example body needs beyond the component's own are not drift, what an author put in a toggle's true/false branch is example content and not drift, and a hand-authored example body is neutralized before comparing and is never itself drift. The finding carries the rendered content the contract says the file holds, in `data.expected`, so a consumer can diff against what was actually compared; where nothing was rendered the field is `null` rather than absent.",
   },
   {
+    id: "components/binding-left-over",
+    surface: "components",
+    defaultSeverity: "warn",
+    description:
+      "A design-to-code binding file under `paths.componentsDir` connects a component the code does not have: its import leads to no file, or to a file that does not export it. It was left behind when the component was deleted, moved or renamed. Not reported when a contract expects the binding, since `coverage/contract-only` covers that component, or when the import leads outside the project. Applicable only when the project configures a binding-file convention; requires an active design provider.",
+  },
+  {
     id: "components/binding-file-compare-unreliable",
     surface: "components",
     // `review` is the engine's own word for "could not reach a verdict, never
@@ -314,7 +321,7 @@ export const RULES = [
     // consumes it from outside the scanned tree is invisible to the census.
     defaultSeverity: "review",
     description:
-      "A contracted component's code file is never imported by any other file under `paths.componentsDir`, relatively or through a path alias.",
+      "A contracted component's code file is never imported by any other file under `paths.componentsDir`: relatively, through a path alias, or by the package's own names (`imports` and `exports` in its `package.json`).",
   },
 ]
 
@@ -1249,5 +1256,30 @@ export function runBindingFilesCheck(entries, config = {}) {
       }),
     )
   }
+  return sortFindings(findings)
+}
+
+/**
+ * Turn the binding calls left over for deleted components into findings.
+ * Pure: the CLI finds them, through the active provider and the filesystem.
+ *
+ * @param {Array<{file: string, component: string, specifier: string, fileFound: boolean}>} leftovers
+ * @param {object} config
+ * @returns {object[]} findings
+ */
+export function runLeftoverBindingsCheck(leftovers, config) {
+  const findings = []
+  const emit = createEmitter(findings, {
+    rulesConfig: resolveConfig(config).rules,
+    registry,
+    subjectKeys: ["component"],
+    side: "code",
+  })
+  for (const { file, component, specifier, fileFound } of leftovers)
+    emit("components/binding-left-over", {
+      entity: file,
+      message: `"${file}" connects "${component}", which the code does not have: ${fileFound ? `"${specifier}" does not export it` : `"${specifier}" leads to no file`} — delete the call, or the file when it holds no other, or point its import at where the component is now`,
+      data: { path: file, component, specifier },
+    })
   return sortFindings(findings)
 }

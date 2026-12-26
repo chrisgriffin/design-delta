@@ -63,6 +63,7 @@ import { resolveConventions, resolvePaths } from "../../core/config.mjs"
 import {
   componentMissMessage,
   exportedComponents,
+  exportedNames,
   findComponent,
 } from "./find.mjs"
 import { createFileProgram, parseFile } from "./program.mjs"
@@ -1386,6 +1387,20 @@ export function listComponents(files, { tsModuleName, root, titles }) {
     return []
   })
   return { exported, diagnostics }
+}
+
+/**
+ * What one file exports, whatever it is: `find.mjs`'s `exportedNames`.
+ *
+ * @param {string} file absolute path
+ * @param {{tsModuleName?: string, root: string}} options as
+ *   `extractComponents` takes them
+ * @returns {{names: string[], from: string[]}|null} null when it cannot be told
+ */
+export function listExports(file, { tsModuleName, root }) {
+  const { ts } = resolveTypeScript({ tsModuleName, root })
+  const sourceFile = ts && readSyntax(ts, file, compilerOptions(ts), root)
+  return sourceFile ? exportedNames(ts, sourceFile) : null
 }
 
 // A file's syntax, or undefined when it is missing or cannot be read.
