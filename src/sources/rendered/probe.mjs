@@ -157,11 +157,25 @@ export function probe(selectors, base) {
     for (const inner of reads.get(name) ?? []) used.add(inner)
 
   const touched = new Set([...chains.flat(), ...targets.map(t => t.element)])
-  const before = new Map(
-    [...touched].map(element => [
-      element,
-      element.hasAttribute("style") ? element.style.cssText : null,
-    ]),
+  const inlineOf = elements =>
+    new Map(
+      [...elements].map(element => [
+        element,
+        element.hasAttribute("style") ? element.style.cssText : null,
+      ]),
+    )
+  const putInlineBack = inlines => {
+    for (const [element, style] of inlines)
+      if (style !== null) element.style.cssText = style
+      // Asked for first, or Chrome leaves an empty one behind.
+      else if (element.hasAttribute("style")) element.removeAttribute("style")
+  }
+  const before = inlineOf(touched)
+  // Everything beside the component and what it is in, hidden meanwhile.
+  const aside = inlineOf(
+    [...touched]
+      .flatMap(element => [...element.children])
+      .filter(child => child.style && !touched.has(child)),
   )
   const setAll = (names, value) => {
     for (const host of hosts)
@@ -241,6 +255,17 @@ export function probe(selectors, base) {
         }))
     })
 
+    // A custom property is inherited, so changing one above the component
+    // restyles the whole page, thousands of times over. What is not displayed
+    // is not styled, so the rest of the page is hidden first. That can reach
+    // the component only through the size of a container it asks about, and
+    // then the page stays whole.
+    for (const child of aside.keys())
+      child.style.setProperty("display", "none", "important")
+    const isMoved = ({ element }, i) =>
+      readings[i].some(style => read(element, style.property) !== style.value)
+    if (targets.some(isMoved)) putInlineBack(aside)
+
     // In a state, a style that shows its value at rest can follow another
     // token there: a hover rule may give the same color through another
     // custom property. It is read again unless what moved it at rest still
@@ -319,7 +344,8 @@ export function probe(selectors, base) {
 
     // A page can hold a thousand variables, and changing one restyles it all.
     // So they are changed in groups first, and only a group that moves a style
-    // is taken one at a time.
+    // is taken one at a time. Not in halves: the parts of one `font` void it
+    // together, and its family then seems not to move.
     const inGroups = 32
     const moves = group => {
       const moved = improbable("").some((_, i) => {
@@ -395,8 +421,7 @@ export function probe(selectors, base) {
       })),
     }
   } finally {
-    for (const [element, style] of before)
-      if (style === null) element.removeAttribute("style")
-      else element.style.cssText = style
+    putInlineBack(aside)
+    putInlineBack(before)
   }
 }
