@@ -60,6 +60,20 @@ describe("the probe, on a stand-in for a heavy page", () => {
       all[1],
     ])
   })
+
+  it("leaves the page whole when hiding the rest changes the component", () => {
+    const { all, shown } = heavyPage(8)
+    const [, note, , , button] = all
+    button.styles.width = () =>
+      note.style.getPropertyValue("display") === "none" ? "900px" : "300px"
+    const seen = probe({ root: "button" })
+    expect(follows(seen)).toEqual(["--v7"])
+    expect(seen.elements[0].styles).toContainEqual(
+      expect.objectContaining({ property: "width", value: "300px" }),
+    )
+    expect([...shown]).toEqual([3])
+    expect(all.filter(element => element.hasAttribute("style"))).toEqual([note])
+  })
 })
 
 // The card asks how wide its container is, and the container is as wide as the
