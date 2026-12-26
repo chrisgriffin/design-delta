@@ -8,8 +8,10 @@ class Style {
   constructor(text) {
     this.held = new Map()
     if (text) this.cssText = text
+    this.changed = false
   }
   setProperty(name, value, priority = "") {
+    this.changed = true
     if (name === "all") this.held.clear()
     this.held.set(name, [value, priority])
   }
@@ -59,15 +61,25 @@ export class FakeElement {
     Object.assign(this, { parentElement, variables, styles, focusable })
     this.style = new Style(style)
     this.attribute = style !== undefined
+    this.children = []
+    parentElement?.children.push(this)
   }
   hasAttribute() {
-    return this.attribute
+    this.style.changed = false
+    return this.attribute || this.style.held.size > 0
   }
+  // As Chrome does: one changed through `style` and not asked for since is
+  // emptied, not removed.
   removeAttribute() {
+    this.attribute = this.style.changed
     this.style = new Style()
   }
   matches() {
     return this.focusable
+  }
+  // How large it is laid out; a test that needs it to resize replaces this.
+  getBoundingClientRect() {
+    return { width: 0, height: 0 }
   }
   contains(other) {
     for (let up = other; up; up = up.parentElement) if (up === this) return true
