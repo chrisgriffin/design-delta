@@ -316,12 +316,13 @@ const BASELINE = "${BASELINE_PATH}"
 // after an edit, run by hand too.
 const beforeEdit = process.argv.includes("--before-edit")
 
-// The same design-delta.json verify loads. Unreadable, it leaves the default:
-// verify then fails on it, and this hook says so.
+// The same design-delta.json verify loads, read as verify reads it, past a
+// byte-order mark. Unreadable, it leaves the default: verify then fails on
+// it, and this hook says so.
 let emptyWhenMissing = false
 try {
-  emptyWhenMissing =
-    JSON.parse(readFileSync("design-delta.json", "utf8"))?.hook?.missingBaseline === "empty"
+  const config = readFileSync("design-delta.json", "utf8").replace(/^\\uFEFF/, "")
+  emptyWhenMissing = JSON.parse(config)?.hook?.missingBaseline === "empty"
 } catch {
   // verify reports it.
 }

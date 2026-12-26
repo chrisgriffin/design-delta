@@ -237,6 +237,15 @@ describe("the dock hook when a missing baseline means empty (#238)", () => {
     expect(runHook().status).toBe(2)
   })
 
+  it("reads the setting from a config saved with a byte-order mark", () => {
+    setMissingBaseline("empty")
+    setRules(null)
+    const text = readFileSync(project.configPath, "utf8")
+    writeFileSync(project.configPath, "\uFEFF" + text)
+    expect(beforeEdit().status).toBe(0)
+    expect(runHook().status).toBe(2)
+  })
+
   it("lets through drift a baseline file already holds", () => {
     setRules(null)
     expect(beforeEdit().status).toBe(0)
