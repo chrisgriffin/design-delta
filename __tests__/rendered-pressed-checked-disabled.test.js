@@ -5,7 +5,6 @@
  * the function that holds an element in a state runs against stand-ins too.
  */
 
-import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { runRenderedCheck } from "../src/modules/rendered.mjs"
@@ -13,14 +12,10 @@ import { controls } from "../src/sources/rendered/controls.mjs"
 
 import {
   renderedLines as lines,
-  runAgainst,
+  renderedProject,
   servePages,
 } from "./helpers/rendered-pages.mjs"
-import {
-  makeTempRoot,
-  removeTempRoot,
-  writeJsonUnder,
-} from "./helpers/temp-dir.mjs"
+import { makeTempRoot, writeJsonUnder } from "./helpers/temp-dir.mjs"
 
 const SNAPSHOT = ".agents/design-delta/snapshots/rendered-styles.json"
 
@@ -69,10 +64,7 @@ const served = servePages((url, response) => {
 })
 
 let root
-afterEach(() => {
-  if (root) removeTempRoot(root)
-  root = undefined
-})
+const { run, audit, observed, saved, states } = renderedProject(() => root)
 
 const token = id => ({ token: id })
 const part = { type: "container", element: "div" }
@@ -113,15 +105,6 @@ const project = (url, elements, variants, rendered = {}) => {
   })
 }
 
-const run = runAgainst(() => root)
-const audit = async () =>
-  JSON.parse((await run("audit", "--styles", "--json")).stdout)
-const observed = async () => {
-  expect(await run("observe")).toMatchObject({ code: 0, stderr: "" })
-  return lines((await audit()).findings)
-}
-const saved = () => JSON.parse(readFileSync(join(root, SNAPSHOT), "utf8"))
-const states = () => saved().components[0].states.map(({ state }) => state)
 const raw = (value, property, ending) =>
   `undeclared-value: "root" shows a hardcoded ${value} for "${property}"${ending}: no custom property moves it`
 
@@ -308,6 +291,56 @@ describe("judging a pressed element", () => {
       }),
     ).toEqual([raw("red", "color", " while pressed")])
   })
+
+  it("reports what pressed changes from what hover showed for a style hover declares", () => {
+    const hover = style("background-color", "rgb(10, 20, 30)", ["--primary"])
+    const variants = [when("hover", { background: token("primary") })]
+    expect(judge(variants, { hover: [hover], pressed: [hover] })).toEqual([])
+    expect(
+      judge(variants, {
+        hover: [hover],
+        pressed: [style("background-color", "rgb(51, 51, 51)")],
+      }),
+    ).toEqual([raw("rgb(51, 51, 51)", "background", " while pressed")])
+    // A dark pressed answers to the dark hover.
+    expect(
+      judge(variants, {
+        hover: [hover],
+        "dark hover": [hover],
+        "dark pressed": [style("background-color", "rgb(51, 51, 51)")],
+      }),
+    ).toEqual([
+      raw("rgb(51, 51, 51)", "background", " while pressed in dark mode"),
+    ])
+  })
+
+  it("reads an observation saved before pressed, checked and disabled", () => {
+    const findings = runRenderedCheck(
+      [
+        {
+          id: "save",
+          contract: contract({
+            root: {
+              base: {},
+              variants: [when("pressed", { color: "raw(red)" })],
+            },
+          }),
+        },
+      ],
+      [
+        {
+          id: "save",
+          variables: [],
+          elements: [{ name: "root", styles: [] }],
+          states: [],
+        },
+      ],
+      { rendered: { components: { save: { url: "/", elements: {} } } } },
+    ).findings
+    expect(lines(findings)).toEqual([
+      'unchecked: "root" declares styles while pressed, which were not checked on the page: an earlier version read the page — run `design-delta observe`',
+    ])
+  })
 })
 
 describe("holding an element in a state", () => {
@@ -428,6 +461,51 @@ describe("holding an element in a state", () => {
     chosen = first
     on({ first, second }, "checked", () => null)
     expect(chosen).toBe(first)
+  })
+
+  it("reads each radio button of one group in a pass of its own", () => {
+    const sizes = ["small", "large"].map(() => radio(false))
+    // One of a group, as a browser keeps them.
+    let chosen = null
+    for (const one of sizes) {
+      one.name = "size"
+      Object.defineProperty(one, "checked", {
+        get: () => chosen === one,
+        set: value => {
+          if (value) chosen = one
+          else if (chosen === one) chosen = null
+        },
+      })
+    }
+    const [small, large] = sizes
+    const box = new Fake("INPUT", {}, { type: "checkbox", checked: false })
+    const passes = []
+    const seen = on(
+      { small, label: new Fake("LABEL", {}, { control: small }), large, box },
+      "checked",
+      () => {
+        passes.push(sizes.map(one => one.checked))
+        return {
+          variables: [],
+          elements: [small, small, large, box].map(one => ({
+            checked: one.checked,
+          })),
+        }
+      },
+    )
+    // The label stands for the radio it names, so they share a pass.
+    expect(passes).toEqual([
+      [true, false],
+      [false, true],
+    ])
+    expect(seen.elements).toEqual([
+      { checked: true },
+      { checked: true },
+      { checked: true },
+      { checked: true },
+    ])
+    expect(chosen).toBe(null)
+    expect(box.checked).toBe(false)
   })
 
   it("puts it back when reading fails", () => {

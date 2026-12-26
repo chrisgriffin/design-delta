@@ -413,7 +413,13 @@ const IN_MARKUP = ["checked", "disabled"]
 // Judge one component's page in every state it was read in.
 function judgePage(context, contract, props, observation) {
   const { emit, news, id } = context
-  const { variables, elements, states, interactions } = observation
+  // A reading from before pressed, checked and disabled asked for these two.
+  const {
+    variables,
+    elements,
+    states,
+    interactions = ["hover", "focus"],
+  } = observation
   const stylesOf = name => contract.styles?.[name] ?? {}
   let judged = 0
 
@@ -444,6 +450,18 @@ function judgePage(context, contract, props, observation) {
       data: { element: name, reason, state: interaction },
     })
   }
+  // What each interaction showed, by state, for pressed to compare with hover.
+  const shownIn = new Map()
+  // The longhands hover declares that answer for pressed: those where pressed
+  // shows what hover showed. One pressed changes on its own is pressed's.
+  const hoverAnswers = (state, i, name, here) => {
+    const hover = shownIn.get(state.replace("pressed", "hover"))?.[i]
+    return [...declaredIn("hover", name)].filter(([longhand]) => {
+      const there = hover?.get(longhand)
+      const now = here.get(longhand)
+      return there && now && written(there) === written(now)
+    })
+  }
   // What is declared for the interaction, and what changed besides.
   const judgeInteraction = (seen, changed, state) => {
     const interaction = state.replace("dark ", "")
@@ -455,15 +473,17 @@ function judgePage(context, contract, props, observation) {
       const declared = declaredIn(interaction, name)
       const whole = { name, styles: byProperty(styles), declared }
       judged += judgeDeclared({ ...context, state }, whole, variables)
-      // What is pressed is hovered too, and hover answers for its own styles.
+      // What is pressed is hovered too, and hover answers for its own styles
+      // where pressed shows the same value.
       const pressed = interaction === "pressed"
+      const here = byProperty(changed[i].styles)
       reportFixed(
         { ...context, state },
         {
           name,
-          styles: byProperty(changed[i].styles),
+          styles: here,
           declared: pressed
-            ? new Map([...declaredIn("hover", name), ...declared])
+            ? new Map([...hoverAnswers(state, i, name, here), ...declared])
             : declared,
         },
         {
@@ -489,7 +509,13 @@ function judgePage(context, contract, props, observation) {
     if (state === "dark") {
       base = seen // the hover and focus after it were read in dark mode
       judgeWhole(seen, state)
-    } else judgeInteraction(seen, changed, state)
+    } else {
+      judgeInteraction(seen, changed, state)
+      shownIn.set(
+        state,
+        seen.map(({ styles }) => byProperty(styles)),
+      )
+    }
   }
 
   for (const [interaction, { unreached }] of Object.entries(INTERACTIONS))

@@ -112,18 +112,54 @@ export function controls(selectors, state, read) {
     },
   }
 
-  try {
-    const names = ready(state)
-    const held = new Set(
-      targets
-        .filter(({ name }) => names.includes(name))
-        .flatMap(({ element, control }) => [element, control]),
-    )
-    for (const element of held)
-      for (const mark of enter[state](element))
-        setAttribute(element, mark, "true")
-    return read()
-  } finally {
-    for (const back of undo.reverse()) back()
+  // Only one radio button of a group can be checked at once, so each named
+  // one of a group is held in its own pass, and read from that pass.
+  const groupOf = ({ control }) =>
+    isNativeToggle(control) && control.type === "radio" && control.name
+      ? control.name
+      : null
+  // Two radio buttons of one group, a label standing for either aside.
+  const rivals = (one, other) =>
+    one.control !== other.control &&
+    groupOf(one) !== null &&
+    groupOf(one) === groupOf(other) &&
+    one.control.form === other.control.form
+  const passes = []
+  for (const target of targets.filter(({ name }) =>
+    ready(state).includes(name),
+  )) {
+    const free =
+      state === "checked"
+        ? passes.find(held => !held.some(other => rivals(target, other)))
+        : passes[0]
+    if (free) free.push(target)
+    else passes.push([target])
+  }
+  const readHolding = held => {
+    const undoFrom = undo.length
+    try {
+      for (const element of new Set(
+        held.flatMap(({ element, control }) => [element, control]),
+      ))
+        for (const mark of enter[state](element))
+          setAttribute(element, mark, "true")
+      return read()
+    } finally {
+      for (const back of undo.splice(undoFrom).reverse()) back()
+    }
+  }
+
+  if (passes.length <= 1) return readHolding(passes[0] ?? [])
+  const seen = passes.map(readHolding)
+  const failed = seen.find(one => !Array.isArray(one?.elements))
+  if (failed) return failed
+  // Each element as the pass that held it showed it; one held in none, as the
+  // first did.
+  return {
+    ...seen[0],
+    elements: seen[0].elements.map((element, i) => {
+      const pass = passes.findIndex(held => held.includes(targets[i]))
+      return pass > 0 ? seen[pass].elements[i] : element
+    }),
   }
 }
