@@ -54,6 +54,7 @@
     "changelog:first": "conventional-changelog -n ./changelog-preset.config.mjs -i CHANGELOG.md -s -r 0",
     "version:recommend": "conventional-recommended-bump -p conventionalcommits",
     "contracts": "node src/cli/main.mjs contracts",
+    "public-systems": "node scripts/public-systems/run.mjs",
     "release:sync-server-json": "node scripts/sync-server-json.mjs"
   },
   "dependencies": {

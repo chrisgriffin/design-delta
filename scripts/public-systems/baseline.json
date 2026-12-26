@@ -1,0 +1,32 @@
+{
+  "shadcn-ui": {
+    "components": 331,
+    "read": 327,
+    "structure": 326,
+    "errors": 0
+  },
+  "radix-themes": {
+    "components": 141,
+    "read": 129,
+    "structure": 127,
+    "errors": 0
+  },
+  "mantine": {
+    "components": 364,
+    "read": 347,
+    "structure": 306,
+    "errors": 0
+  },
+  "primer-react": {
+    "components": 219,
+    "read": 205,
+    "structure": 180,
+    "errors": 0
+  },
+  "chakra-ui": {
+    "components": 791,
+    "read": 136,
+    "structure": 129,
+    "errors": 0
+  }
+}

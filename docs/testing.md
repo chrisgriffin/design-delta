@@ -111,6 +111,28 @@ consumer's design system. That half is adjudication by a person against
 a consumer project, per ADR-001's working method, and a green suite has
 repeatedly not been sufficient on its own.
 
+## How much of a real library is read
+
+`npm run public-systems` runs the engine over five public design systems and
+says what share of their components it read. The suite cannot say that: its
+fixtures hold only the shapes somebody thought of.
+
+- `scripts/public-systems/systems.json` pins each to one commit, so a number
+  that moves moved because the engine did. The first run fetches only the
+  folders it reads, into the system's temp folder. Nothing in them is installed
+  or executed.
+- What there was to read is counted without the engine
+  (`count-exports.mjs`), and errs high.
+- It exits 1 when a system has fewer components read, fewer with their markup
+  read, or more error findings on contracts just drafted than
+  `scripts/public-systems/baseline.json` records.
+- Name systems to run only those: `npm run public-systems -- mantine`. When a
+  change reads more, commit the new numbers with it:
+  `npm run public-systems -- --update`.
+
+Run it by hand after a change to how components are found or read. It needs the
+network, so it is no part of `npm run verify` or CI.
+
 ## Adding a test
 
 - A new suite is `__tests__/<area>-<subject>.test.js`, matching the area

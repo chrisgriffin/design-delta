@@ -110,7 +110,9 @@ The rest of the top level supports that core:
   guards CI runs over the published package, `action.yml` and the schemas (the
   first two install the packed tarball through `pack-install.sh`), and
   `check-ruleset.mjs`, run by hand, which compares the required-check record
-  against the live branch rulesets ([`docs/ci.md`](ci.md)).
+  against the live branch rulesets ([`docs/ci.md`](ci.md)); and
+  `scripts/public-systems/`, run by hand, which measures how much of five real
+  design systems the engine reads ([`docs/testing.md`](testing.md)).
 - `skills/` — the tool's own Claude Code instructions, versioned with the engine
   and shipped in the package so a consuming agent reads the behaviour the
   installed version actually has.
