@@ -13,6 +13,7 @@ let manifest
 const compiler = { version: "99.0.0" }
 
 jest.unstable_mockModule("node:module", () => ({
+  default: {},
   createRequire: url => {
     const real = realCreateRequire(url)
     return id => {

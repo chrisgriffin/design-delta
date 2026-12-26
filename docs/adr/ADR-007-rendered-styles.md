@@ -118,7 +118,26 @@ not be read.
 one by one. An unchecked binding is in neither half of the fraction, so a run
 where every page failed has no score rather than 100/100.
 
-### 6. The first slice
+### 6. A token the page uses is used
+
+The token checks read source text for `var(--name)`, which a utility class
+never writes. The CSS it became does, and the page has loaded it. `observe`
+saves the custom properties that CSS reads for a real property, on any element
+and in any state, directly or through one another, and `audit` counts a token
+behind one as referenced.
+
+A rule counts whether or not it matches an element on the page, the same
+standard the text scan has. Asking for a match would call a hover style, or
+the token of a variant the page does not draw, unused. For the same reason a
+custom property counts whether or not the component is given it: one the
+component declares on itself, or one only a dark rule declares, is used too. A
+custom property that is only declared, or passed only to one nothing uses, does
+not count. Neither does anything from a page that was not read or is out of
+date. What the page's CSS reads is the whole page's, so an edit to any
+contracted component's code or stylesheet makes every saved list out of date,
+while each component's own styles stand until its own files change.
+
+### 7. The first slice
 
 Resting styles, one page per component, the browser's default color scheme and
 one viewport.
@@ -141,8 +160,10 @@ one viewport.
 
 - Utility classes, CSS-in-JS, preprocessors and the cascade are read by one
   mechanism, and no styling technology is named in the engine.
-- It covers the first two items of #142 and most of #161 once a project
-  configures its pages.
+- It covers #142 and most of #161 once a project configures its pages.
+- A page that loads a library's whole stylesheet uses every token that
+  stylesheet does, as a scan of the file would. A stylesheet from another
+  origin cannot be read, so it proves nothing.
 - A project has to have a page that renders the component, and tokens that
   reach the browser as custom properties. Tokens compiled away to literals read
   as `rendered-unchecked`.
@@ -164,6 +185,4 @@ one viewport.
 
 Hover, focus and other states; dark mode and other themes; several pages or
 variants per component; shadows and other composite tokens; a typography token
-the page spells as separate properties, which reads as unchecked. The token
-checks still read source text, so a token used only through utility classes
-keeps reading as unreferenced.
+the page spells as separate properties, which reads as unchecked.

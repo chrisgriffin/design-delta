@@ -15,8 +15,11 @@
  * @param {Record<string, string>} selectors anatomy element name → CSS
  *   selector; `root` is the component's outermost element. The first match of
  *   each is read.
- * @returns {{error: string} | {variables: string[], elements: Array<{name: string, styles: Array<{property: string, value: string, set: boolean, follows: string[]}>}>}}
- *   `variables` are the custom properties the page gives the component.
+ * @returns {{error: string} | {variables: string[], used: string[], elements: Array<{name: string, styles: Array<{property: string, value: string, set: boolean, follows: string[]}>}>}}
+ *   `variables` are the custom properties the page gives the component, and
+ *   `used` every custom property the page's CSS reads for a real property, on
+ *   any element and in any state, directly or through one another, whether or
+ *   not the component is given it.
  *   `set` says the element's own rules decide the value, rather than the
  *   browser's defaults or an ancestor. `follows` are the custom properties
  *   that move it. A border side that draws nothing has no width or color here.
@@ -99,6 +102,42 @@ export function probe(selectors) {
   const hosts = [...new Set(chains.flat())].filter(host => !root.contains(host))
   if (hosts.length === 0)
     return { error: `"${selectors.root}" (root) is the whole page` }
+
+  // Read before anything is changed, from the CSS as the browser parsed it.
+  // A rule counts whether or not it matches an element here, as a `var()` in a
+  // source file does: a hover style, or a variant this page does not draw.
+  const reads = new Map()
+  const used = new Set()
+  const note = ({ cssText }) => {
+    for (const [, property, value] of cssText.matchAll(
+      /([\w-]+)\s*:\s*([^;]+)/g,
+    )) {
+      const names = [...value.matchAll(/var\(\s*(--[^\s,)]+)/g)].map(m => m[1])
+      if (property.startsWith("--"))
+        reads.set(property, [...(reads.get(property) ?? []), ...names])
+      else names.forEach(name => used.add(name))
+    }
+  }
+  const noteRules = sheet => {
+    let rules
+    try {
+      rules = sheet.cssRules
+    } catch {
+      return // another origin's stylesheet, which a page may not read
+    }
+    for (const rule of rules) {
+      if (rule.style) note(rule.style)
+      if (rule.styleSheet) noteRules(rule.styleSheet)
+      if (rule.cssRules) noteRules(rule)
+    }
+  }
+  for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets])
+    noteRules(sheet)
+  for (const { style } of document.querySelectorAll("[style]")) note(style)
+  // A set takes in what is added while it is walked, so this follows a chain
+  // of custom properties to its end.
+  for (const name of used)
+    for (const inner of reads.get(name) ?? []) used.add(inner)
 
   const touched = new Set([...chains.flat(), ...targets.map(t => t.element)])
   const before = new Map(
@@ -235,6 +274,9 @@ export function probe(selectors) {
 
     return {
       variables,
+      // Every one the CSS reads, held here or not: a token the component
+      // declares on itself, or one only a dark rule declares, is used too.
+      used: [...used].sort(),
       elements: targets.map(({ name }, i) => ({
         name,
         styles: styles[i],

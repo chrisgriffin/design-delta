@@ -166,15 +166,31 @@ function outOfDateLine(outOfDate) {
 }
 
 /**
+ * Every contracted component's own files, hashed. `used` is read from the
+ * whole page's CSS, which a utility class in any of them can add to, so an
+ * edit to any one makes every saved `used` out of date.
+ */
+export function pagesHash(root, contracts) {
+  return hashJson(
+    contracts
+      .filter(({ contract }) => contract)
+      .map(({ id, contract }) => [String(id), sourceHash(root, contract)])
+      .sort(([a], [b]) => compareStrings(a, b)),
+  )
+}
+
+/**
  * What the last `observe` saved for each component the config names now.
  *
  * @param {object} config
  * @param {{root: string, snapshotDir: string, contracts: object[]}} options
- * @returns {{skipped: string|null, outOfDate: string|null, diagnostics: object[], observations: Array<{id: string, reason?: string, variables?: string[], elements?: object[]}>}}
+ * @returns {{skipped: string|null, outOfDate: string|null, diagnostics: object[], observations: Array<{id: string, reason?: string, variables?: string[], used?: string[], elements?: object[]}>}}
  *   `skipped` says what was not read, for `audit`'s `skipped`: no usable
  *   snapshot, or the pages that could not be read. A component whose code or
  *   styles were edited since is in `outOfDate` instead: the page itself was
  *   fine. Both leave the component an observation with only a `reason`.
+ *   An edit to another component's files drops only `used`, which is the
+ *   page's; the component's own styles still stand.
  */
 export function readObservations(config, { root, snapshotDir, contracts }) {
   const targets = renderedTargets(config, contracts)
@@ -211,6 +227,7 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
     return restyled
   }
 
+  const pages = pagesHash(root, contracts)
   const unread = []
   const stale = []
   const observations = targets.map(target => {
@@ -228,7 +245,13 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
       stale.push({ id, reason })
       return { id, reason }
     }
-    return { id, variables: entry.variables, elements: entry.elements }
+    const { variables, used, usedHash, elements } = entry
+    return {
+      id,
+      variables,
+      ...(used && usedHash === pages ? { used } : {}),
+      elements,
+    }
   })
   return {
     skipped: unread.length > 0 ? unread.join("; ") : null,
@@ -244,4 +267,23 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
         ],
     observations,
   }
+}
+
+/**
+ * The custom properties the observed pages use: the ones their CSS reads, and
+ * the ones that move an observed style, which a value set by script may do
+ * with no rule to read. A component whose saved page is out of date has only a
+ * `reason`, so it proves nothing.
+ *
+ * @param {Array<{used?: string[], elements?: object[]}>} observations
+ *   `readObservations`'s
+ * @returns {Set<string>}
+ */
+export function variablesOnPages(observations) {
+  return new Set(
+    observations.flatMap(({ used = [], elements = [] }) => [
+      ...used,
+      ...elements.flatMap(({ styles }) => styles.flatMap(s => s.follows)),
+    ]),
+  )
 }

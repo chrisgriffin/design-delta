@@ -150,6 +150,15 @@ const defaultsOf = props =>
 
 const unique = values => [...new Set(values)]
 
+// The values as a stylesheet would write them: a browser reads a pill's
+// `calc(infinity * 1px)` back as the largest length it holds, 3.35544e+07px.
+const shown = styles =>
+  unique(
+    styles.map(({ value }) =>
+      value.replace(/\b[\d.]+e\+\d+px/g, "calc(infinity * 1px)"),
+    ),
+  ).join(" ")
+
 /**
  * Judge one declared slot against the longhands that carry it. Every one has
  * to follow the token, except under `font`: a token there may hold only some
@@ -185,7 +194,7 @@ function judgeSlot(key, cssVar, observed, variables) {
       ? [
           {
             outcome: "raw",
-            detail: unique(fixed.map(style => style.value)).join(" "),
+            detail: shown(fixed),
           },
         ]
       : []),
@@ -272,7 +281,7 @@ function judgeElement(
           !NO_DECISION.test(style.value),
       )
     if (fixed.length === 0) continue
-    const value = unique(fixed.map(style => style.value)).join(" ")
+    const value = shown(fixed)
     emit("styles/rendered-undeclared-value", {
       entity,
       message: `"${name}" shows a hardcoded ${value} for "${property}", which the contract does not declare`,

@@ -30,6 +30,7 @@ import { parseCommandFlags } from "../flags.mjs"
 import {
   missingContract,
   renderedTargets,
+  pagesHash,
   sharedStyleHashes,
   sourceHash,
 } from "../rendered-pages.mjs"
@@ -105,6 +106,7 @@ export async function runObserve(cmdArgv, ctx) {
   bus?.done?.("observe", `${results.length} page(s)`)
 
   const read = new Map(results.map(result => [result.id, result]))
+  const usedHash = pagesHash(root, contracts)
   const components = targets.map(({ id, url, selectors, contract, reason }) => {
     const why = reason ?? read.get(id).reason
     return {
@@ -113,7 +115,11 @@ export async function runObserve(cmdArgv, ctx) {
       selectors,
       ...(why
         ? { reason: why }
-        : { sourceHash: sourceHash(root, contract), ...read.get(id).observed }),
+        : {
+            sourceHash: sourceHash(root, contract),
+            usedHash,
+            ...read.get(id).observed,
+          }),
     }
   })
 

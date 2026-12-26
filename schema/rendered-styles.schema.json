@@ -73,6 +73,17 @@
           },
           "description": "Every custom property the page gives the component."
         },
+        "used": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Every custom property the page's CSS reads for a real property, on any element and in any state, directly or through one another, whether or not the page gives it to the component. Absent on a snapshot an earlier version saved."
+        },
+        "usedHash": {
+          "type": "string",
+          "description": "Every contracted component's code and style files when the page was read. `used` is the whole page's, so an edit to any of them makes it out of date."
+        },
         "elements": {
           "type": "array",
           "items": {

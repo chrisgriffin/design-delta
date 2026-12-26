@@ -583,8 +583,19 @@ bare value, each with its own precedence order, most-specific-wins:
 - **Gap axes** (`gap`): `all` < `row`/`column`.
 
 A component with no stylesheet to name, such as one styled with utility
-classes, declares the same `styles`. They are checked on the page that renders
-it, by [`observe`](./cli.md#observe--save-the-rendered-styles-of-each-configured-page).
+classes, declares the same `styles`. How it is written decides what checks
+them:
+
+| Styled with                              | Read from                                                                                    |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------- |
+| CSS, or CSS Modules                      | the file `sources.code.styles` names, as text                                                |
+| SCSS                                     | the same file as text, with no mixin, function or `$variable` worked out; or the page        |
+| Tailwind or other utility classes        | the page, by [`observe`](./cli.md#observe--save-the-rendered-styles-of-each-configured-page) |
+| CSS-in-JS, Sass (indented), Less, Stylus | the page                                                                                     |
+
+The page answers for anything a browser can draw, as long as its tokens reach
+it as CSS custom properties. With neither a stylesheet nor a page,
+`styles/styling-unread` says the styling was not checked.
 
 ## `sources`
 

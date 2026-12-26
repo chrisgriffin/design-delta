@@ -456,8 +456,13 @@ export async function runInit(cmdArgv, ctx) {
   // `--config some/nested/path.json` naming a directory that does not exist
   // yet is a normal first run, not an error — create it rather than fail on
   // a plain `writeFileSync`, which never makes parent directories itself.
-  fs.mkdirSync(dirname(configPath), { recursive: true })
-  fs.writeFileSync(configPath, JSON.stringify(merged, null, 2) + "\n")
+  // A config that already says all of it keeps its bytes: writing it back
+  // would only undo the project's own formatting.
+  const changed = JSON.stringify(merged) !== JSON.stringify(existing)
+  if (changed) {
+    fs.mkdirSync(dirname(configPath), { recursive: true })
+    fs.writeFileSync(configPath, JSON.stringify(merged, null, 2) + "\n")
+  }
 
   // The linked skill stubs (issue #336) — `dock`'s own templates, written
   // through `dock`'s own writer so there is one scaffold path, not two, and
@@ -479,14 +484,18 @@ export async function runInit(cmdArgv, ctx) {
 
   const scripts = suggestedScripts()
   if (opts.yes) {
-    io.stdout.write(`design-delta init: wrote ${configPath}\n`)
+    io.stdout.write(
+      `design-delta init: ${changed ? "wrote" : "up-to-date"} ${configPath}\n`,
+    )
     for (const line of stubLines)
       io.stdout.write(`design-delta init: ${line}\n`)
     io.stdout.write("\n")
     io.stdout.write(renderScripts(scripts))
   } else {
     const prompts = ctx.prompts || (await import("@clack/prompts"))
-    prompts.outro(`Wrote ${configPath}\n${stubLines.join("\n")}`)
+    prompts.outro(
+      `${changed ? "Wrote" : "Nothing to change in"} ${configPath}\n${stubLines.join("\n")}`,
+    )
     io.stdout.write("\n" + renderScripts(scripts))
   }
 

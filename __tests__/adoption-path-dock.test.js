@@ -72,12 +72,15 @@ function runHook({
 /** The hook before an edit, which records the baseline on a fresh checkout. */
 const beforeEdit = () => runHook({ args: ["--before-edit"] })
 
-function setRules(rules) {
+/** Sets one top-level key of the project's config, or removes it. */
+function setConfig(name, value) {
   const config = JSON.parse(readFileSync(project.configPath, "utf8"))
-  if (rules) config.rules = rules
-  else delete config.rules
+  if (value) config[name] = value
+  else delete config[name]
   writeFileSync(project.configPath, JSON.stringify(config, null, 2))
 }
+
+const setRules = rules => setConfig("rules", rules)
 
 beforeEach(() => {
   bin = mkdtempSync(join(tmpdir(), "dd-hook-bin-"))
@@ -191,6 +194,69 @@ describe("the dock hook, end to end (#148)", () => {
     expect(result.status).toBe(2)
     expect(result.stderr).toMatch(/could not run/)
   })
+})
+
+const setMissingBaseline = value =>
+  setConfig("hook", value && { missingBaseline: value })
+
+describe("the dock hook when a missing baseline means empty (#238)", () => {
+  beforeEach(() => {
+    // verify passes; then drift arrives where the hook never sees it.
+    project = createSyntheticProject({ rules: { [RULE]: "off" } })
+    realNpx()
+  })
+
+  it("blocks drift made before the first hook run, until it is fixed", () => {
+    setMissingBaseline("empty")
+    setRules(null)
+
+    expect(beforeEdit().status).toBe(0)
+    expect(existsSync(join(project.root, BASELINE))).toBe(false)
+
+    const edit = runHook()
+    expect(edit.status).toBe(2)
+    expect(edit.stderr).toContain("introduced since the last check")
+    expect(edit.stderr).toMatch(new RegExp(`${RULE}\\s+\\S*badge`))
+
+    // Never absorbed: every later edit still names it.
+    const again = runHook()
+    expect(again.status).toBe(2)
+    expect(again.stderr).toMatch(new RegExp(`${RULE}\\s+\\S*badge`))
+
+    setRules({ [RULE]: "off" })
+    expect(runHook().status).toBe(0)
+    expect(readFileSync(join(project.root, BASELINE), "utf8")).toBe("[]\n")
+  })
+
+  it("reads the setting from a config saved with a byte-order mark", () => {
+    setMissingBaseline("empty")
+    setRules(null)
+    const text = readFileSync(project.configPath, "utf8")
+    writeFileSync(project.configPath, "\uFEFF" + text)
+    expect(beforeEdit().status).toBe(0)
+    expect(runHook().status).toBe(2)
+  })
+
+  it("lets through drift a baseline file already holds", () => {
+    setRules(null)
+    expect(beforeEdit().status).toBe(0)
+    setMissingBaseline("empty")
+    expect(runHook().status).toBe(0)
+  })
+
+  it.each([
+    ["unset", null],
+    ['"record"', "record"],
+  ])(
+    "records the drift before the first edit when it is %s, as 0.32.1 did",
+    (_, value) => {
+      setMissingBaseline(value)
+      setRules(null)
+      expect(beforeEdit().status).toBe(0)
+      expect(existsSync(join(project.root, BASELINE))).toBe(true)
+      expect(runHook().status).toBe(0)
+    },
+  )
 })
 
 describe.each([".claude", "nested/agent-config"])(
