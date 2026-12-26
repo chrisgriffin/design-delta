@@ -16,6 +16,7 @@ import {
 } from "../src/modules/tokens.mjs"
 import { applyExemptions } from "../src/core/exemptions.mjs"
 import { deepFreeze } from "./helpers/frozen.mjs"
+import { vividMapping } from "./helpers/token-mapping.mjs"
 
 const PREFIX = "--acme-"
 
@@ -2324,22 +2325,7 @@ describe("runTokensCheck — a single-segment variable pairs (#637)", () => {
 })
 
 describe("runTokensCheck — tokenMapping pairs design names with code paths (#569)", () => {
-  const tokenMapping = {
-    collections: {
-      global: { collection: "base", prefix: "base" },
-      icons: { collection: "icons", prefix: null },
-    },
-    aliasFoldingRules: {
-      groups: {
-        color: [
-          {
-            when: { index: 0, endsWith: "-vivid" },
-            template: "vivid{0^~}.{1+}",
-          },
-        ],
-      },
-    },
-  }
+  const tokenMapping = vividMapping("base")
   const codeTokens = [
     tokenWithCssValue("base.color.vividBlue.50", "#eaeffb"),
     tokenWithCssValue("base.color.neutral.900", "#111111"),

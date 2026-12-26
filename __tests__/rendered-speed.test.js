@@ -7,7 +7,11 @@
 import { probe } from "../src/sources/rendered/probe.mjs"
 import { cardOnPage, makeCardProject } from "./helpers/card-project.mjs"
 import { FakeElement } from "./helpers/fake-dom.mjs"
-import { renderedProject, servePages } from "./helpers/rendered-pages.mjs"
+import {
+  renderedProject,
+  respondWith,
+  servePages,
+} from "./helpers/rendered-pages.mjs"
 
 describe("the probe, on a stand-in for a heavy page", () => {
   afterEach(() => {
@@ -90,10 +94,7 @@ const PAGES = {
   </style><nav>Menu</nav><main><div class="card">Card</div></main>`,
 }
 
-const served = servePages((url, response) => {
-  response.setHeader("content-type", "text/html")
-  response.end(PAGES[url])
-})
+const served = servePages(respondWith(PAGES))
 
 let root
 const { observed, saved } = renderedProject(() => root)

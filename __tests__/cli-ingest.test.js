@@ -19,6 +19,11 @@ import {
   runMain as runCapture,
   withSyntheticProject,
 } from "./helpers/cli-capture.mjs"
+import {
+  EYEBROW,
+  GLOBAL_VARIABLES,
+  WEB_VARIABLES,
+} from "./helpers/figma-raw.mjs"
 
 const RAW_ENVELOPE = {
   provider: "figma",
@@ -26,29 +31,7 @@ const RAW_ENVELOPE = {
   planHash: "test-plan-hash",
   fileKey: "ACME123",
   gatheredAt: "2026-08-18T00:00:00.000Z",
-  payload: [
-    {
-      name: "Eyebrow",
-      nodeId: "41:250",
-      type: "COMPONENT_SET",
-      pageId: "1:37",
-      pageName: "Eyebrow",
-      hasVariants: true,
-      properties: {
-        size: {
-          name: "size",
-          type: "VARIANT",
-          key: "size",
-          variantOptions: ["lg", "sm"],
-          defaultValue: "lg",
-        },
-      },
-      childInstanceTags: [],
-      instanceCount: 0,
-      dependencies: [],
-      assetKey: "x",
-    },
-  ],
+  payload: [EYEBROW],
 }
 
 function writeRawFile(project, name, content) {
@@ -488,92 +471,13 @@ describe("design-delta ingest --tokens — a color alias with a bound opacity (#
     ...RAW_TOKEN_ENVELOPE,
     fileKey: "WEB123",
     tool: "figma_get_variables",
-    payload: {
-      data: {
-        variables: [
-          {
-            id: "VariableID:503:3",
-            name: "bg/scrim/default",
-            key: "d7a2",
-            resolvedType: "COLOR",
-            valuesByMode: {
-              "1:0": {
-                color: {
-                  type: "VARIABLE_ALIAS",
-                  id: "VariableID:84b5/3312:466",
-                },
-                opacity: { type: "VARIABLE_ALIAS", id: "VariableID:1034:2901" },
-              },
-            },
-            resolvedValuesByMode: { dark: { value: null } },
-            variableCollectionId: "VariableCollectionId:1:2",
-          },
-          {
-            id: "VariableID:1034:2901",
-            name: "opacity/scrim",
-            key: "09be",
-            resolvedType: "FLOAT",
-            valuesByMode: {
-              "440:2": {
-                type: "VARIABLE_ALIAS",
-                id: "VariableID:82ca/3263:143",
-              },
-            },
-            variableCollectionId: "VariableCollectionId:440:10",
-          },
-        ],
-        variableCollections: [
-          {
-            id: "VariableCollectionId:1:2",
-            name: "theme",
-            defaultModeId: "1:0",
-            modes: [{ modeId: "1:0", name: "dark" }],
-          },
-          {
-            id: "VariableCollectionId:440:10",
-            name: "static",
-            defaultModeId: "440:2",
-            modes: [{ modeId: "440:2", name: "Mode 1" }],
-          },
-        ],
-      },
-    },
+    payload: WEB_VARIABLES,
   }
-
   const GLOBAL = {
     ...RAW_TOKEN_ENVELOPE,
     fileKey: "GLOBAL1",
     tool: "figma_get_variables",
-    payload: {
-      data: {
-        variables: [
-          {
-            id: "VariableID:3312:14",
-            name: "color/black/100",
-            key: "84b5",
-            resolvedType: "COLOR",
-            valuesByMode: { "1785:2": { r: 0, g: 0, b: 0, a: 1 } },
-            variableCollectionId: "VariableCollectionId:1785:1296",
-          },
-          {
-            id: "VariableID:2121:380",
-            name: "opacity/90",
-            key: "82ca",
-            resolvedType: "FLOAT",
-            valuesByMode: { "1785:2": 90 },
-            variableCollectionId: "VariableCollectionId:1785:1296",
-          },
-        ],
-        variableCollections: [
-          {
-            id: "VariableCollectionId:1785:1296",
-            name: "base",
-            defaultModeId: "1785:2",
-            modes: [{ modeId: "1785:2", name: "Value" }],
-          },
-        ],
-      },
-    },
+    payload: GLOBAL_VARIABLES,
   }
 
   it("resolves the pair across the gathered files, in either argument order", async () => {

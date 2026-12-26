@@ -7,20 +7,12 @@
  */
 
 import yaml from "js-yaml"
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 
 import { LINKED_SKILLS, runDock } from "../src/cli/commands/dock.mjs"
-
-const ONE_LINE = "---\nname: x\ndescription: One line.\n---\n\n# x\n"
+import { makeSkillPackage } from "./helpers/skill-package.mjs"
 
 let root
 let pkg
@@ -48,16 +40,6 @@ function run(argv, extra = {}) {
   return { code, out: out.join(""), err: err.join("") }
 }
 
-/** A fixture package: every stub's skill one-line, `overrides` aside. */
-function writePackage(overrides = {}) {
-  pkg = mkdtempSync(join(tmpdir(), "design-delta-cov-dock-pkg-"))
-  for (const name of ["design-delta", ...LINKED_SKILLS]) {
-    const file = join(pkg, "skills", name, "SKILL.md")
-    mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, overrides[name] ?? ONE_LINE)
-  }
-}
-
 function stubDescription(name) {
   const text = readFileSync(
     join(root, ".claude", "skills", name, "SKILL.md"),
@@ -78,7 +60,7 @@ describe("a packaged skill dock cannot read a description from", () => {
       "---\nname: x\ndescription:\n  # nothing but a comment\n---\n",
     ],
   ])("fails naming the skill when it %s, and writes nothing", (_, text) => {
-    writePackage({ "design-delta-docs": text })
+    pkg = makeSkillPackage({ "design-delta-docs": text })
     const { code, err } = run([], { packageRoot: pkg })
     expect(code).toBe(1)
     expect(err).toBe(
@@ -90,7 +72,7 @@ describe("a packaged skill dock cannot read a description from", () => {
 
 describe("a plain description spanning lines", () => {
   it("stops at a continuation line that is a comment", () => {
-    writePackage({
+    pkg = makeSkillPackage({
       "design-delta-build":
         "---\nname: design-delta-build\ndescription: Build a component\n  from its contract.\n  # maintainer note\n  not part of it\n---\n",
     })

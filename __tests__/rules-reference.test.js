@@ -36,7 +36,7 @@ import {
   SURFACES,
   SURFACE_DESCRIPTIONS,
 } from "../src/core/findings.mjs"
-import { ruleArraysOf } from "./helpers/rule-arrays.mjs"
+import { NOT_REGISTRIES, ruleArraysOf } from "./helpers/rule-arrays.mjs"
 import { linesCitingIssues } from "./helpers/tracker-citations.mjs"
 import { walkModules } from "./helpers/walk-files.mjs"
 
@@ -246,12 +246,7 @@ describe("the rules-reference guards actually fire", () => {
   })
 
   it("the descriptor shape test rejects a non-descriptor array", () => {
-    expect(ruleArraysOf({ notRules: ["tokens", "components"] })).toEqual([])
-    expect(
-      ruleArraysOf({
-        partial: [{ id: "a/b", surface: "tokens", defaultSeverity: "warn" }],
-      }),
-    ).toEqual([])
+    expect(NOT_REGISTRIES.map(ruleArraysOf)).toEqual([[], []])
   })
 
   it("the descriptor shape test accepts a real registry", () => {

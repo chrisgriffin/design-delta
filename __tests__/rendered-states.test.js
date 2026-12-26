@@ -13,6 +13,7 @@ import { runRenderedCheck } from "../src/modules/rendered.mjs"
 import {
   renderedLines as lines,
   renderedProject,
+  respondWith,
   servePages,
 } from "./helpers/rendered-pages.mjs"
 import {
@@ -61,10 +62,7 @@ const PAGES = {
     .button { padding-left: calc(var(--a) - var(--b) + 13px) }`),
 }
 
-const served = servePages((url, response) => {
-  response.setHeader("content-type", "text/html")
-  response.end(PAGES[url])
-})
+const served = servePages(respondWith(PAGES))
 
 let root
 const { run, audit, observed, saved, states } = renderedProject(() => root)

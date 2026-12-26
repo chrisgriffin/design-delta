@@ -24,6 +24,11 @@ import {
   validateDesignTokens,
 } from "../src/providers/figma/normalize.mjs"
 import { hashJson } from "../src/core/state.mjs"
+import {
+  EYEBROW,
+  GLOBAL_VARIABLES,
+  WEB_VARIABLES,
+} from "./helpers/figma-raw.mjs"
 import { runMain, withSyntheticProject } from "./helpers/cli-capture.mjs"
 
 describe("normalizeNodeId", () => {
@@ -60,28 +65,6 @@ describe("censusComponentsFromRaw", () => {
   // phase's own validation) — a VARIANT property (Eyebrow/size), a BOOLEAN
   // and TEXT property (Chip), and a variant-less COMPONENT (no `properties`
   // at all is also valid — see the "bare COMPONENT" case below).
-  const RAW_COMPONENT_SET = {
-    name: "Eyebrow",
-    nodeId: "41:250",
-    type: "COMPONENT_SET",
-    pageId: "1:37",
-    pageName: "Eyebrow",
-    hasVariants: true,
-    properties: {
-      size: {
-        name: "size",
-        type: "VARIANT",
-        key: "size",
-        variantOptions: ["lg", "sm"],
-        defaultValue: "lg",
-      },
-    },
-    childInstanceTags: [],
-    instanceCount: 0,
-    dependencies: [],
-    assetKey: "578097e9b76869a67e572a1ce9729e49ec8a0b31",
-  }
-
   const RAW_MIXED_PROPS = {
     name: "Chip",
     nodeId: "3100:0",
@@ -111,7 +94,7 @@ describe("censusComponentsFromRaw", () => {
 
   it("normalizes a COMPONENT_SET's VARIANT property into variantProperties", () => {
     const { components, skipped } = censusComponentsFromRaw("fileKeyA", [
-      RAW_COMPONENT_SET,
+      EYEBROW,
     ])
     expect(skipped).toBe(0)
     expect(components).toEqual([
@@ -141,21 +124,19 @@ describe("censusComponentsFromRaw", () => {
 
   it("canonicalizes the raw nodeId to `:` form", () => {
     const { components } = censusComponentsFromRaw("fileKeyA", [
-      { ...RAW_COMPONENT_SET, nodeId: "41-250" },
+      { ...EYEBROW, nodeId: "41-250" },
     ])
     expect(components[0].nodeId).toBe("41:250")
   })
 
   it("carries fileKey on the entry, not as a document-level field", () => {
-    const { components } = censusComponentsFromRaw("acme123", [
-      RAW_COMPONENT_SET,
-    ])
+    const { components } = censusComponentsFromRaw("acme123", [EYEBROW])
     expect(components[0].fileKey).toBe("acme123")
   })
 
   it("skips a raw entry whose type isn't a census unit (a variant child, e.g.)", () => {
     const { components, skipped } = censusComponentsFromRaw("fileKeyA", [
-      { ...RAW_COMPONENT_SET, type: "INSTANCE" },
+      { ...EYEBROW, type: "INSTANCE" },
     ])
     expect(components).toEqual([])
     expect(skipped).toBe(1)
@@ -238,7 +219,7 @@ describe("censusComponentsFromRaw", () => {
 
   it("says what kind of census unit each entry is, in the engine's own vocabulary (#658)", () => {
     const { components } = censusComponentsFromRaw("fileKeyA", [
-      RAW_COMPONENT_SET,
+      EYEBROW,
       RAW_MIXED_PROPS,
     ])
     expect(components.map(c => [c.name, c.unit])).toEqual([
@@ -249,7 +230,7 @@ describe("censusComponentsFromRaw", () => {
 
   it("`unit` sits outside treeHash, so adding it moved no existing hash (#658)", () => {
     const [component] = censusComponentsFromRaw("fileKeyA", [
-      RAW_COMPONENT_SET,
+      EYEBROW,
     ]).components
     const { unit, treeHash, ...record } = component
     expect(unit).toBe("variant-set")
@@ -257,22 +238,20 @@ describe("censusComponentsFromRaw", () => {
   })
 
   it("treeHash is deterministic across two runs over the same raw entry", () => {
-    const a = censusComponentsFromRaw("fileKeyA", [RAW_COMPONENT_SET])
-    const b = censusComponentsFromRaw("fileKeyA", [RAW_COMPONENT_SET])
+    const a = censusComponentsFromRaw("fileKeyA", [EYEBROW])
+    const b = censusComponentsFromRaw("fileKeyA", [EYEBROW])
     expect(a.components[0].treeHash).toBe(b.components[0].treeHash)
   })
 
   it("treeHash differs when the normalized record differs", () => {
-    const a = censusComponentsFromRaw("fileKeyA", [RAW_COMPONENT_SET])
-    const b = censusComponentsFromRaw("fileKeyB", [RAW_COMPONENT_SET])
+    const a = censusComponentsFromRaw("fileKeyA", [EYEBROW])
+    const b = censusComponentsFromRaw("fileKeyB", [EYEBROW])
     expect(a.components[0].treeHash).not.toBe(b.components[0].treeHash)
   })
 
   describe("componentProps (ADR-003 Phase 5.2)", () => {
     it("reduces a VARIANT property into an enum prop, and BOOLEAN/TEXT/SLOT into their contract-vocabulary equivalents", () => {
-      const { components } = censusComponentsFromRaw("fileKeyA", [
-        RAW_COMPONENT_SET,
-      ])
+      const { components } = censusComponentsFromRaw("fileKeyA", [EYEBROW])
       expect(componentProps(components[0])).toEqual([
         { name: "size", type: "enum", values: ["lg", "sm"] },
       ])
@@ -929,98 +908,13 @@ describe("censusBindingsFromRaw — variantCombinations (issue #403)", () => {
   })
 })
 
-// The shapes below are the LIVE ones, read out of the two connected Figma
-// files (2026-09-17): a color variable whose alias has its opacity bound to a
-// FLOAT variable stores `{color, opacity}` per mode, resolves to `null` in the
-// tool's own `resolvedValuesByMode`, and both halves alias variables in
-// ANOTHER file — by `VariableID:<that variable's key>/<local part>`, where the
-// local part is not the target's own id.
 describe("censusTokensFromRaw — a color alias with a bound opacity (#517)", () => {
-  const WEB = {
-    data: {
-      variables: [
-        {
-          id: "VariableID:503:3",
-          name: "bg/scrim/default",
-          key: "d7a2d6a5e95ba0a3c73dccad2180f8c2dfcbb213",
-          resolvedType: "COLOR",
-          valuesByMode: {
-            "1:0": {
-              color: {
-                type: "VARIABLE_ALIAS",
-                id: "VariableID:84b565bff05faca753d0366c5621c39a55fd2fd0/3312:466",
-              },
-              opacity: { type: "VARIABLE_ALIAS", id: "VariableID:1034:2901" },
-            },
-          },
-          resolvedValuesByMode: { dark: { value: null } },
-          variableCollectionId: "VariableCollectionId:1:2",
-        },
-        {
-          id: "VariableID:1034:2901",
-          name: "opacity/scrim",
-          key: "09be25cda8b773882fb89a476e7e05a4ff463f9d",
-          resolvedType: "FLOAT",
-          valuesByMode: {
-            "440:2": {
-              type: "VARIABLE_ALIAS",
-              id: "VariableID:82ca732192b29b454c7196383741a16b89281d75/3263:143",
-            },
-          },
-          variableCollectionId: "VariableCollectionId:440:10",
-        },
-      ],
-      variableCollections: [
-        {
-          id: "VariableCollectionId:1:2",
-          name: "theme",
-          defaultModeId: "1:0",
-          modes: [{ modeId: "1:0", name: "dark" }],
-        },
-        {
-          id: "VariableCollectionId:440:10",
-          name: "static",
-          defaultModeId: "440:2",
-          modes: [{ modeId: "440:2", name: "Mode 1" }],
-        },
-      ],
-    },
-  }
-
-  const GLOBAL = {
-    data: {
-      variables: [
-        {
-          id: "VariableID:3312:14",
-          name: "color/black/100",
-          key: "84b565bff05faca753d0366c5621c39a55fd2fd0",
-          resolvedType: "COLOR",
-          valuesByMode: { "1785:2": { r: 0, g: 0, b: 0, a: 1 } },
-          variableCollectionId: "VariableCollectionId:1785:1296",
-        },
-        {
-          id: "VariableID:2121:380",
-          name: "opacity/90",
-          key: "82ca732192b29b454c7196383741a16b89281d75",
-          resolvedType: "FLOAT",
-          valuesByMode: { "1785:2": 90 },
-          variableCollectionId: "VariableCollectionId:1785:1296",
-        },
-      ],
-      variableCollections: [
-        {
-          id: "VariableCollectionId:1785:1296",
-          name: "base",
-          defaultModeId: "1785:2",
-          modes: [{ modeId: "1785:2", name: "Value" }],
-        },
-      ],
-    },
-  }
-
   it("resolves the pair through the cross-file index: rgba value, color alias kept", () => {
-    const index = indexTokens([{ payload: GLOBAL }, { payload: WEB }])
-    const { tokens, unresolved } = censusTokensFromRaw(WEB, {
+    const index = indexTokens([
+      { payload: GLOBAL_VARIABLES },
+      { payload: WEB_VARIABLES },
+    ])
+    const { tokens, unresolved } = censusTokensFromRaw(WEB_VARIABLES, {
       tool: "figma_get_variables",
       index,
     })
@@ -1044,8 +938,8 @@ describe("censusTokensFromRaw — a color alias with a bound opacity (#517)", ()
   })
 
   it("never writes #NANNANNAN: an unresolvable half is skipped with a stated reason", () => {
-    const index = indexTokens([{ payload: WEB }])
-    const { tokens, unresolved } = censusTokensFromRaw(WEB, {
+    const index = indexTokens([{ payload: WEB_VARIABLES }])
+    const { tokens, unresolved } = censusTokensFromRaw(WEB_VARIABLES, {
       tool: "figma_get_variables",
       index,
     })
@@ -1062,7 +956,7 @@ describe("censusTokensFromRaw — a color alias with a bound opacity (#517)", ()
   })
 
   it("an opacity outside 0-100 resolves nothing rather than an invented alpha", () => {
-    const payload = JSON.parse(JSON.stringify(WEB))
+    const payload = JSON.parse(JSON.stringify(WEB_VARIABLES))
     payload.data.variables[0].valuesByMode["1:0"].opacity = 900
     payload.data.variables[0].valuesByMode["1:0"].color = {
       r: 0,
@@ -1140,7 +1034,7 @@ describe("censusTokensFromRaw — a color alias with a bound opacity (#517)", ()
   })
 
   it("a literal color with a literal opacity needs no index at all", () => {
-    const payload = JSON.parse(JSON.stringify(WEB))
+    const payload = JSON.parse(JSON.stringify(WEB_VARIABLES))
     payload.data.variables[0].valuesByMode["1:0"] = {
       color: { r: 1, g: 0, b: 0, a: 1 },
       opacity: 50,
