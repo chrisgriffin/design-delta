@@ -59,9 +59,8 @@ Stack and standards:
   base plus `eslint.config.mjs`'s commented overrides.
 - **Deterministic + honest output.** The audit path never edits Figma or tokens
   and never files/triages issues — it emits a report. Don't add side effects to it.
-- New behavior ships with a test in `__tests__/` (Jest, `npm test`) and, if it
-  changes the config surface, a `schema/` update. Never `.skip(`/`.only(` to
-  get past a failure.
+- Tests live in `__tests__/` (Jest, `npm test`); a change to the config surface
+  also updates `schema/`. Never `.skip(`/`.only(` to get past a failure.
 - **Two docs are generated, never hand-edited**: `docs/config-reference.md`
   (from `schema/config.schema.json`) and `docs/rules.md` (from the rule
   registries). Add a rule, or reword its `description`, and re-run
