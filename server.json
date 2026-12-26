@@ -7,13 +7,13 @@
     "url": "https://github.com/chrisgriffin/design-delta",
     "source": "github"
   },
-  "version": "0.32.0",
+  "version": "0.32.1",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "design-delta",
-      "version": "0.32.0",
+      "version": "0.32.1",
       "transport": {
         "type": "stdio"
       },
