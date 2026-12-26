@@ -18,8 +18,10 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -51,12 +53,17 @@ function realNpx() {
  * Runs the hook as its wiring comment does: `--before-edit` for the
  * PreToolUse entry, no flag after an edit or by hand.
  */
-function runHook({ dir = ".claude", cwd = ".", args = [] } = {}) {
-  const hook = join(project.root, dir, "hooks/design-delta-verify.mjs")
+function runHook({
+  dir = ".claude",
+  cwd = ".",
+  args = [],
+  root = project.root,
+} = {}) {
+  const hook = join(root, dir, "hooks/design-delta-verify.mjs")
   mkdirSync(dirname(hook), { recursive: true })
   writeFileSync(hook, renderHookTemplate(dir))
   return spawnSync(process.execPath, [hook, ...args], {
-    cwd: join(project.root, cwd),
+    cwd: join(root, cwd),
     encoding: "utf8",
     env: { ...process.env, PATH: bin },
   })
@@ -220,6 +227,68 @@ describe.each([".claude", "nested/agent-config"])(
     })
   },
 )
+
+// The root comes from the path the hook was run by, never a realpath or URL
+// text (#234): a symlinked folder, a project reached by a path holding `#`
+// or `%`, and a `--dir` outside the project are one class.
+describe("the dock hook's root, from the path it was run by (#232)", () => {
+  beforeEach(() => {
+    project = createSyntheticProject({ rules: { [RULE]: "off" } })
+    mkdirSync(join(project.root, "app"))
+    realNpx()
+  })
+
+  function expectRootRun(options) {
+    setRules(null)
+    const args = ["--before-edit"]
+    expect(runHook({ ...options, cwd: "app", args }).status).toBe(0)
+    expect(existsSync(join(project.root, "app/.design-delta"))).toBe(false)
+    expect(readFileSync(join(project.root, BASELINE), "utf8")).toContain(RULE)
+    rmSync(join(project.root, BASELINE))
+    const after = runHook({ ...options, cwd: "app" })
+    expect(after.status).toBe(2)
+    expect(after.stderr).toContain(RULE)
+  }
+
+  it("keeps a symlinked .claude's place, not its target's", () => {
+    mkdirSync(join(project.root, "dot/claude"), { recursive: true })
+    symlinkSync("dot/claude", join(project.root, ".claude"))
+    expectRootRun({})
+    expect(existsSync(join(project.root, "dot/.design-delta"))).toBe(false)
+  })
+
+  it.each(["ui#2", "ui%41"])("runs from a project folder named %s", name => {
+    const parent = mkdtempSync(join(tmpdir(), "design-delta-name-"))
+    const real = join(parent, name)
+    try {
+      renameSync(project.root, real)
+      symlinkSync(real, project.root)
+      expectRootRun({ root: real })
+      expectRootRun({})
+    } finally {
+      rmSync(project.root, { force: true })
+      renameSync(real, project.root)
+      rmSync(parent, { recursive: true, force: true })
+    }
+  })
+
+  it.each(["../shared/.claude", "a/../../shared/.claude"])(
+    "names no folder under a --dir outside the project (%s)",
+    dir => {
+      const elsewhere = mkdtempSync(join(tmpdir(), "design-delta-cwd-"))
+      const cwd = process.cwd()
+      try {
+        const here = renderHookTemplate(dir)
+        process.chdir(elsewhere)
+        expect(renderHookTemplate(dir)).toBe(here)
+        expect(here).not.toContain("process.chdir")
+      } finally {
+        process.chdir(cwd)
+        rmSync(elsewhere, { recursive: true, force: true })
+      }
+    },
+  )
+})
 
 /** An `npx` that answers with whatever `report` the test last set. */
 let reportPath
