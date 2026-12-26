@@ -43,6 +43,7 @@ export function probe(selectors, base) {
   ]
   const properties = [
     "background-color",
+    "background-image",
     ...inherited,
     ...sides.map(side => `padding-${side}`),
     ...sides.map(side => `margin-${side}`),
@@ -83,9 +84,14 @@ export function probe(selectors, base) {
   ]
 
   // The computed value as specified, never the laid-out one: an `auto` height
-  // must not appear to follow the padding inside it.
-  const read = (element, property) =>
-    String(element.computedStyleMap().get(property))
+  // must not appear to follow the padding inside it. A background's image
+  // counts for the colors a gradient paints, and a picture has none to give.
+  const read = (element, property) => {
+    const value = String(element.computedStyleMap().get(property))
+    return property === "background-image" && !value.includes("gradient(")
+      ? "none"
+      : value
+  }
 
   const targets = []
   for (const name of Object.keys(selectors)) {
@@ -120,17 +126,31 @@ export function probe(selectors, base) {
   // source file does: a hover style, or a variant this page does not draw.
   const reads = new Map()
   const used = new Set()
+  const readBy = text =>
+    [...text.matchAll(/var\(\s*(--[^\s,)]+)/g)].map(m => m[1])
   const note = ({ cssText }) => {
     for (const [, property, value] of cssText.matchAll(
       /([\w-]+)\s*:\s*([^;]+)/g,
     )) {
-      const names = [...value.matchAll(/var\(\s*(--[^\s,)]+)/g)].map(m => m[1])
+      const names = readBy(value)
       if (property.startsWith("--"))
         reads.set(property, [...(reads.get(property) ?? []), ...names])
       else names.forEach(name => used.add(name))
     }
   }
-  const noteRules = sheet => {
+  // Every rule that gives custom properties, by its whole selector. One for
+  // every element there is, as a reset writes, picks none out to give them to.
+  const givers = []
+  const styleRules = []
+  const anyElement = document.createElement("i")
+  const matches = (element, selector) => {
+    try {
+      return element.matches(selector)
+    } catch {
+      return false
+    }
+  }
+  const noteRules = (sheet, around) => {
     let rules
     try {
       rules = sheet.cssRules
@@ -138,19 +158,24 @@ export function probe(selectors, base) {
       return // another origin's stylesheet, which a page may not read
     }
     for (const rule of rules) {
-      if (rule.style) note(rule.style)
+      const selector =
+        rule.selectorText?.replaceAll("&", `:is(${around})`) ?? around
+      if (rule.style) {
+        if (!base) note(rule.style)
+        // Chrome lists the parts of a rule with no selector as undefined.
+        const names = [...rule.style].filter(name => name?.startsWith("--"))
+        if (selector) styleRules.push({ selector, style: rule.style })
+        if (selector && names.length > 0 && !matches(anyElement, selector))
+          givers.push({ selector, names })
+      }
       if (rule.styleSheet) noteRules(rule.styleSheet)
-      if (rule.cssRules) noteRules(rule)
+      if (rule.cssRules) noteRules(rule, selector)
     }
   }
-  if (!base) {
-    for (const sheet of [
-      ...document.styleSheets,
-      ...document.adoptedStyleSheets,
-    ])
-      noteRules(sheet)
+  for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets])
+    noteRules(sheet)
+  if (!base)
     for (const { style } of document.querySelectorAll("[style]")) note(style)
-  }
   // A set takes in what is added while it is walked, so this follows a chain
   // of custom properties to its end.
   for (const name of used)
@@ -177,9 +202,15 @@ export function probe(selectors, base) {
       .flatMap(element => [...element.children])
       .filter(child => child.style && !touched.has(child)),
   )
+  // The custom properties a theme gives to one of the component's own
+  // elements, which are changed there too.
+  const themed = new Map()
   const setAll = (names, value) => {
     for (const host of hosts)
       for (const name of names) host.style.setProperty(name, value, "important")
+    for (const [element, given] of themed)
+      for (const name of names)
+        if (given.has(name)) element.style.setProperty(name, value, "important")
   }
 
   try {
@@ -219,6 +250,9 @@ export function probe(selectors, base) {
           if (value) host.style.setProperty(name, value, priority)
           else host.style.removeProperty(name)
         }
+      for (const [element, given] of themed)
+        for (const name of names)
+          if (given.has(name)) element.style.removeProperty(name)
     }
 
     // The styles in `group` that move when `names` are given each of the
@@ -265,6 +299,73 @@ export function probe(selectors, base) {
     const isMoved = ({ element }, i) =>
       readings[i].some(style => read(element, style.property) !== style.value)
     if (targets.some(isMoved)) putInlineBack(aside)
+
+    // Whether any of `styled` moves when `give` changes every one of `names`.
+    const moves = (names, styled, give, takeBack) => {
+      const moved = improbable("").some((_, i) => {
+        for (const name of names) give(name, improbable(held.get(name))[i])
+        return styled.some(
+          ({ element, style }) => read(element, style.property) !== style.value,
+        )
+      })
+      takeBack(names)
+      return moved
+    }
+    // Those of `names` worth asking about one at a time. A page can hold a
+    // thousand, and changing one restyles all it displays, so they are changed
+    // in groups first, and a group that moves nothing is left out. The rest are
+    // not halved: the parts of one `font` void it together, and its family
+    // then seems not to move.
+    const inGroups = 32
+    const likely = (names, ...how) =>
+      names
+        .filter((_, i) => i % inGroups === 0)
+        .map((_, i) => names.slice(i * inGroups, (i + 1) * inGroups))
+        .filter(group => moves(group, ...how))
+        .flat()
+
+    // A theme can be given to the component itself: `data-theme="light"` on a
+    // card, and a rule for it that declares every token. That rule is the
+    // page's, so what it gives is changed on that element too. A rule that
+    // gives only tokens the component uses, now or in a state, is the
+    // component's own, and so is an inline style: what they give stays fixed.
+    const everyStyle = targets.flatMap(({ element }, i) =>
+      readings[i].map(style => ({ element, style })),
+    )
+    const states =
+      /:(hover|active|focus(-visible|-within)?|disabled|checked)\b/g
+    const readInStates = new Set(
+      styleRules
+        .filter(({ selector }) => {
+          const atRest = selector.replace(states, "")
+          return (
+            atRest !== selector &&
+            targets.some(({ element }) => matches(element, atRest))
+          )
+        })
+        .flatMap(({ style }) => readBy(style.cssText)),
+    )
+    for (const element of touched) {
+      if (!root.contains(element)) continue
+      const own = new Set(element.style)
+      const given = new Set()
+      for (const { selector, names } of givers) {
+        if (!matches(element, selector)) continue
+        const tokens = names.filter(name => held.has(name) && !own.has(name))
+        const { style } = element
+        const how = [
+          everyStyle,
+          (name, value) => style.setProperty(name, value, "important"),
+          changed => changed.forEach(name => style.removeProperty(name)),
+        ]
+        const isTheme = !tokens.every(
+          name => moves([name], ...how) || readInStates.has(name),
+        )
+        for (const name of tokens) (isTheme ? given : own).add(name)
+      }
+      own.forEach(name => given.delete(name))
+      if (given.size > 0) themed.set(element, given)
+    }
 
     // In a state, a style that shows its value at rest can follow another
     // token there: a hover rule may give the same color through another
@@ -342,28 +443,12 @@ export function probe(selectors, base) {
         .map(style => ({ element, style })),
     )
 
-    // A page can hold a thousand variables, and changing one restyles it all.
-    // So they are changed in groups first, and only a group that moves a style
-    // is taken one at a time. Not in halves: the parts of one `font` void it
-    // together, and its family then seems not to move.
-    const inGroups = 32
-    const moves = group => {
-      const moved = improbable("").some((_, i) => {
-        for (const name of group) setAll([name], improbable(held.get(name))[i])
-        return candidates.some(
-          ({ element, style }) => read(element, style.property) !== style.value,
-        )
-      })
-      putBack(group)
-      return moved
-    }
-    const movers = variables
-      .filter((_, i) => i % inGroups === 0)
-      .map((_, i) => variables.slice(i * inGroups, (i + 1) * inGroups))
-      .filter(moves)
-      .flat()
-
-    for (const name of movers) {
+    for (const name of likely(
+      variables,
+      candidates,
+      (name, value) => setAll([name], value),
+      putBack,
+    )) {
       setAll([name], invalid)
       // One unusable part voids a whole shorthand: in `1px solid var(--c)` the
       // width resets with the color. A style that only ever resets does not

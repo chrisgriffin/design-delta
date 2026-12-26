@@ -303,6 +303,14 @@ function olderSnapshot(snapshot, file) {
               "before it read pages pressed, checked and disabled, so those are not checked",
             ),
           ]),
+    ...(components.some(({ elements, narrow }) => elements && !narrow)
+      ? [
+          older(
+            "rendered-snapshot-no-narrow",
+            "without the page at a phone's width, so a style a breakpoint changes can read as another token's",
+          ),
+        ]
+      : []),
   ]
 }
 
@@ -311,7 +319,7 @@ function olderSnapshot(snapshot, file) {
  *
  * @param {object} config
  * @param {{root: string, snapshotDir: string, contracts: object[]}} options
- * @returns {{skipped: string|null, outOfDate: string|null, diagnostics: object[], observations: Array<{id: string, reason?: string, variables?: string[], used?: string[], elements?: object[], states?: object[], interactions?: string[]}>}}
+ * @returns {{skipped: string|null, outOfDate: string|null, diagnostics: object[], observations: Array<{id: string, reason?: string, variables?: string[], used?: string[], elements?: object[], narrow?: object, states?: object[], interactions?: string[]}>}}
  *   `skipped` says what was not read, for `audit`'s `skipped`: no usable
  *   snapshot, or the pages that could not be read. A component whose code or
  *   styles were edited since is in `outOfDate` instead: the page itself was
@@ -391,12 +399,13 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
       stale.push({ id, reason })
       return { id, reason }
     }
-    const { variables, used, usedHash, elements, states } = entry
+    const { variables, used, usedHash, elements, narrow, states } = entry
     return {
       id,
       variables,
       ...(used && usedHash === pages && edited.length === 0 ? { used } : {}),
       elements,
+      narrow,
       states,
       interactions,
     }

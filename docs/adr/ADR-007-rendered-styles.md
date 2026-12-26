@@ -47,6 +47,14 @@ The details that make this honest:
 - The property is set on the component's **ancestors**, never on the component.
   A component that redeclares a token as its own literal then reads as fixed,
   which it is.
+- **A theme given to the component itself is the exception.** A card with
+  `data-theme="light"` gets every token from the page's rule for that theme, so
+  what the rule gives is changed on the card too. A rule counts as a theme when
+  it gives a token the component does not use, at rest or in a state. An inline
+  style never does, nor a reset that matches every element.
+- **A background's gradient is read as well as its color**, so a color painted
+  by a gradient is compared like one. A picture has no color to give and is
+  left out.
 - Several values are tried, a color, a length, two numbers and a word, so
   a style whose value happens to equal one of them is not missed. The first is the token's own
   value with its numbers changed, so a color stored as bare channels works.
@@ -112,7 +120,7 @@ the common case. Values that carry no design decision are left out: zero,
 anything the element inherits or the browser gives it by default.
 
 **A page that was not read is never a pass.** A navigation error, an error
-status, a selector that matches nothing, and a missing or invalid snapshot each
+status, a stylesheet of the page's own origin that did not load, a selector that matches nothing, and a missing or invalid snapshot each
 put the reason under `skipped.rendered`. `verify` fails on that unless
 `--allow-skipped` is given, and each component is also named by
 `styles/rendered-unchecked`. `observe` itself exits 1 when any component could
@@ -143,8 +151,8 @@ while each component's own styles stand until its own files change.
 
 ### 7. States and themes
 
-Each page is read at rest, then checked, disabled, on hover, on keyboard focus
-and pressed, then all of it again in dark mode when `rendered.dark` is set.
+Each page is read at rest, once more at a phone's width, then checked, disabled,
+on hover, on keyboard focus and pressed, then all of it again in dark mode when `rendered.dark` is set.
 
 - **Hover, focus and a press are forced through the browser's developer
   protocol**, on the elements the config names. No pointer moves and no handler
@@ -171,6 +179,14 @@ and pressed, then all of it again in dark mode when `rendered.dark` is set.
   attributes in `rendered.dark` are set on `<html>` for a page that hangs its
   theme on a class or a data attribute.
 
+- **A contract states the value a stylesheet starts from**, and pages are read
+  at 1280 pixels, where a breakpoint may have changed it. So a style that does
+  not follow its token there passes when it does at 390 pixels, for a contract
+  has no way to declare what a breakpoint does. A value typed into the
+  breakpoint is still a hardcoded one, and is reported as
+  `rendered-undeclared-value`. Only the styles that failed are looked up at that
+  width, so what differs there alone is not reported.
+
 What a contract declares has to hold in dark mode as it does at rest. In every
 other state the page is judged against the variants the contract declares for
 that state (`when: { "state": "hover" }`, on a `code: "none"` prop). A style
@@ -193,7 +209,7 @@ draw nothing, which utility classes leave behind.
 
 ### 8. The limits
 
-One page per component, one viewport, and a state only a stylesheet makes: a
+One page per component, two widths of it, and a state only a stylesheet makes: a
 style a script sets on `mouseenter`, a class it adds to a checked control, or
 one behind an open menu, is not seen.
 

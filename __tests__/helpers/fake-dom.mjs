@@ -24,6 +24,9 @@ class Style {
   getPropertyPriority(name) {
     return this.held.get(name)?.[1] ?? ""
   }
+  [Symbol.iterator]() {
+    return this.held.keys()
+  }
   get cssText() {
     return [...this.held]
       .map(([name, [value, priority]]) => `${name}: ${value} ${priority}`)
@@ -52,13 +55,21 @@ class Style {
  *   its computed styles, as values or functions of the custom properties
  * @param {string} [options.style] its `style` attribute
  * @param {boolean} [options.focusable] whether the keyboard can reach it
+ * @param {string[]} [options.matching] the selectors that match it
  */
 export class FakeElement {
   constructor(
     parentElement,
-    { variables = {}, styles = {}, style, focusable = false } = {},
+    {
+      variables = {},
+      styles = {},
+      style,
+      focusable = false,
+      matching = [],
+    } = {},
   ) {
-    Object.assign(this, { parentElement, variables, styles, focusable })
+    const given = { variables, styles, focusable, matching }
+    Object.assign(this, { parentElement, ...given })
     this.style = new Style(style)
     this.attribute = style !== undefined
     this.children = []
@@ -74,8 +85,9 @@ export class FakeElement {
     this.attribute = this.style.changed
     this.style = new Style()
   }
-  matches() {
-    return this.focusable
+  matches(selector) {
+    if (selector.includes("()")) throw new Error(`${selector} is not valid`)
+    return this.focusable || this.matching.includes(selector)
   }
   contains(other) {
     for (let up = other; up; up = up.parentElement) if (up === this) return true
