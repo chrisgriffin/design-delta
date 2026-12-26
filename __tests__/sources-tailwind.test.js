@@ -5,10 +5,10 @@
  * a layer, so a class in `className` is a token binding the browser resolves.
  */
 
-import { createServer } from "node:http"
 import { join } from "node:path"
 
 import { runMain } from "./helpers/cli-capture.mjs"
+import { servePages } from "./helpers/rendered-pages.mjs"
 import { makeTempRoot, removeTempRoot } from "./helpers/temp-dir.mjs"
 
 // What `@theme { --color-primary: …; --spacing: … }` and the utilities the
@@ -31,19 +31,12 @@ const CLASSES = {
 const html = classes =>
   `<!doctype html><style>${CSS}</style><main><button class="${classes}">Save</button></main>`
 
-let server
-let baseUrl
-beforeAll(async () => {
-  server = createServer(({ url }, response) => {
-    const classes = CLASSES[url.slice(1)]
-    response.statusCode = classes ? 200 : 404
-    response.setHeader("content-type", "text/html")
-    response.end(classes ? html(classes) : "missing")
-  })
-  await new Promise(done => server.listen(0, "127.0.0.1", done))
-  baseUrl = `http://127.0.0.1:${server.address().port}`
+const served = servePages((url, response) => {
+  const classes = CLASSES[url.slice(1)]
+  response.statusCode = classes ? 200 : 404
+  response.setHeader("content-type", "text/html")
+  response.end(classes ? html(classes) : "missing")
 })
-afterAll(() => new Promise(done => server.close(done)))
 
 let root
 afterEach(() => removeTempRoot(root))
@@ -56,7 +49,7 @@ const project = () => {
       paths: { componentsDir: "ui", contractsDir: "ui" },
       conventions: { cssVarPrefix: "--" },
       rendered: {
-        baseUrl,
+        baseUrl: served.url,
         components: Object.fromEntries(
           Object.keys(CLASSES).map(id => [
             id,

@@ -15,10 +15,10 @@
  * @param {Record<string, string>} selectors anatomy element name → CSS
  *   selector; `root` is the component's outermost element. The first match of
  *   each is read.
- * @param {Array<{styles: Array<{property: string, value: string}>}>} [base]
+ * @param {Array<{styles: Array<{property: string, value: string, follows: string[]}>}>} [base]
  *   the `elements` this returned before, to read only the styles whose value
- *   is another now; what is true of the page and not of its state is then
- *   left out
+ *   is another now, or that other custom properties move now; what is true of
+ *   the page and not of its state is then left out
  * @returns {{error: string} | {reach: {hover: string[], focus: string[], within: string[]}, variables: string[], used: string[], elements: Array<{name: string, styles: Array<{property: string, value: string, set: boolean, follows: string[]}>}>}}
  *   `variables` are the custom properties the page gives the component, and
  *   `used` every custom property the page's CSS reads for a real property, on
@@ -207,10 +207,22 @@ export function probe(selectors, base) {
         }
     }
 
-    const styles = targets.map(({ element }, i) => {
-      const known = new Map(
-        base?.[i].styles.map(({ property, value }) => [property, value]),
-      )
+    // The styles in `group` that move when `names` are given each of the
+    // values `triesOf` lists for them, in turn.
+    const moving = (names, triesOf, group) => {
+      const moved = new Set()
+      if (names.length === 0) return moved
+      for (let i = 0; i < triesOf(names[0]).length; i += 1) {
+        for (const name of names) setAll([name], triesOf(name)[i])
+        for (const { element, style } of group)
+          if (read(element, style.property) !== style.value) moved.add(style)
+      }
+      putBack(names)
+      return moved
+    }
+    const own = name => improbable(held.get(name))
+
+    const readings = targets.map(({ element }) => {
       const parent = element.parentElement
       // A reset can leave `border: 0 solid gray` on every element, so a style
       // alone does not draw a border, and neither does a width.
@@ -220,14 +232,53 @@ export function probe(selectors, base) {
       const undrawn = [...sides.map(side => `border-${side}`), "outline"]
         .filter(drawsNothing)
         .flatMap(line => [`${line}-width`, `${line}-color`])
-      const now = properties
+      return properties
         .filter(property => !undrawn.includes(property))
         .map(property => ({
           property,
           value: read(element, property),
           parentValue: inherited.includes(property) && read(parent, property),
         }))
-        .filter(({ property, value }) => value !== known.get(property))
+    })
+
+    // In a state, a style that shows its value at rest can follow another
+    // token there: a hover rule may give the same color through another
+    // custom property. It is read again unless what moved it at rest still
+    // does, each part alone, and nothing else does.
+    const again = new Set()
+    const restOf = (i, property) =>
+      base?.[i].styles.find(style => style.property === property)
+    const byFollows = new Map()
+    readings.forEach((now, i) => {
+      for (const style of now) {
+        const rest = restOf(i, style.property)
+        if (rest?.value !== style.value) continue
+        const key = rest.follows.join(" ")
+        byFollows.set(key, [
+          ...(byFollows.get(key) ?? []),
+          { element: targets[i].element, style },
+        ])
+      }
+    })
+    for (const [key, group] of byFollows) {
+      const follows = key ? key.split(" ") : []
+      if (follows.some(name => !held.has(name))) {
+        group.forEach(({ style }) => again.add(style))
+        continue
+      }
+      const others = variables.filter(name => !follows.includes(name))
+      moving(others, own, group).forEach(style => again.add(style))
+      for (const name of follows) {
+        const still = moving([name], own, group)
+        for (const { style } of group) if (!still.has(style)) again.add(style)
+      }
+    }
+
+    const styles = targets.map(({ element }, i) => {
+      const now = readings[i].filter(
+        style =>
+          style.value !== restOf(i, style.property)?.value || again.has(style),
+      )
       // `all` replaces every inline style, so they are put back from text.
       const inlined = element.style.cssText
       element.style.setProperty("all", "revert", "important")
@@ -333,9 +384,14 @@ export function probe(selectors, base) {
       // Every one the CSS reads, held here or not: a token the component
       // declares on itself, or one only a dark rule declares, is used too.
       used: [...used].sort(),
+      // A style read again that follows what it did at rest says nothing new.
       elements: targets.map(({ name }, i) => ({
         name,
-        styles: styles[i],
+        styles: styles[i].filter(
+          ({ property, value, follows }) =>
+            restOf(i, property)?.value !== value ||
+            restOf(i, property).follows.join(" ") !== follows.join(" "),
+        ),
       })),
     }
   } finally {

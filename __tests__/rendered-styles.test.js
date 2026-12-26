@@ -5,7 +5,6 @@
  */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
-import { createServer } from "node:http"
 import { join } from "node:path"
 
 import { runObserve } from "../src/cli/commands/observe.mjs"
@@ -13,8 +12,13 @@ import { runRenderedCheck } from "../src/modules/rendered.mjs"
 import { loadFirstPeer, loadPeer } from "../src/sources/peer.mjs"
 import { observePages } from "../src/sources/rendered/browser.mjs"
 import { probe } from "../src/sources/rendered/probe.mjs"
-import { runCommand, runMain } from "./helpers/cli-capture.mjs"
+import { runCommand } from "./helpers/cli-capture.mjs"
 import { FakeElement } from "./helpers/fake-dom.mjs"
+import {
+  renderedLines as lines,
+  runAgainst,
+  servePages,
+} from "./helpers/rendered-pages.mjs"
 import {
   makeTempRoot,
   removeTempRoot,
@@ -76,18 +80,11 @@ const STYLES = {
   },
 }
 
-let server
-let baseUrl
-beforeAll(async () => {
-  server = createServer(({ url }, response) => {
-    response.statusCode = PAGES[url] ? 200 : 500
-    response.setHeader("content-type", "text/html")
-    response.end(PAGES[url] ?? "broken")
-  })
-  await new Promise(done => server.listen(0, "127.0.0.1", done))
-  baseUrl = `http://127.0.0.1:${server.address().port}`
+const served = servePages((url, response) => {
+  response.statusCode = PAGES[url] ? 200 : 500
+  response.setHeader("content-type", "text/html")
+  response.end(PAGES[url] ?? "broken")
 })
-afterAll(() => new Promise(done => server.close(done)))
 
 let root
 afterEach(() => {
@@ -128,7 +125,7 @@ const project = (components, { styles = STYLES, config, files } = {}) => {
   root = makeTempRoot("dd-rendered-", {
     "design-delta.json": {
       paths: { componentsDir: "components", contractsDir: "components" },
-      rendered: { baseUrl, components },
+      rendered: { baseUrl: served.url, components },
       ...config,
     },
     ...Object.fromEntries(
@@ -149,22 +146,9 @@ const page = (url, elements = { root: ".button" }, rest = {}) => ({
   ...rest,
 })
 
-const run = (command, ...flags) =>
-  runMain([
-    command,
-    ...flags,
-    "--quiet",
-    "--config",
-    join(root, "design-delta.json"),
-  ])
+const run = runAgainst(() => root)
 const json = async (command, ...flags) =>
   JSON.parse((await run(command, "--json", ...flags)).stdout)
-
-const lines = findings =>
-  findings
-    .filter(({ ruleId }) => ruleId.startsWith("styles/rendered"))
-    .map(({ ruleId, message }) => `${ruleId.slice(16)}: ${message}`)
-    .sort()
 
 // A saved page, without opening one.
 const save = snapshot => writeJsonUnder(root, SNAPSHOT, snapshot)
@@ -196,7 +180,7 @@ describe("read in a real browser", () => {
     project({
       bound: page("/bound", { root: ".button", icon: ".icon" }),
       fixed: page("/fixed"),
-      late: page(`${baseUrl}/late`, { root: ".button", icon: ".icon" }),
+      late: page(`${served.url}/late`, { root: ".button", icon: ".icon" }),
     })
     expect(await run("observe")).toEqual({
       code: 0,
@@ -271,25 +255,28 @@ describe("read in a real browser", () => {
     })
     const { skipped, results } = await observePages(
       [
-        target("status", `${baseUrl}/missing`),
-        target("absent", `${baseUrl}/bound`, { root: ".nope" }),
-        target("part", `${baseUrl}/bound`, { root: ".button", x: ".nope" }),
-        target("selector", `${baseUrl}/bound`, { root: ".button", x: "[[" }),
-        target("page", `${baseUrl}/bound`, { root: "html" }),
+        target("status", `${served.url}/missing`),
+        target("absent", `${served.url}/bound`, { root: ".nope" }),
+        target("part", `${served.url}/bound`, { root: ".button", x: ".nope" }),
+        target("selector", `${served.url}/bound`, { root: ".button", x: "[[" }),
+        target("page", `${served.url}/bound`, { root: "html" }),
         target("refused", "http://127.0.0.1:1/"),
       ],
       { root, timeout: 1000 },
     )
     expect(skipped).toBeNull()
     expect(results.map(({ id, reason }) => [id, reason])).toEqual([
-      ["status", `${baseUrl}/missing answered 500`],
+      ["status", `${served.url}/missing answered 500`],
       [
         "absent",
-        `${baseUrl}/bound: no element matches ".nope" (root) on the page`,
+        `${served.url}/bound: no element matches ".nope" (root) on the page`,
       ],
-      ["part", `${baseUrl}/bound: no element matches ".nope" (x) on the page`],
-      ["selector", `${baseUrl}/bound: "[[" (x) is not a valid CSS selector`],
-      ["page", `${baseUrl}/bound: "html" (root) is the whole page`],
+      [
+        "part",
+        `${served.url}/bound: no element matches ".nope" (x) on the page`,
+      ],
+      ["selector", `${served.url}/bound: "[[" (x) is not a valid CSS selector`],
+      ["page", `${served.url}/bound: "html" (root) is the whole page`],
       ["refused", expect.stringMatching(/could not be read: .*net::ERR_/)],
     ])
   }, 60000)
@@ -514,7 +501,7 @@ describe("a snapshot that does not answer for the code", () => {
       { save: page("/up") },
       {
         config: {
-          rendered: { baseUrl, components: { save: page("/up") } },
+          rendered: { baseUrl: served.url, components: { save: page("/up") } },
           ...exempt,
         },
         files: driver(OPENS),

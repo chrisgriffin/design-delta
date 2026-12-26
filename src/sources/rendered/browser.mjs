@@ -92,33 +92,55 @@ async function observeStates(context, page, { elements, dark }, rest) {
   const states = []
   const add = (state, { error }, seen) =>
     states.push(error ? { state, reason: error } : { state, elements: seen })
+  // A state the browser could not be put in, or read in, is that state not
+  // checked: what the page showed in the others still stands.
+  const unread = (state, err) =>
+    states.push({ state, reason: `it could not be read: ${firstLine(err)}` })
   const addForced = async (base, prefix) => {
     const reached = Object.entries(forced(base.reach)).filter(
       ([, byName]) => Object.keys(byName).length > 0,
     )
-    if (reached.length === 0) return
-    const force = await stateForcer(context, page, elements)
-    for (const [state, byName] of reached) {
-      await force(byName)
-      const seen = await page.evaluate(probeCall(elements, base.elements))
-      add(prefix + state, seen, seen.elements)
+    if (reached.length === 0) return null
+    let force
+    try {
+      force = await stateForcer(context, page, elements)
+    } catch (err) {
+      for (const [state] of reached) unread(prefix + state, err)
+      return null
     }
-    await force({})
+    for (const [state, byName] of reached)
+      try {
+        await force(byName)
+        const seen = await page.evaluate(probeCall(elements, base.elements))
+        add(prefix + state, seen, seen.elements)
+      } catch (err) {
+        unread(prefix + state, err)
+      }
+    // An element still held in a state would be read so in dark mode.
+    return force({}).then(
+      () => null,
+      err => err,
+    )
   }
 
-  await addForced(rest, "")
-  if (dark) {
+  const held = await addForced(rest, "")
+  if (!dark) return states
+  if (held) {
+    unread("dark", held)
+    return states
+  }
+  let seen
+  try {
     await page.emulateMedia({ colorScheme: "dark" })
     await page.evaluate(darkCall(dark))
     // Read whole: a value typed in for dark can equal the light one.
-    const seen = await page.evaluate(probeCall(elements))
-    add(
-      "dark",
-      seen,
-      seen.elements && changedFrom(rest.elements, seen.elements),
-    )
-    if (!seen.error) await addForced(seen, "dark ")
+    seen = await page.evaluate(probeCall(elements))
+  } catch (err) {
+    unread("dark", err)
+    return states
   }
+  add("dark", seen, seen.elements && changedFrom(rest.elements, seen.elements))
+  if (!seen.error) await addForced(seen, "dark ")
   return states
 }
 

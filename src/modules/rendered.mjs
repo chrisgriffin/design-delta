@@ -312,9 +312,9 @@ function judgeDeclared(
     }
 
     for (const { outcome, detail, token, slots } of outcomes.values()) {
-      // One hardcoded value shows in both themes, and is one thing to fix.
-      if (outcome !== "bound" && !news(name, key, outcome, token, ...slots))
-        continue
+      // One hardcoded value shows in both themes, and is one thing to fix; a
+      // binding that holds in both is one binding, counted once like it.
+      if (!news(name, key, outcome, token, ...slots)) continue
       if (outcome !== "unchecked") judged += 1
       if (outcome === "bound") continue
       const note = finestSlots.length > 1 ? ` [${slots.join(", ")}]` : ""

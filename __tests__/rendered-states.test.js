@@ -4,14 +4,17 @@
  * in a real headless browser; what each reading means is judged without one.
  */
 
-import { createServer } from "node:http"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { variablesOnPages } from "../src/cli/rendered-pages.mjs"
 import { runRenderedCheck } from "../src/modules/rendered.mjs"
 
-import { runMain } from "./helpers/cli-capture.mjs"
+import {
+  renderedLines as lines,
+  runAgainst,
+  servePages,
+} from "./helpers/rendered-pages.mjs"
 import {
   makeTempRoot,
   removeTempRoot,
@@ -51,19 +54,17 @@ const PAGES = {
     @media (prefers-color-scheme: dark) { .button { background: rgb(3, 3, 3) } }`),
   "/attribute": page(`${BOUND}
     [data-theme=dark] .button { box-shadow: 0 0 4px rgb(5, 5, 5) }`),
+  "/same": page(`:root { --ink-hover: rgb(200, 0, 0) }
+    .button { color: var(--ink); background: rgb(10, 20, 30); border: 0 }
+    .button:hover { color: var(--ink-hover); background: var(--primary) }`),
+  "/cancel": page(`:root { --a: 16px; --b: 16px }
+    .button { padding-left: calc(var(--a) - var(--b) + 13px) }`),
 }
 
-let server
-let baseUrl
-beforeAll(async () => {
-  server = createServer(({ url }, response) => {
-    response.setHeader("content-type", "text/html")
-    response.end(PAGES[url])
-  })
-  await new Promise(done => server.listen(0, "127.0.0.1", done))
-  baseUrl = `http://127.0.0.1:${server.address().port}`
+const served = servePages((url, response) => {
+  response.setHeader("content-type", "text/html")
+  response.end(PAGES[url])
 })
-afterAll(() => new Promise(done => server.close(done)))
 
 let root
 afterEach(() => {
@@ -101,7 +102,7 @@ function project(url, elements, { dark, files, ...options } = {}) {
     "design-delta.json": {
       paths: { componentsDir: "components", contractsDir: "components" },
       rendered: {
-        baseUrl,
+        baseUrl: served.url,
         ...(dark ? { dark } : {}),
         components: { save: { url, elements } },
       },
@@ -116,21 +117,9 @@ function project(url, elements, { dark, files, ...options } = {}) {
   })
 }
 
-const run = (command, ...flags) =>
-  runMain([
-    command,
-    ...flags,
-    "--quiet",
-    "--config",
-    join(root, "design-delta.json"),
-  ])
+const run = runAgainst(() => root)
 const audit = async () =>
   JSON.parse((await run("audit", "--styles", "--json")).stdout)
-const lines = findings =>
-  findings
-    .filter(({ ruleId }) => ruleId.startsWith("styles/rendered"))
-    .map(({ ruleId, message }) => `${ruleId.slice(16)}: ${message}`)
-    .sort()
 const observed = async () => {
   expect(await run("observe")).toMatchObject({ code: 0, stderr: "" })
   return lines((await audit()).findings)
@@ -196,6 +185,59 @@ describe("read in a real browser", () => {
       'raw-value: "root" declares the token "lift" for "boxShadow", but the page shows a hardcoded rgb(5, 5, 5) 0px 0px 4px 0px in dark mode: no custom property moves it',
     ])
     expect(saved().dark).toEqual({ "data-theme": "dark" })
+  }, 60000)
+})
+
+describe("read in a real browser, the cases a quick reading gets wrong", () => {
+  it("reads a hover value equal to the one at rest for the token it follows there", async () => {
+    const save = contract("save", {
+      styles: {
+        root: {
+          base: { color: token("ink") },
+          variants: [
+            {
+              when: { state: "hover" },
+              color: token("ink-hover"),
+              background: token("primary"),
+            },
+          ],
+        },
+      },
+    })
+    save.props = {
+      state: { type: "enum", values: ["resting", "hover"], code: "none" },
+    }
+    project("/same", BUTTON, {
+      files: { "components/save.contract.json": save },
+    })
+    expect(await observed()).toEqual([
+      'undeclared-value: "root" shows a hardcoded rgb(10, 20, 30) for "background", which the contract does not declare',
+    ])
+  }, 60000)
+
+  it("finds the variables a style follows when they cancel out", async () => {
+    project("/cancel", BUTTON, { styles: null })
+    expect(await observed()).toEqual([])
+    const { styles } = saved().components[0].elements.find(
+      ({ name }) => name === "root",
+    )
+    expect(
+      styles.find(({ property }) => property === "padding-left").follows,
+    ).toEqual(["--a", "--b"])
+  }, 60000)
+
+  it("keeps what the other states showed when one cannot be entered", async () => {
+    project("/fixed", BUTTON, { dark: { "data theme": "dark" } })
+    const found = await observed()
+    expect(found).toEqual([
+      expect.stringMatching(
+        /^unchecked: the rendered styles of "save" in dark mode were not checked: it could not be read: .*InvalidCharacterError/,
+      ),
+      'undeclared-value: "icon" shows a hardcoded rgb(9, 8, 7) for "color" on hover: no custom property moves it',
+      'undeclared-value: "root" shows a hardcoded rgb(0, 0, 255) for "outlineColor" on keyboard focus: no custom property moves it',
+      'undeclared-value: "root" shows a hardcoded rgb(238, 238, 238) for "background" on hover: no custom property moves it',
+    ])
+    expect(states()).toEqual(["hover", "focus", "dark"])
   }, 60000)
 })
 
@@ -374,6 +416,22 @@ describe("judging a state", () => {
       'token-mismatch: "root" declares the token "ink" for "color", but on the page it follows --primary in dark mode',
     ])
     expect(judged).toBe(2)
+  })
+
+  it("scores a binding and a hardcoded value the same in dark mode as at rest", () => {
+    const styles = {
+      root: { base: { color: token("ink"), background: token("primary") } },
+    }
+    const atRest = [
+      style("color", "red", ["--ink"]),
+      style("background-color", "white"),
+    ]
+    const { lines: found, judged } = judge(atRest, [["dark"]], styles)
+    expect(found).toEqual([
+      'raw-value: "root" declares the token "primary" for "background", but the page shows a hardcoded white: no custom property moves it',
+    ])
+    expect(judged).toBe(2)
+    expect(judge(atRest, [], styles).judged).toBe(2)
   })
 
   it("does not repeat in dark mode, or on hover there, what was already said", () => {

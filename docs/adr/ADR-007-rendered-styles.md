@@ -148,8 +148,10 @@ again in dark mode when `rendered.dark` is set.
   put in the state: hover not where `pointer-events` is `none`, focus only on
   an element that can take it, with `:focus-within` on the ones around it.
 - **Hover and focus read only the styles that changed**, so they cost little.
-  Dark mode reads every style again: a value typed in for dark can equal the
-  light one.
+  A style that keeps its value is read again when other custom properties move
+  it there than at rest: a hover rule can give the same color through another
+  token. Dark mode reads every style again: a value typed in for dark can equal
+  the light one.
 - **Dark mode is asked for by the config**, because pages turn it on
   differently. The browser always says the reader prefers dark, and the
   attributes in `rendered.dark` are set on `<html>` for a page that hangs its
@@ -163,7 +165,8 @@ a hardcoded value. Following some other token is no finding, because the
 contract never said which.
 
 The same difference is reported once, not again in every state that shows it.
-A state that could not be read is `rendered-unchecked`, and so is a declared
+A state that could not be read is `rendered-unchecked`, and what the others
+showed still stands; so is a declared
 hover or focus style on a page with nothing to hover or focus.
 
 A shadow is one property, `box-shadow`, read whole: a contract binds
