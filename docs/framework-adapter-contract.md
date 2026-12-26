@@ -117,7 +117,8 @@ unreadable, and nothing distinguished that from "not a component."
 check can compare against a contract. `exported` is every component every file
 exports, as `{file, name, titles}`: `titles` are the contract titles that chose
 it, and an empty list means no contract does. `listComponents` returns the same
-list from syntax alone, for a caller that needs no props. `unreadableProps` is a separate list of
+list from syntax alone, for a caller that needs no props, as `{exported, diagnostics}`: a
+file it cannot read lists nothing and adds a diagnostic. `unreadableProps` is a separate list of
 relative file paths: CONFIRMED components (`componentConfirmed: true`) whose
 props could not be read. The two lists are kept apart deliberately — an entry
 with no prop list must never reach the parity path, where it would report
