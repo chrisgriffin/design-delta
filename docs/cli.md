@@ -950,7 +950,9 @@ design tool from its contract). Each of those stubs reads its
 frontmatter description from the packaged skill, so the two cannot
 disagree. The generated hook is
 not wired into `.claude/settings.json` automatically — its own top-of-file
-comment documents the exact `PreToolUse` and `PostToolUse` entries to add. `init` (above) writes
+comment documents the exact `PreToolUse` and `PostToolUse` entries to add, each
+naming the hook through `$CLAUDE_PROJECT_DIR` (under a relative `--dir`) so it
+starts whichever folder the agent's shell is in. `init` (above) writes
 every linked stub too, through these same templates and this writer; the
 hook and the verify skill are `dock`'s alone.
 

@@ -66,7 +66,7 @@
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { dirname, isAbsolute, join, normalize } from "node:path"
+import { dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { parseCommandFlags } from "../flags.mjs"
@@ -234,7 +234,8 @@ function yamlQuoted(value) {
  * The root is found from the path the hook was run by (`process.argv[1]`,
  * which Node does not realpath, so a symlinked `.claude` keeps its place),
  * `dir`'s depth up; under a `--dir` absolute or leaving the project the hook
- * is not in it, so it keeps the shell's folder and names no folder.
+ * is not in it, so it names no folder and runs from `CLAUDE_PROJECT_DIR`,
+ * the root Claude Code sets, keeping the shell's folder only with none set.
  *
  * Takes the dir the file is being written into, because the wiring comment
  * quotes the hook's own path: under `--dir agent-config` the settings snippet
@@ -244,20 +245,26 @@ function yamlQuoted(value) {
  * @param {string} [dir] the `--dir` value as given (default `.claude`)
  */
 export function renderHookTemplate(dir = DEFAULT_DIR) {
-  const hookDir = normalize(dirname(join(dir, HOOK_RELATIVE_PATH))).replace(
-    /\\/g,
-    "/",
-  )
-  const outside =
-    isAbsolute(dir) || hookDir === ".." || hookDir.startsWith("../")
+  const hookPath = join(dir, HOOK_RELATIVE_PATH).replace(/\\/g, "/")
+  const hookDir = dirname(hookPath)
+  const absolute = isAbsolute(dir)
+  const outside = absolute || hookDir === ".." || hookDir.startsWith("../")
   const toRoot = JSON.stringify(
     hookDir
       .split("/")
       .map(() => "..")
       .join("/"),
   )
+  // Claude Code runs a hook in the shell's folder, so a relative path is
+  // spelled from the project root it names (#239); an absolute one as given.
+  const wired = absolute ? hookPath : `\\"$CLAUDE_PROJECT_DIR\\"/${hookPath}`
   const fromRoot = outside
-    ? ""
+    ? `
+// The project root, whichever folder the agent's shell is in. This hook is
+// not inside the project, so the root is the one Claude Code names; run by
+// hand with none set, the hook keeps the shell's folder.
+if (process.env.CLAUDE_PROJECT_DIR) process.chdir(process.env.CLAUDE_PROJECT_DIR)
+`
     : `
 // The project root, whichever folder the agent's shell is in. From the path
 // the hook was run by, not import.meta.url, which follows a symlinked folder.
@@ -270,14 +277,15 @@ process.chdir(resolve(dirname(process.argv[1]), ${toRoot}))
 // Run before an edit too, with --before-edit, it records that baseline on a
 // fresh checkout, so the first edit's own drift is new against it.
 //
-// Wire this into your project's .claude/settings.json:
+// Wire this into your project's .claude/settings.json. Claude Code sets
+// CLAUDE_PROJECT_DIR to the project root, so it runs from any folder:
 //
 //   "hooks": {
 //     "PreToolUse": [
 //       {
 //         "matcher": "Edit|Write",
 //         "hooks": [
-//           { "type": "command", "command": "node ${join(dir, HOOK_RELATIVE_PATH)} --before-edit" }
+//           { "type": "command", "command": "node ${wired} --before-edit" }
 //         ]
 //       }
 //     ],
@@ -285,7 +293,7 @@ process.chdir(resolve(dirname(process.argv[1]), ${toRoot}))
 //       {
 //         "matcher": "Edit|Write",
 //         "hooks": [
-//           { "type": "command", "command": "node ${join(dir, HOOK_RELATIVE_PATH)}" }
+//           { "type": "command", "command": "node ${wired}" }
 //         ]
 //       }
 //     ]

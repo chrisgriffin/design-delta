@@ -51,22 +51,35 @@ function realNpx() {
 
 /**
  * Runs the hook as its wiring comment does: `--before-edit` for the
- * PreToolUse entry, no flag after an edit or by hand.
+ * PreToolUse entry, no flag after an edit or by hand. With `command`, runs
+ * that wired command in a shell instead, as Claude Code does (#239).
  */
 function runHook({
   dir = ".claude",
   cwd = ".",
   args = [],
   root = project.root,
+  command,
 } = {}) {
   const hook = join(root, dir, "hooks/design-delta-verify.mjs")
   mkdirSync(dirname(hook), { recursive: true })
   writeFileSync(hook, renderHookTemplate(dir))
-  return spawnSync(process.execPath, [hook, ...args], {
+  const [file, argv, path] = command
+    ? ["/bin/sh", ["-c", command], `${bin}:${dirname(process.execPath)}`]
+    : [process.execPath, [hook, ...args], bin]
+  return spawnSync(file, argv, {
     cwd: join(root, cwd),
     encoding: "utf8",
-    env: { ...process.env, PATH: bin },
+    env: { ...process.env, PATH: path, CLAUDE_PROJECT_DIR: root },
   })
+}
+
+/** The `"command"` values the header wires, PreToolUse's first. */
+function wiredCommands(dir) {
+  const quoted = /"command": ("(?:[^"\\]|\\.)*")/g
+  return [...renderHookTemplate(dir).matchAll(quoted)].map(([, value]) =>
+    JSON.parse(value),
+  )
 }
 
 /** The hook before an edit, which records the baseline on a fresh checkout. */
@@ -291,6 +304,25 @@ describe.each([".claude", "nested/agent-config"])(
       expect(readFileSync(join(project.root, BASELINE), "utf8")).toBe(recorded)
       expect(recorded).toContain(RULE)
     })
+
+    it.each(["app", "."])(
+      "hook wiring works from a subfolder and the root, run from %s (#239)",
+      cwd => {
+        const [before, after] = wiredCommands(dir)
+        setRules(null)
+        const recorded = runHook({ dir, cwd, command: before })
+        expect(recorded.stderr).toBe("")
+        expect(recorded.status).toBe(0)
+        expect(readFileSync(join(project.root, BASELINE), "utf8")).toContain(
+          RULE,
+        )
+
+        rmSync(join(project.root, BASELINE))
+        const blocked = runHook({ dir, cwd, command: after })
+        expect(blocked.status).toBe(2)
+        expect(blocked.stderr).toContain(RULE)
+      },
+    )
   },
 )
 
@@ -338,7 +370,7 @@ describe("the dock hook's root, from the path it was run by (#232)", () => {
     }
   })
 
-  it.each(["../shared/.claude", "a/../../shared/.claude"])(
+  it.each(["../shared/.claude", "a/../../shared/.claude", "/abs/.claude"])(
     "names no folder under a --dir outside the project (%s)",
     dir => {
       const elsewhere = mkdtempSync(join(tmpdir(), "design-delta-cwd-"))
@@ -347,13 +379,63 @@ describe("the dock hook's root, from the path it was run by (#232)", () => {
         const here = renderHookTemplate(dir)
         process.chdir(elsewhere)
         expect(renderHookTemplate(dir)).toBe(here)
-        expect(here).not.toContain("process.chdir")
+        expect(here).not.toContain("process.chdir(resolve(")
+        expect(here).toContain("process.chdir(process.env.CLAUDE_PROJECT_DIR)")
       } finally {
         process.chdir(cwd)
         rmSync(elsewhere, { recursive: true, force: true })
       }
     },
   )
+})
+
+// A --dir leaving the project, wired through CLAUDE_PROJECT_DIR, started
+// verify in the shell's folder: no contract loaded and the edit passed.
+describe("the dock hook under a --dir outside the project, from a subfolder", () => {
+  let parent
+  let real
+  const dir = "../outside"
+
+  beforeEach(() => {
+    project = createSyntheticProject({ rules: { [RULE]: "off" } })
+    mkdirSync(join(project.root, "app"))
+    realNpx()
+    parent = mkdtempSync(join(tmpdir(), "design-delta-outside-"))
+    real = join(parent, "project")
+    renameSync(project.root, real)
+    symlinkSync(real, project.root)
+  })
+
+  afterEach(() => {
+    rmSync(project.root, { force: true })
+    renameSync(real, project.root)
+    rmSync(parent, { recursive: true, force: true })
+  })
+
+  it.each([
+    ["by path", false],
+    ["by its wiring", true],
+  ])("runs from the root, run %s", (_, wiredRun) => {
+    const [before, after] = wiredCommands(dir)
+    const run = (args, command) =>
+      runHook({
+        root: real,
+        dir,
+        cwd: "app",
+        ...(wiredRun ? { command } : { args }),
+      })
+    setRules(null)
+    const recorded = run(["--before-edit"], before)
+    expect(recorded.stderr).toBe("")
+    expect(recorded.status).toBe(0)
+    expect(existsSync(join(real, "app/.design-delta"))).toBe(false)
+    expect(readFileSync(join(real, BASELINE), "utf8")).toContain(RULE)
+
+    rmSync(join(real, BASELINE))
+    const blocked = run([], after)
+    expect(blocked.status).toBe(2)
+    expect(blocked.stderr).toContain(RULE)
+  })
 })
 
 /** An `npx` that answers with whatever `report` the test last set. */
