@@ -417,6 +417,22 @@
           }
         }
       }
+    },
+    "hook": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^_": {}
+      },
+      "description": "The hook `design-delta dock` writes. It reads this block itself from `design-delta.json` at the project root; the engine's own commands ignore it.",
+      "properties": {
+        "missingBaseline": {
+          "type": "string",
+          "enum": ["record", "empty"],
+          "default": "record",
+          "description": "What the hook takes a missing `.design-delta/hook-baseline.json` to mean. `\"record\"` (the default) records whatever `verify` finds on the hook's first run as the drift it does not block on, which suits a project adopting design-delta with drift already there. `\"empty\"` takes it as an empty baseline: the hook records nothing before an edit and blocks on every gating finding after one, until it is fixed, which suits a project that holds `verify` at zero gating findings, so drift made where the hook never runs (a shell command, an edit before `npm install`) is still caught, with no baseline file to write or commit."
+        }
+      }
     }
   },
   "$defs": {
@@ -477,7 +493,9 @@
         },
         "subject": {
           "type": "object",
-          "additionalProperties": { "type": "string" },
+          "additionalProperties": {
+            "type": "string"
+          },
           "description": "The part of the entity this entry covers, matched against the finding's own `data.subject`: `{\"prop\": \"label\"}`, `{\"element\": \"icon\", \"property\": \"color\"}`, `{\"mode\": \"dark\", \"token\": \"color.fg\"}` (a per-mode token finding names its mode folded, lowercase with no `-`, `_` or space, and the code token it compared). A finding matches when its subject carries every key and value named here; one that declares no subject never matches. `decide` writes it from the finding it answers, so accepting one prop's mismatch leaves the next prop's reported."
         },
         "reason": {
@@ -495,10 +513,16 @@
       },
       "if": {
         "type": "object",
-        "properties": { "decision": { "const": "tracked" } },
+        "properties": {
+          "decision": {
+            "const": "tracked"
+          }
+        },
         "required": ["decision"]
       },
-      "then": { "required": ["issue"] }
+      "then": {
+        "required": ["issue"]
+      }
     },
     "exemptionList": {
       "type": "array",

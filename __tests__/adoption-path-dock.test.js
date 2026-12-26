@@ -193,6 +193,79 @@ describe("the dock hook, end to end (#148)", () => {
   })
 })
 
+/** Sets `hook.missingBaseline` in the project's config, or removes it. */
+function setMissingBaseline(value) {
+  const config = JSON.parse(readFileSync(project.configPath, "utf8"))
+  if (value) config.hook = { missingBaseline: value }
+  else delete config.hook
+  writeFileSync(project.configPath, JSON.stringify(config, null, 2))
+}
+
+describe("the dock hook when a missing baseline means empty (#238)", () => {
+  beforeEach(() => {
+    // verify passes; then drift arrives where the hook never sees it.
+    project = createSyntheticProject({ rules: { [RULE]: "off" } })
+    realNpx()
+  })
+
+  it("blocks drift made before the first hook run, until it is fixed", () => {
+    setMissingBaseline("empty")
+    setRules(null)
+
+    expect(beforeEdit().status).toBe(0)
+    expect(existsSync(join(project.root, BASELINE))).toBe(false)
+
+    const edit = runHook()
+    expect(edit.status).toBe(2)
+    expect(edit.stderr).toContain("introduced since the last check")
+    expect(edit.stderr).toMatch(new RegExp(`${RULE}\\s+\\S*badge`))
+
+    // Never absorbed: every later edit still names it.
+    const again = runHook()
+    expect(again.status).toBe(2)
+    expect(again.stderr).toMatch(new RegExp(`${RULE}\\s+\\S*badge`))
+
+    setRules({ [RULE]: "off" })
+    expect(runHook().status).toBe(0)
+    expect(readFileSync(join(project.root, BASELINE), "utf8")).toBe("[]\n")
+  })
+
+  it("blocks it with only the PostToolUse entry wired", () => {
+    setMissingBaseline("empty")
+    setRules(null)
+    expect(runHook().status).toBe(2)
+    expect(runHook().status).toBe(2)
+  })
+
+  it("lets through drift a baseline file already holds", () => {
+    setRules(null)
+    expect(beforeEdit().status).toBe(0)
+    setMissingBaseline("empty")
+    expect(runHook().status).toBe(0)
+  })
+
+  it.each([
+    ["unset", null],
+    ['"record"', "record"],
+  ])(
+    "records the drift before the first edit when it is %s, as 0.32.1 did",
+    (_, value) => {
+      setMissingBaseline(value)
+      setRules(null)
+      expect(beforeEdit().status).toBe(0)
+      expect(existsSync(join(project.root, BASELINE))).toBe(true)
+      expect(runHook().status).toBe(0)
+    },
+  )
+
+  it("refuses a value it does not know, through verify", () => {
+    setMissingBaseline("never")
+    const edit = runHook()
+    expect(edit.status).toBe(2)
+    expect(edit.stderr).toMatch(/could not run/)
+  })
+})
+
 describe.each([".claude", "nested/agent-config"])(
   "the dock hook from a subfolder (#232), written under %s",
   dir => {

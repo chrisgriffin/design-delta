@@ -17,6 +17,7 @@ The authoritative shape of a consuming project's config (default location `desig
 - [`lint`](#lint)
 - [`code`](#code)
 - [`rendered`](#rendered)
+- [`hook`](#hook)
 
 ## `$schema`
 
@@ -158,3 +159,13 @@ Pages to read rendered styles from (design-delta's ADR-007). `design-delta obser
 | --- | --- | --- |
 | `baseUrl` | string | Where the pages are served, e.g. `http://localhost:3000`. Each component's `url` is resolved against it; `observe --base-url` overrides it for one run. |
 | `components` | object | The page that renders each component, keyed by contract id. |
+
+## `hook`
+
+The hook `design-delta dock` writes. It reads this block itself from `design-delta.json` at the project root; the engine's own commands ignore it.
+
+**Type:** object
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `missingBaseline` | enum: `"record"`, `"empty"` | What the hook takes a missing `.design-delta/hook-baseline.json` to mean. `"record"` (the default) records whatever `verify` finds on the hook's first run as the drift it does not block on, which suits a project adopting design-delta with drift already there. `"empty"` takes it as an empty baseline: the hook records nothing before an edit and blocks on every gating finding after one, until it is fixed, which suits a project that holds `verify` at zero gating findings, so drift made where the hook never runs (a shell command, an edit before `npm install`) is still caught, with no baseline file to write or commit. Default: `"record"`. |

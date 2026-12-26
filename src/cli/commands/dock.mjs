@@ -222,6 +222,9 @@ function yamlQuoted(value) {
  * cannot tell that edit's drift from older drift, so it reports all of it
  * once and records it, rather than passing the edit's own drift (#229).
  * Before an edit it never blocks: what stops it there, the next run reports.
+ * A project holding `verify` at zero sets `hook.missingBaseline` to
+ * `"empty"` in `design-delta.json` (#238): a missing baseline is then an
+ * empty one, so drift made before the hook's first run still blocks.
  *
  * It never passes silently: `npx` failing to start, output too large or not
  * JSON, a `verify` too old to list `findings.gating`, or an unreadable
@@ -289,6 +292,15 @@ process.chdir(resolve(dirname(process.argv[1]), ${toRoot}))
 //     ]
 //   }
 //
+// A project that holds verify at zero gating findings can set
+//
+//   "hook": { "missingBaseline": "empty" }
+//
+// in design-delta.json: then no baseline file means an empty one, so drift
+// made where this hook never runs (a shell command, an edit before
+// npm install) still blocks, with no baseline to commit. Leave it unset when
+// adopting design-delta with drift already there.
+//
 // Re-run \`design-delta dock\` after upgrading the engine to pick up template
 // changes — this file is generated and safe to overwrite.
 
@@ -304,9 +316,19 @@ const BASELINE = "${BASELINE_PATH}"
 // after an edit, run by hand too.
 const beforeEdit = process.argv.includes("--before-edit")
 
+// The same design-delta.json verify loads. Unreadable, it leaves the default:
+// verify then fails on it, and this hook says so.
+let emptyWhenMissing = false
+try {
+  emptyWhenMissing =
+    JSON.parse(readFileSync("design-delta.json", "utf8"))?.hook?.missingBaseline === "empty"
+} catch {
+  // verify reports it.
+}
+
 // Before an edit the hook only records a missing baseline, and never blocks
 // the edit: whatever stops it here, the run after the edit reports.
-if (beforeEdit && existsSync(BASELINE)) process.exit(0)
+if (beforeEdit && (emptyWhenMissing || existsSync(BASELINE))) process.exit(0)
 
 // Every way the hook stops an edit; before one, it never does.
 function block(...lines) {
@@ -394,7 +416,8 @@ function save(keys) {
   }
 }
 
-// No baseline yet: record today's drift as it, so only new drift blocks.
+// No baseline yet: record today's drift as it, so only new drift blocks,
+// unless the project says a missing one is empty (#238).
 // One that is there but unreadable is never re-recorded: that would take in
 // whatever drift this edit just added.
 let baseline = null
@@ -419,6 +442,8 @@ if (text !== null) {
     )
   }
   baseline = new Set(keys)
+} else if (emptyWhenMissing) {
+  baseline = new Set()
 }
 
 if (baseline === null) {
