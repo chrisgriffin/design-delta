@@ -61,28 +61,12 @@ through `release-pr.yml`. Merging it runs steps 4 and 5 above.
 
 ## Signing in to npm
 
-The publish signs in as the workflow run itself, through npm's
-[trusted publishing](https://docs.npmjs.com/trusted-publishers), and no secret is stored. npm
-allows it once the package's settings on npmjs.com, under Trusted publishing,
-name this repo as a GitHub Actions publisher:
-
-| Field                | Value                       |
-| -------------------- | --------------------------- |
-| Organization or user | `chrisgriffin`              |
-| Repository           | `design-delta`              |
-| Workflow filename    | `create-github-release.yml` |
-| Environment name     | leave empty                 |
-| Allowed actions      | turn on `npm publish`       |
-
-A new setting expires unless a release uses it within 2 days, so add it just
-before merging `release/next`. A release whose run carries no "Trusted
-publishing" warning used it.
-
-Until then the job publishes with the `NPM_TOKEN` secret and leaves that
-warning, with npm's reason. npm [plans to stop accepting that kind of
-token](https://docs.npmjs.com/about-access-tokens#direct-publishing-is-being-deprecated)
-for a publish in January 2027; delete the secret once a release has published
-without it.
+The publish signs in as the workflow run itself, through npm's trusted
+publishing, and falls back to the `NPM_TOKEN` secret. The shared workflow's
+[README](https://github.com/chrisgriffin/workflows#_reusable-create-github-releaseyml--the-github-release)
+says how to turn it on, how to tell that a release used it, and when the
+secret can go. The values to enter for this package on npmjs.com:
+owner `chrisgriffin`, repository `design-delta`, workflow filename `create-github-release.yml`, no environment, and `npm publish` allowed.
 
 ## Manual steps
 
