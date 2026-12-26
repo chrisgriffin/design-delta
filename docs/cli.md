@@ -876,7 +876,10 @@ exits 2 and records it; the baseline only shrinks as drift is fixed, never on a 
 checked less (a contract newly invalid, a surface newly unchecked), and
 deleting it re-records; the hook also exits 2 when `verify` cannot run or
 writes no usable JSON, or the baseline is unreadable, never passing
-silently), a
+silently; it runs from the project root it was written into, whichever
+subfolder the agent's shell is in, found from the path it was run by so a
+symlinked folder keeps its place, except under a `--dir` absolute or outside
+the project, where it runs from the shell's folder), a
 `skills/design-delta-verify/SKILL.md` skill telling an agent to run
 `verify`/`lint --json` and fix what they report before calling a change done,
 a `skills/design-delta/SKILL.md` stub that links to this
