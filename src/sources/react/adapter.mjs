@@ -18,6 +18,7 @@ export {
   extractComponent,
   extractComponents,
   findComponentFiles,
+  listComponents,
 } from "./extract.mjs"
 export { extractJsxComponent, extractJsxComponents } from "./jsx.mjs"
 export { censusStyling } from "./styling.mjs"

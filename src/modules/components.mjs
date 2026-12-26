@@ -148,10 +148,12 @@ import {
   createRegistry,
   resolveRuleConfig,
 } from "../core/rules.mjs"
+import { componentLookup } from "../core/component-lookup.mjs"
 import { resolveConfig } from "../core/config.mjs"
 import { DESIGN_MECHANISM_TYPES } from "../core/mechanisms.mjs"
 import { contractApiView } from "../spec/contracts.mjs"
 import { hashJson } from "../core/state.mjs"
+import { formatList } from "../core/text.mjs"
 
 // The `data` fields that name the part of a finding's entity it is about,
 // so an exemption can cover that part alone (issue #137).
@@ -259,7 +261,7 @@ export const RULES = [
     surface: "coverage",
     defaultSeverity: "warn",
     description:
-      "A code component has no contract referencing it at all — doubles as the authoring worklist (design-delta's ADR-001 D1).",
+      "A component the code exports has no contract referencing it — doubles as the authoring worklist (design-delta's ADR-001 D1). One finding a file, naming every component in it with none.",
   },
   {
     id: "coverage/contract-only",
@@ -829,15 +831,26 @@ export function runComponentsCheck(
     subjectKeys: SUBJECT_KEYS,
   })
 
-  const componentsByFile = new Map()
-  for (const component of codeCensus?.components || [])
-    componentsByFile.set(component.file, component)
+  const componentFor = componentLookup(codeCensus?.components)
   // Files where a component was confirmed but its props could not be read.
   // "A component exists here" and "its API is readable" are separate facts:
   // treating the second as the first made `coverage/contract-only` claim "no
   // component was found there" about a file that plainly has one (issue #132).
   const unreadableProps = new Set(codeCensus?.unreadableProps || [])
   const matchedFiles = new Set()
+
+  // Every component each file exports, with the contract titles that choose
+  // it. Absent for a caller that knows files only.
+  const exportedByFile = Map.groupBy(
+    codeCensus?.exported ?? [],
+    ({ file }) => file,
+  )
+  // A file can hold a component nobody could read beside a title that names
+  // none of its exports: only the first is covered.
+  const namesNoExport = contract =>
+    exportedByFile
+      .get(contract.sources.code.path)
+      ?.every(({ titles }) => !titles.includes(contract.title)) ?? false
 
   const designByMatchKey = designCensus
     ? new Map((designCensus.entries || []).map(e => [e.matchKey, e]))
@@ -904,13 +917,13 @@ export function runComponentsCheck(
     // nothing yet to compare against. Silent, not a finding (see docblock).
     if (!codePath) continue
 
-    const component = componentsByFile.get(codePath)
+    const component = componentFor(contract)
     if (!component) {
       // The component is there, only its API is unreadable — the contract is
       // covered, and prop parity is skipped because there is nothing to
       // compare, not because the props disagree. The extractor's own
       // `untyped-props-parameter` diagnostic already states the gap.
-      if (unreadableProps.has(codePath)) {
+      if (unreadableProps.has(codePath) && !namesNoExport(contract)) {
         matchedFiles.add(codePath)
         checkUsage(id, codePath)
         continue
@@ -1115,13 +1128,21 @@ export function runComponentsCheck(
     ...(codeCensus?.unreadableProps || []),
   ].sort(compareEntities)
 
-  for (const file of uncontractedFiles) {
-    if (matchedFiles.has(file)) continue
+  // One finding a file, whatever it exports: the file is what a contract's
+  // `sources.code.path` names, and what an exemption already written names.
+  for (const file of new Set(uncontractedFiles)) {
+    const exported = exportedByFile.get(file) ?? []
+    const open = exported.filter(({ titles }) => titles.length === 0)
+    if (matchedFiles.has(file) && open.length === 0) continue
+    const names = open.map(({ name }) => name ?? "an unnamed default export")
     emit("coverage/uncontracted-component", {
       side: "code",
       entity: file,
-      message: `component at "${file}" has no contract referencing it`,
-      data: { path: file },
+      message:
+        exported.length > 1
+          ? `"${file}" exports ${names.length} component(s) with no contract: ${formatList(names)}`
+          : `component at "${file}" has no contract referencing it`,
+      data: { path: file, ...(names.length > 0 ? { components: names } : {}) },
     })
   }
 

@@ -26,7 +26,6 @@ import { hashJson } from "../../core/state.mjs"
 import { loadProvider } from "../../providers/index.mjs"
 import { loadContracts, stripCommentKeys } from "../../spec/contracts.mjs"
 import { resolveFramework } from "../../sources/frameworks.mjs"
-import { componentTitles } from "../component-titles.mjs"
 import { readDesignSnapshot } from "../design-snapshot.mjs"
 import { parseCommandFlags } from "../flags.mjs"
 
@@ -50,9 +49,6 @@ export function buildEntityStates(contracts, { root, config, designHashFor }) {
   const entities = {}
   const skipped = []
   const now = new Date().toISOString()
-  // The same title per file as `audit`'s census, so the hash recorded here is
-  // the hash `components/intent-stale` recomputes there.
-  const titles = componentTitles(contracts)
 
   for (const { id, contract } of contracts) {
     const codePath = contract?.sources?.code?.path
@@ -65,7 +61,9 @@ export function buildEntityStates(contracts, { root, config, designHashFor }) {
     const result = extractComponent(absPath, {
       label: codePath,
       root,
-      title: titles.get(codePath),
+      // The title `audit`'s census reads this contract's component by, so the
+      // hash recorded here is the one `components/intent-stale` recomputes.
+      title: contract.title,
     })
     if (!result.ok) {
       skipped.push({

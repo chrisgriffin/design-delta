@@ -150,6 +150,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { componentLookup } from "../../core/component-lookup.mjs"
 import { compareVersions } from "../../core/version.mjs"
 
 import {
@@ -363,7 +364,7 @@ function renderHuman(result, { componentsDirLabel, tokensFileLabel }) {
   const headerParts = []
   if (result.counts.components !== undefined) {
     headerParts.push(
-      `${result.counts.contracts} contract(s), ${result.counts.components} component(s) under ${componentsDirLabel}`,
+      `${result.counts.contracts} contract(s), ${result.counts.components} component(s) read of ${result.counts.exportedComponents} exported under ${componentsDirLabel}`,
     )
   } else if (result.counts.contracts !== undefined) {
     // `--styles` alone loads contracts (it needs them) without running the
@@ -787,7 +788,13 @@ export async function runAudit(cmdArgv, ctx) {
   // -------------------------------------------------------------------
   // Components surface (Phase 1, #98).
   // -------------------------------------------------------------------
-  let census = { ok: true, components: [], diagnostics: [], skipped: false }
+  let census = {
+    ok: true,
+    components: [],
+    exported: [],
+    diagnostics: [],
+    skipped: false,
+  }
   let usageDiagnostics = []
   let componentFindings = []
 
@@ -828,11 +835,8 @@ export async function runAudit(cmdArgv, ctx) {
   // the same opt-in posture as every convention-gated surface).
   if (scopes.components && designProvider?.bindingPath) {
     // The census knows how a component is exported; the render's import
-    // has to match it (issue #453). Keyed the way `runComponentsCheck` keys
-    // it: by the contract's `sources.code.path`.
-    const componentsByFile = new Map(
-      census.components.map(component => [component.file, component]),
-    )
+    // has to match it (issue #453). Found the way `runComponentsCheck` does.
+    const componentFor = componentLookup(census.components)
     const bindingEntries = []
     for (const { id, contract } of contractsResult.contracts) {
       const bindingFile = designProvider.bindingPath(contract, config)
@@ -841,13 +845,16 @@ export async function runAudit(cmdArgv, ctx) {
       const committed = existsSync(committedPath)
         ? readFileSync(committedPath, "utf8")
         : null
-      const component = componentsByFile.get(contract?.sources?.code?.path)
+      const component = componentFor(contract)
       const status = designProvider.bindingStatus(
         contract,
         config,
         contractApiView(contract),
         committed,
-        { namedExport: component?.namedExport === true },
+        {
+          namedExport: component?.namedExport === true,
+          exportName: component?.exportName,
+        },
       )
       if (status.applicable && status.status !== "match")
         bindingEntries.push({
@@ -1316,7 +1323,12 @@ export async function runAudit(cmdArgv, ctx) {
       ...(needsContracts
         ? { contracts: contractsResult.contracts.length }
         : {}),
-      ...(scopes.components ? { components: census.components.length } : {}),
+      ...(scopes.components
+        ? {
+            components: census.components.length,
+            exportedComponents: census.exported.length,
+          }
+        : {}),
       ...(scopes.tokens
         ? {
             tokens: tokenCensus.tokens.length,

@@ -380,7 +380,7 @@ export function buildCodeConnectModel(
   contract,
   config = {},
   apiView = {},
-  { namedExport = false } = {},
+  { namedExport = false, exportName } = {},
 ) {
   const codePath = contract?.sources?.code?.path
   if (typeof codePath !== "string" || codePath === "") {
@@ -431,6 +431,9 @@ export function buildCodeConnectModel(
     // code census reports; a default import of a named export does not
     // compile (issue #453). Defaults to a default import when unknown.
     namedExport: namedExport === true,
+    // The name the module exports it by, when the contract titles it by
+    // another: `Root`, for the `DialogRoot` of a file read as `Dialog.Root`.
+    ...(exportName ? { exportName } : {}),
     className: codegen.className === true,
     domPassthrough:
       typeof codegen.domPassthrough === "string"
@@ -633,7 +636,7 @@ export function renderCodeConnect(model) {
   return `${renderHeader(model)}
 import figma from "@figma/code-connect"
 
-import ${model.namedExport ? `{ ${model.componentName} }` : model.componentName} from "${model.importPath}"
+import ${model.namedExport ? `{ ${model.exportName ? `${model.exportName} as ` : ""}${model.componentName} }` : model.componentName} from "${model.importPath}"
 
 figma.connect(${model.componentName}, ${JSON.stringify(model.designTarget)}, {
 ${inner}
@@ -986,8 +989,8 @@ export function bindingPath(contract, config = {}) {
  * @param {object} [config]
  * @param {object} [apiView] `contractApiView(contract)`
  * @param {string|null} [committed]
- * @param {{namedExport?: boolean, tsModuleName?: string}} [options]
- *   `namedExport` is what the code census knows about the component — see
+ * @param {{namedExport?: boolean, exportName?: string, tsModuleName?: string}} [options]
+ *   `namedExport` and `exportName` are what the code census knows about the component — see
  *   `buildCodeConnectModel`; `tsModuleName` overrides the module the parse
  *   loads (default `"typescript"`), so a test can exercise its absence
  * @returns {{applicable: false, reason: string} | {applicable: true, outputPath: string, status: "missing"|"stale"|"match"|"compare-unreliable", authored: boolean, expected: string, ceiling?: Array<{id: string, detail: string}>}}

@@ -291,7 +291,9 @@ an unreadable `--config` target, or an unknown rule id in `rules`/`exemptions`.
   },
   counts: {
     contracts?: number,       // present when components/styles/anatomy ran
-    components?: number,      // present when --components ran
+    components?: number,      // present when --components ran — the ones read
+    exportedComponents?: number, // present when --components ran — every
+                              // component the scanned files export, read or not
     tokens?: number,          // present when --tokens ran
     cssVars?: number,         // present when --tokens ran
     styleFiles?: number,      // present when --styles ran
@@ -652,21 +654,23 @@ design-delta scaffold --uncontracted [--json] [--config <path>]
 
 Drafts a `*.contract.json` from a component's props census, rather than
 requiring hand-authoring from scratch. `<Component>` is the PascalCase
-exported name (`SampleButton`); it must match a `.tsx` file's basename
+exported name (`SampleButton`); it matches a `.tsx` file's basename
 under the configured `componentsDir`, with case, hyphens and underscores
 ignored (`SampleButton` → `sample-button.tsx` or `SampleButton.tsx`), or the
 directory of an `index.tsx` (`sample-button/index.tsx`) when that directory
 holds no file named for it (an `index.tsx` beside `sample-button.tsx` is its
 barrel, not a second match). In that file the
 component is the export named `<Component>`, never simply the first one, so a
-file that exports `CardHeader` above `Card` drafts `Card`.
+file that exports `CardHeader` above `Card` drafts `Card`. A name no file is
+called by is looked for among the exports, so `scaffold CardHeader` finds it in
+`card.tsx`.
 
 `--uncontracted` drafts a contract for **every** code component with no
 contract in one pass, instead of hand-driving one invocation per component.
 The worklist is the same census `coverage/uncontracted-component` uses: every
-confirmed component plus every confirmed-but-unreadable-props file, minus
-whatever `sources.code.path` an already-loaded contract claims — so an
-existing contract is never overwritten. A per-component refusal (props
+component every file exports, one contract each, minus those an already-loaded
+contract's `sources.code.path` and `title` choose — so an existing contract is
+never overwritten. A per-component refusal (props
 unreadable, or an output path an existing file already occupies) skips only
 that component, with its reason on stderr, and never aborts the pass; the
 title used for a scaffolded component is the component's own real exported
@@ -692,8 +696,7 @@ shell when: no file matches `<Component>`, more than one file matches
 (no TypeScript install, or a confirmed component whose props extraction
 failed), a contract already exists at the target path (never overwrites), a
 contract anywhere under the contracts directory already declares the same
-`id` or claims the same `sources.code.path` (one that fails to load still
-counts), or the drafted contract fails the same checks `contracts` runs (a
+`id` or claims the same component (one that fails to load still counts), or the drafted contract fails the same checks `contracts` runs (a
 title that is not PascalCase, say): scaffold validates it before writing and
 names each failure instead.
 Anatomy is never a refusal reason — a component whose render shape the

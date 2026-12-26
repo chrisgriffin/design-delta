@@ -46,7 +46,12 @@ describe("sources/frameworks.mjs (the framework-adapter change)", () => {
     }
     expect(a.conventions).toEqual({
       componentFileExtension: ".tsx",
-      nonComponentFileSuffixes: [".stories.tsx", ".test.tsx"],
+      nonComponentFileSuffixes: [
+        ".stories.tsx",
+        ".story.tsx",
+        ".test.tsx",
+        ".spec.tsx",
+      ],
     })
   })
 
