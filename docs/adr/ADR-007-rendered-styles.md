@@ -128,9 +128,14 @@ behind one as referenced.
 
 A rule counts whether or not it matches an element on the page, the same
 standard the text scan has. Asking for a match would call a hover style, or
-the token of a variant the page does not draw, unused. A custom property that
-is only declared, or passed only to one nothing uses, does not count. Neither
-does anything from a page that was not read or is out of date.
+the token of a variant the page does not draw, unused. For the same reason a
+custom property counts whether or not the component is given it: one the
+component declares on itself, or one only a dark rule declares, is used too. A
+custom property that is only declared, or passed only to one nothing uses, does
+not count. Neither does anything from a page that was not read or is out of
+date. What the page's CSS reads is the whole page's, so an edit to any
+contracted component's code or stylesheet makes every saved list out of date,
+while each component's own styles stand until its own files change.
 
 ### 7. The first slice
 

@@ -57,6 +57,20 @@ export function sourceHash(root, contract) {
 }
 
 /**
+ * Every contracted component's own files, hashed. `used` is read from the
+ * whole page's CSS, which a utility class in any of them can add to, so an
+ * edit to any one makes every saved `used` out of date.
+ */
+export function pagesHash(root, contracts) {
+  return hashJson(
+    contracts
+      .filter(({ contract }) => contract)
+      .map(({ id, contract }) => [String(id), sourceHash(root, contract)])
+      .sort(([a], [b]) => compareStrings(a, b)),
+  )
+}
+
+/**
  * What the last `observe` saved for each component the config names now.
  *
  * @param {object} config
@@ -65,6 +79,8 @@ export function sourceHash(root, contract) {
  *   `skipped` says what was not read, for `audit`'s `skipped`: no usable
  *   snapshot, or the pages that could not be read. A component edited since is
  *   an observation with a `reason`, not a skip: the page itself was fine.
+ *   An edit to another component's files drops only `used`, which is the
+ *   page's; the component's own styles still stand.
  */
 export function readObservations(config, { root, snapshotDir, contracts }) {
   const targets = renderedTargets(config, contracts)
@@ -82,6 +98,7 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
   }
 
   const saved = new Map(snapshot.components.map(entry => [entry.id, entry]))
+  const pages = pagesHash(root, contracts)
   const unread = []
   const observations = targets.map(target => {
     const { id, url, selectors, contract } = target
@@ -103,8 +120,13 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
         id,
         reason: `its code changed since it was observed — ${OBSERVE}`,
       }
-    const { variables, used, elements } = entry
-    return { id, variables, used, elements }
+    const { variables, used, usedHash, elements } = entry
+    return {
+      id,
+      variables,
+      ...(used && usedHash === pages ? { used } : {}),
+      elements,
+    }
   })
   return { skipped: unread.length > 0 ? unread.join("; ") : null, observations }
 }

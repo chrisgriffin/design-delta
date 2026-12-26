@@ -26,6 +26,10 @@ const NAMES = [
   "declared",
   "passed-on",
 ]
+// Read by the page's CSS but never given to the component: one it declares on
+// itself, and one only a dark rule declares.
+const UNGIVEN = ["own", "dark"]
+const TOKENS = [...NAMES, ...UNGIVEN].sort()
 
 const PAGE = `<!doctype html><style>
   @import url("/imported.css");
@@ -35,6 +39,9 @@ const PAGE = `<!doctype html><style>
     .bg-primary { background: var(--color-primary) }
     .other:hover { color: var(--hovered, red) }
     @media (width > 1px) { .card { & b { border: 1px solid var(--layered) } } }
+    .bg-primary { --own: rgb(1 2 3); outline-color: var(--own) }
+    .dark { --dark: rgb(1 2 3) }
+    .dark .bg-primary { color: var(--dark) }
   }
 </style>
 <link rel="stylesheet" href="http://other.localhost:PORT/imported.css">
@@ -86,7 +93,7 @@ const project = () => {
       },
     },
     "tokens.json": Object.fromEntries(
-      NAMES.map(name => [
+      TOKENS.map(name => [
         name,
         {
           $type: "color",
@@ -103,6 +110,14 @@ const project = () => {
       sources: { code: { path: "ui/button.tsx" } },
       props: {},
     },
+    "ui/card.tsx": 'export const Card = () => <div className="card" />\n',
+    "ui/card.contract.json": {
+      schemaVersion: 1,
+      id: "card",
+      title: "Card",
+      sources: { code: { path: "ui/card.tsx" } },
+      props: {},
+    },
   })
 }
 
@@ -114,7 +129,7 @@ const unreferenced = async (...flags) =>
 describe("a token used only on a rendered page (issue #245)", () => {
   it("counts once the page's CSS uses it, and not when it is only declared", async () => {
     project()
-    expect(await unreferenced()).toEqual([...NAMES].sort())
+    expect(await unreferenced()).toEqual(TOKENS)
 
     expect((await run("observe")).failures).toEqual([])
     const left = ["declared", "passed-on", "scripted"]
@@ -124,7 +139,19 @@ describe("a token used only on a rendered page (issue #245)", () => {
 
     // An edit to the component makes its page out of date: no evidence.
     writeJsonUnder(root, "ui/button.tsx", "export const Button = () => <b />\n")
-    expect(await unreferenced()).toEqual([...NAMES].sort())
+    expect(await unreferenced()).toEqual(TOKENS)
+  }, 60000)
+
+  it("drops what the page's CSS reads once another component changes", async () => {
+    project()
+    expect((await run("observe")).failures).toEqual([])
+    // The page's CSS is every component's: a class card.tsx drops may be the
+    // last one that read a token, so the list is out of date.
+    writeJsonUnder(root, "ui/card.tsx", "export const Card = () => <div />\n")
+    const after = await unreferenced()
+    expect(after).toEqual(expect.arrayContaining(["hovered", "own", "dark"]))
+    // The button's own styles still stand: its own files are unchanged.
+    expect(after).not.toContain("primary")
   }, 60000)
 })
 
