@@ -1482,13 +1482,15 @@ would otherwise wedge every later `ingest` behind an error no re-gather could
 clear. Re-run `gather --bindings` + `ingest --bindings` if those components
 do still exist.
 
-**Exit codes:** `0` once the snapshot is written (even when every raw file
-was skipped and the census is empty — a legitimate state to report, not a
-failure); `1` when no raw files were given, when `design.provider` is unset
+**Exit codes:** `0` once the snapshot is written, one from a design file that
+holds nothing included; `1` when no raw file was given, or none given to a
+components or `--tokens` ingest could be read, when `design.provider` is unset
 or unknown, when `--bindings` has no `design-components.json` to merge onto,
-or when the assembled snapshot fails its own schema.
+or when the assembled snapshot fails its own schema. Every `1` leaves the
+snapshot already on disk as it was, and `audit` reads a snapshot an older
+version wrote from no raw file as not gathered.
 
-**`--json` payload:**
+**`--json` payload** (`snapshotPath` is `null` when no raw file could be read):
 
 ```
 // no --tokens / --bindings
