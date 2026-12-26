@@ -98,6 +98,25 @@ meets `high-contrast`. Sharing a mode name is the gate: a snapshot with no
 `Mode 1` each share nothing, so the folded comparison runs unchanged and no
 mode finding is raised.
 
+A code token can also carry its modes **itself**, one value per mode in
+`$extensions.mode`. They pair with the variable's modes by name and compare the
+same way, with no `tokenMap` entry. A mode in the token's id or a per-mode
+`tokenMap` entry wins over them. Three things differ:
+
+- No shared name is needed. When the two sides have no mode name in common,
+  every mode is reported as missing on the other side.
+- A variable with a single mode, whatever its name, counts as having none: its
+  value is compared with the token's `$value`, and only the token's modes are
+  reported.
+- The token's `$value` is compared when the variable's default mode is one the
+  token does not carry.
+
+An alias is read in the mode it is resolved for, on both sides: it takes its
+target's value in that same mode, through a chain of aliases, and the target's
+base value (its `$value`, or the variable's default mode) when the target lacks
+the mode. On the design side `ingest` does this, matching a mode by name when
+the target is in another collection or file.
+
 A text style against
 a `typography` token is compared **field by field** on a canonical form
 (family folded; weight as a number, `SemiBold` → 600; size in px; line

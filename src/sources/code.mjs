@@ -571,13 +571,17 @@ function firstLine(message) {
 // project — exact-match-only is this rule's own documented design, so this
 // is a narrowing of the SAME gap, not a new one.
 //
+// `mode` names the mode the value is read in: an alias resolves to its target's
+// value in that same mode, at every hop, and to the target's base value when
+// the target has no such mode (#255). "." is the base value.
+//
 // Returns the CSS (a string, or an object for a multi-property composite),
 // `undefined` when the transform threw, or `UNREADABLE` when it produced a
 // value nobody wrote (issue #53, `leaksUndefined`).
-function resolveTokenCssValue(token, tokensSet) {
+function resolveTokenCssValue(token, tokensSet, mode = ".") {
   let css
   try {
-    css = transformToCss(token, tokensSet)
+    css = transformToCss(token, tokensSet, mode)
   } catch {
     return undefined // malformed/unconvertible value — never a matchable string
   }
@@ -587,12 +591,27 @@ function resolveTokenCssValue(token, tokensSet) {
 // The raw transform, recursing through alias targets. The leak check runs once,
 // on the outermost token, so an alias of an unreadable value and a composite
 // with an unreadable aliased member are caught too.
-function transformToCss(token, tokensSet) {
+function transformToCss(token, tokensSet, mode) {
   return transformCSSValue(token, {
     tokensSet,
     color: { legacyHex: true },
-    transformAlias: aliasTarget => transformToCss(aliasTarget, tokensSet),
+    transformAlias: aliasTarget =>
+      transformToCss(tokenInMode(aliasTarget, mode), tokensSet, mode),
   })
+}
+
+// A Terrazzo token as it is in one of its modes, or the token itself when it
+// has no such mode. Mode names match exactly, as the parser matches them.
+function tokenInMode(token, name) {
+  if (name === "." || !Object.hasOwn(token.mode, name)) return token
+  const mode = token.mode[name]
+  return {
+    ...token,
+    $value: mode.$value,
+    aliasOf: mode.aliasOf,
+    aliasChain: mode.aliasChain,
+    partialAliasOf: mode.partialAliasOf,
+  }
 }
 
 const UNREADABLE = Symbol("unreadable")
@@ -800,22 +819,16 @@ function normalizeToken(token, tokensSet, opacity) {
   // #642), beside `cssValue` and never replacing it: `cssValue` stays the
   // default mode's, which every other reader expects. Resolved through
   // `tokensSet` the same way, so an aliased mode value lands as its target's
-  // color rather than a reference. The opacity extension's alpha, when the
+  // color in that mode rather than a reference. The opacity extension's alpha, when the
   // default value took one, is applied to each mode's value the same way.
   const modeCssValues = {}
   for (const name of entry.modes) {
     if (name === ".") continue
-    const mode = token.mode[name]
-    const modeToken = {
-      ...token,
-      $value: mode.$value,
-      aliasOf: mode.aliasOf,
-      aliasChain: mode.aliasChain,
-      partialAliasOf: mode.partialAliasOf,
-    }
+    const modeToken = tokenInMode(token, name)
     const css = resolveTokenCssValue(
       (alpha !== undefined && withOpacity(modeToken, alpha)) || modeToken,
       tokensSet,
+      name,
     )
     if (typeof css === "string") modeCssValues[name] = css
     else if (css === UNREADABLE) unreadable.push(name)
