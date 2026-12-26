@@ -58,8 +58,9 @@ import {
   readdirSync,
   writeFileSync,
 } from "node:fs"
-import { dirname, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 
+import { toPosixRelative } from "../../core/paths.mjs"
 import {
   DEFAULT_CONFIG_PATH,
   DEFAULT_PATHS,
@@ -89,8 +90,20 @@ export const FLAG_SPEC = {
 // `design.provider`) from "field untouched" (existing value survives).
 const NONE_PROVIDER = "none"
 
-const SCHEMA_RELATIVE_PATH =
-  "./node_modules/design-delta/schema/config.schema.json"
+const SCHEMA = "node_modules/design-delta/schema/config.schema.json"
+
+// The installed schema as an editor looks for it: from the config's own
+// folder. A config in a subfolder, or in a workspace whose packages are
+// installed at the top, has it in a folder above.
+function schemaPath(root, fs) {
+  let dir = root
+  while (!fs.existsSync(join(dir, SCHEMA))) {
+    if (dirname(dir) === dir) return `./${SCHEMA}`
+    dir = dirname(dir)
+  }
+  const path = toPosixRelative(root, join(dir, SCHEMA))
+  return dir === root ? `./${path}` : path
+}
 
 // ---------------------------------------------------------------------------
 // Loading the raw, unresolved existing config (if any) — never the
@@ -150,10 +163,10 @@ function buildPatch({
   return patch
 }
 
-function mergeConfig(existing, patch) {
+function mergeConfig(existing, patch, $schema) {
   const merged = {
     ...existing,
-    $schema: existing.$schema || SCHEMA_RELATIVE_PATH,
+    $schema: existing.$schema || $schema,
     ...(patch.paths
       ? { paths: { ...(existing.paths || {}), ...patch.paths } }
       : {}),
@@ -505,7 +518,7 @@ export async function runInit(cmdArgv, ctx) {
   let work
   let draft = opts.draft
   if (answers !== CANCELLED) {
-    config = mergeConfig(existing, buildPatch(answers))
+    config = mergeConfig(existing, buildPatch(answers), schemaPath(root, fs))
     work = listWork(config, root)
     if (prompts && !draft && work.uncontracted?.length > 0)
       draft = await confirmDraft(prompts, work, config)
