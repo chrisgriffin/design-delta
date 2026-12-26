@@ -10,6 +10,7 @@
  */
 
 import {
+  buildFileIndex,
   compareProperty,
   PROPERTY_DEFS,
   locateElementSelector,
@@ -39,6 +40,9 @@ function contract(id, body) {
 function fileCensus(file, selectors) {
   return { files: [{ file, selectors }] }
 }
+
+// The module's own index of a stylesheet's selectors.
+const fileIndexOf = selectors => buildFileIndex({ selectors })
 
 function selector(sel, { parent = null, declarations = [] } = {}) {
   return { selector: sel, parent, declarations }
@@ -214,32 +218,6 @@ describe("locateVariantSelector — the attribute-selector convention", () => {
     ).toBeNull()
   })
 })
-
-// A tiny helper mirroring `modules/styles.mjs`'s own `buildFileIndex`, kept
-// separate so these direct-function tests do not depend on that private
-// helper's existence.
-function fileIndexOf(selectors) {
-  const bySelectorMap = new Map(
-    selectors.map(entry => [
-      entry.selector,
-      {
-        ...entry,
-        declarations: new Map(entry.declarations.map(d => [d.property, d])),
-      },
-    ]),
-  )
-  const byParent = new Map()
-  for (const entry of selectors) {
-    if (entry.parent !== null) {
-      if (!byParent.has(entry.parent)) byParent.set(entry.parent, [])
-      byParent.get(entry.parent).push(entry.selector)
-    }
-  }
-  const topLevelSelectors = selectors
-    .filter(entry => entry.parent === null)
-    .map(entry => entry.selector)
-  return { bySelector: bySelectorMap, byParent, topLevelSelectors }
-}
 
 // ---------------------------------------------------------------------------
 // compareProperty — the box-grammar precedence machinery, directly.
