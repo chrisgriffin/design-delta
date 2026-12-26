@@ -210,7 +210,9 @@ When the config has a `rendered` block, the `--styles` surface also reads
 `rendered-styles.json`, saved by
 [`observe`](#observe--save-the-rendered-styles-of-each-configured-page), and
 judges each declared binding by what the page showed. A page that was not read
-is named under `skipped.rendered` and by `styles/rendered-unchecked`.
+is named under `skipped.rendered` and by `styles/rendered-unchecked`. One whose
+code or stylesheets changed since it was saved is named under
+`skipped.renderedOutOfDate` instead, and is not scored.
 
 The `--tokens` surface reads the same file: a token the page's CSS uses counts
 as referenced, which is how one used only through a utility class does.
@@ -332,6 +334,8 @@ an unreadable `--config` target, or an unknown rule id in `rules`/`exemptions`.
     designAnatomy?: string,   // anatomy's design half: no layer tree, or --staged
     rendered?: string,        // the config names pages, and some or all were not
                               // read; or --staged, which never reads them
+    renderedOutOfDate?: string, // saved pages older than the code or the styles
+                              // they show, by component, and what changed
     [ruleId: string]: string, // a rule that did not run, keyed by its id:
                               // skipped by --staged, or its parser is missing
   },
@@ -398,7 +402,11 @@ design side (a `design.provider` is set and its `design-components.json` or
 `design-tokens.json` is missing or invalid), or the rendered pages (the config
 has a `rendered` block and `rendered-styles.json` is missing, invalid, or says
 a page could not be read; not under `--staged`). `--allow-skipped` reports those
-as `SKIP` lines instead and lets the run pass on its findings. Every other
+as `SKIP` lines instead and lets the run pass on its findings. A saved page
+older than the code or the styles it shows is named on an `OLD` line and left
+out of the score; each component on it gets a `review`-severity
+`styles/rendered-unchecked` finding, so it fails the run only under
+`--fail-on review`. Every other
 diagnostic (a missing tokens file, a stylesheet that would not parse) is
 reported and does not fail the run.
 
@@ -452,6 +460,7 @@ something was not checked (above) without `--allow-skipped`. `0` otherwise.
   failBelow: number | null,   // null unless --fail-below was given
   allowSkipped: boolean,
   unchecked: { surface: string, reason: string }[],  // what was not checked; gates unless allowSkipped
+  renderedOutOfDate: string | null,  // saved pages older than what they show; never gates
   contracts: { ok: boolean, checked: number, diagnostics: Diagnostic[] },
   findings: {
     counts: {error, warn, review, exempted},
@@ -1579,9 +1588,14 @@ declared token's property reads as `styles/rendered-unchecked`, never as a
 hardcoded value. Only resting styles are read, at 1280 by 800 in the browser's
 default color scheme.
 
-`audit` reports a component as unchecked when its code file, its stylesheet, its
-URL or its selectors changed since it was observed. An edit to a shared
-stylesheet is not noticed until the next `observe`.
+**A saved page goes out of date** when the component's code file, its
+stylesheet, its URL or its selectors change, and when any file the pages share
+does: a stylesheet under `paths.componentsDir` or `paths.styleRoots`, or the
+tokens. `audit` and `verify` name the file that changed and score nothing from
+that page until the next `observe`. A stylesheet that one contract names as its
+own (`sources.code.styles`) puts only that component out of date. A stylesheet
+outside those folders is not noticed, so list its folder in `paths.styleRoots`;
+nor is a shared code file that styles are written in.
 
 **Exit codes:** `0` when every named component was read. `1` when any was not:
 the file is still written, with the reason in place of its styles. Also `1` on a

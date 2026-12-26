@@ -4,11 +4,13 @@
  * both agree on which components are named and when a saved one is out of date.
  */
 
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import * as nodeFs from "node:fs"
+import { join, resolve } from "node:path"
 
+import { resolvePaths } from "../core/config.mjs"
+import { collectFilesSorted, toPosixRelative } from "../core/paths.mjs"
 import { hashJson } from "../core/state.mjs"
-import { compareStrings } from "../core/text.mjs"
+import { compareStrings, formatList } from "../core/text.mjs"
 import {
   RENDERED_FILE,
   validateRenderedStyles,
@@ -16,6 +18,10 @@ import {
 import { readDesignSnapshot } from "./design-snapshot.mjs"
 
 const OBSERVE = "run `design-delta observe`"
+
+// Every language a stylesheet is written in: this only asks whether the file
+// changed, so nothing here has to parse it.
+const STYLESHEETS = [".css", ".scss", ".sass", ".less", ".styl"]
 
 // `_` keys are comments, as everywhere in the config.
 const named = block =>
@@ -43,17 +49,120 @@ export function renderedTargets(config, contracts) {
 export const missingContract = ({ id, contract }) =>
   contract ? undefined : `no valid contract has the id "${id}"`
 
+// A file's text, or null when it is missing or cannot be read: the census
+// that reads it for the audit reports why.
+const textOf = (fs, file) => {
+  try {
+    return fs.readFileSync(file, "utf8")
+  } catch {
+    return null
+  }
+}
+
 /** The component's own files, hashed: its code and its named stylesheet. */
-export function sourceHash(root, contract) {
+export function sourceHash(root, contract, fs = nodeFs) {
   const { path, styles } = contract.sources?.code ?? {}
   return hashJson(
-    [path, styles].map(file => {
-      const absolute = file && join(root, file)
-      return absolute && existsSync(absolute)
-        ? readFileSync(absolute, "utf8")
-        : null
-    }),
+    [path, styles].map(file => (file ? textOf(fs, join(root, file)) : null)),
   )
+}
+
+/**
+ * The files any page can draw its styles from, hashed by path: every
+ * stylesheet under `paths.componentsDir` and `paths.styleRoots`, and the
+ * tokens. A stylesheet that one contract names as its own is left to that
+ * component's `sourceHash`, so editing it leaves the other pages standing.
+ * A folder or a file that cannot be read is left out and reported in
+ * `diagnostics`, worded as the style census words it so `audit` says it once.
+ * `fs` is injectable, as `collectFilesSorted`'s is.
+ *
+ * @returns {Record<string, string>}
+ */
+export function sharedStyleHashes(
+  config,
+  { root, contracts, diagnostics, fs = nodeFs },
+) {
+  const { componentsDir, styleRoots, tokensFile, ignore } = resolvePaths(config)
+  const named = contracts
+    .map(({ contract }) => contract.sources?.code?.styles)
+    .filter(Boolean)
+    .map(file => resolve(root, file))
+  const isOwn = file => named.filter(name => name === file).length === 1
+
+  const tokens = tokensFile && resolve(root, tokensFile)
+  const under = (dir, suffixes, key) =>
+    collectFilesSorted(resolve(root, dir), suffixes, fs, {
+      root,
+      ignore,
+      key,
+      diagnostics,
+    })
+  const files = [
+    ...[
+      [componentsDir, "paths.componentsDir"],
+      ...styleRoots.map(dir => [dir, "paths.styleRoots"]),
+    ]
+      .filter(([dir]) => Boolean(dir))
+      .flatMap(([dir, key]) =>
+        under(dir, STYLESHEETS, key)
+          .filter(file => !isOwn(file))
+          .map(file => [file, key]),
+      ),
+    ...(!tokens || !fs.existsSync(tokens)
+      ? []
+      : fs.statSync(tokens).isDirectory()
+        ? under(tokens, [".json"], "paths.tokensFile")
+        : [tokens]
+    ).map(file => [file, "paths.tokensFile"]),
+  ]
+  const read = ([file, key]) => {
+    const label = toPosixRelative(root, file)
+    try {
+      return [[label, hashJson(fs.readFileSync(file, "utf8"))]]
+    } catch (err) {
+      diagnostics.push({
+        code: "read-error",
+        file: label,
+        key,
+        message: `could not read ${label} (under ${key}): ${err.message}`,
+      })
+      return []
+    }
+  }
+  return Object.fromEntries(
+    files.flatMap(read).sort(([a], [b]) => compareStrings(a, b)),
+  )
+}
+
+const NAMED_AT_MOST = 3
+
+// "a, b and c", or "a, b, c and 4 more" past the first few.
+const some = items =>
+  formatList(
+    items.length > NAMED_AT_MOST
+      ? [
+          ...items.slice(0, NAMED_AT_MOST),
+          `${items.length - NAMED_AT_MOST} more`,
+        ]
+      : items,
+  )
+
+// The shared files added, edited or removed since the snapshot, or undefined.
+function changedStyles(saved, now) {
+  const changed = [...new Set([...Object.keys(saved), ...Object.keys(now)])]
+    .filter(file => saved[file] !== now[file])
+    .sort(compareStrings)
+  return changed.length > 0
+    ? `${some(changed)} changed since it was observed — ${OBSERVE}`
+    : undefined
+}
+
+// Components by the reason they are out of date, as one line.
+function outOfDateLine(outOfDate) {
+  const byReason = Map.groupBy(outOfDate, ({ reason }) => reason)
+  return [...byReason]
+    .map(([reason, all]) => `${some(all.map(({ id }) => id))}: ${reason}`)
+    .join("; ")
 }
 
 /**
@@ -75,10 +184,11 @@ export function pagesHash(root, contracts) {
  *
  * @param {object} config
  * @param {{root: string, snapshotDir: string, contracts: object[]}} options
- * @returns {{skipped: string|null, observations: Array<{id: string, reason?: string, variables?: string[], used?: string[], elements?: object[]}>}}
+ * @returns {{skipped: string|null, outOfDate: string|null, diagnostics: object[], observations: Array<{id: string, reason?: string, variables?: string[], used?: string[], elements?: object[]}>}}
  *   `skipped` says what was not read, for `audit`'s `skipped`: no usable
- *   snapshot, or the pages that could not be read. A component edited since is
- *   an observation with a `reason`, not a skip: the page itself was fine.
+ *   snapshot, or the pages that could not be read. A component whose code or
+ *   styles were edited since is in `outOfDate` instead: the page itself was
+ *   fine. Both leave the component an observation with only a `reason`.
  *   An edit to another component's files drops only `used`, which is the
  *   page's; the component's own styles still stand.
  */
@@ -93,15 +203,35 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
     const why = `${reason ?? `no ${path}`} — ${OBSERVE}`
     return {
       skipped: why,
+      outOfDate: null,
+      diagnostics: [],
       observations: targets.map(({ id }) => ({ id, reason: why })),
     }
   }
 
   const saved = new Map(snapshot.components.map(entry => [entry.id, entry]))
+  const { stylesheets } = snapshot
+  const unreadable = []
+  const restyled =
+    stylesheets &&
+    changedStyles(
+      stylesheets,
+      sharedStyleHashes(config, { root, contracts, diagnostics: unreadable }),
+    )
+  // Why a saved entry no longer describes the component, or undefined.
+  const staleReason = ({ url, selectors, contract }, entry) => {
+    if (hashJson([entry.url, entry.selectors]) !== hashJson([url, selectors]))
+      return `its page or selectors changed since it was observed — ${OBSERVE}`
+    if (entry.sourceHash !== sourceHash(root, contract))
+      return `its code changed since it was observed — ${OBSERVE}`
+    return restyled
+  }
+
   const pages = pagesHash(root, contracts)
   const unread = []
+  const stale = []
   const observations = targets.map(target => {
-    const { id, url, selectors, contract } = target
+    const { id } = target
     const entry = saved.get(id)
     const failed =
       missingContract(target) ??
@@ -110,16 +240,11 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
       unread.push(`${id}: ${failed}`)
       return { id, reason: failed }
     }
-    if (hashJson([entry.url, entry.selectors]) !== hashJson([url, selectors]))
-      return {
-        id,
-        reason: `its page or selectors changed since it was observed — ${OBSERVE}`,
-      }
-    if (entry.sourceHash !== sourceHash(root, contract))
-      return {
-        id,
-        reason: `its code changed since it was observed — ${OBSERVE}`,
-      }
+    const reason = staleReason(target, entry)
+    if (reason) {
+      stale.push({ id, reason })
+      return { id, reason }
+    }
     const { variables, used, usedHash, elements } = entry
     return {
       id,
@@ -128,7 +253,20 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
       elements,
     }
   })
-  return { skipped: unread.length > 0 ? unread.join("; ") : null, observations }
+  return {
+    skipped: unread.length > 0 ? unread.join("; ") : null,
+    outOfDate: stale.length > 0 ? outOfDateLine(stale) : null,
+    diagnostics: stylesheets
+      ? unreadable
+      : [
+          {
+            code: "rendered-snapshot-no-stylesheets",
+            file: path,
+            message: `an earlier version saved it without the project's stylesheets, so an edit to one is not noticed — ${OBSERVE}`,
+          },
+        ],
+    observations,
+  }
 }
 
 /**

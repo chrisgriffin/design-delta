@@ -14,6 +14,13 @@
       "type": "string",
       "description": "The design-delta version that read the pages."
     },
+    "stylesheets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Each stylesheet any page can draw on, and the tokens, hashed when the pages were read, by path from the project root. A stylesheet one contract names as its own is in that component's `sourceHash` instead. Absent on a snapshot an earlier version saved."
+    },
     "components": {
       "type": "array",
       "items": {

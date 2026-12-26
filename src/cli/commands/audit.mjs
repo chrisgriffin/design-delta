@@ -934,6 +934,8 @@ export async function runAudit(cmdArgv, ctx) {
   const readsPages = Boolean(config.rendered) && scopes.styles
   let renderedSkipped =
     readsPages && stagedScope ? STAGED_RENDERED_REASON : null
+  let renderedOutOfDate = null
+  let renderedDiagnostics = []
   let renderedCounts = {}
   let everyPageRead = false
   // What a read page could not answer, per binding (ADR-007).
@@ -980,14 +982,16 @@ export async function runAudit(cmdArgv, ctx) {
     }
 
     if (readsPages && !stagedScope) {
-      const { skipped: unread, observations } = observed
+      const { observations } = observed
+      renderedOutOfDate = observed.outOfDate
+      renderedDiagnostics = observed.diagnostics
       const { findings: renderedFindings, judged } = runRenderedCheck(
         contractsResult.contracts,
         observations,
         config,
       )
       styleFindings = styleFindings.concat(renderedFindings)
-      renderedSkipped = unread
+      renderedSkipped = observed.skipped
       everyPageRead = judged.size === observations.length
       renderedUnchecked = renderedFindings.filter(
         finding => finding.ruleId === "styles/rendered-unchecked",
@@ -1240,6 +1244,7 @@ export async function runAudit(cmdArgv, ctx) {
       ? { "styles/styling-unread": stylingUnreadSkipped }
       : {}),
     ...(renderedSkipped ? { rendered: renderedSkipped } : {}),
+    ...(renderedOutOfDate ? { renderedOutOfDate } : {}),
     ...(designTokensReason || designTokenSnapshotMissing
       ? { designTokens: designTokensReason || designTokenSnapshotMissing }
       : {}),
@@ -1375,6 +1380,7 @@ export async function runAudit(cmdArgv, ctx) {
         ? [...tokenCensus.diagnostics, ...cssVarCensus.diagnostics]
         : []),
       ...(scopes.styles ? styleCensus.diagnostics : []),
+      ...renderedDiagnostics,
       ...(scopes.anatomy ? jsxCensus.diagnostics : []),
       // Two distinct causes share `designReason`, so the diagnostic names
       // which one applies: a config naming an unknown provider (no
