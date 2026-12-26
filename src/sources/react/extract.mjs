@@ -1138,10 +1138,16 @@ function readComponent({ ts, file, program, sourceFile }, title) {
     // A component that takes no parameter HAS no props. That is an answer,
     // so it censuses like any other component — with an empty prop list —
     // and joins `components` rather than the unreadable pile (issue #152).
+    // An unknown wrapper can still add a prop the function never takes.
     if (shape === "propless")
       return {
         ok: true,
-        component: { file, props: [], ...identity },
+        component: {
+          file,
+          props: [],
+          ...identity,
+          ...(wrapper ? { partialProps: true } : {}),
+        },
         diagnostics: [],
       }
 
@@ -1358,18 +1364,38 @@ export const titlesOf = (titles, label) => [titles?.get(label) ?? []].flat()
  * @param {string[]} files absolute paths
  * @param {{tsModuleName?: string, root: string, titles?: Map<string, string|string[]>}} options
  *   as `extractComponents` takes them
- * @returns {{skipped?: string, exported: Array<{file: string, name: string|undefined, titles: string[]}>}}
+ * @returns {{skipped?: string, exported: Array<{file: string, name: string|undefined, titles: string[]}>, diagnostics: object[]}}
+ *   a file that is missing or cannot be read lists nothing and adds a
+ *   diagnostic, where `extractComponents` records one too
  */
 export function listComponents(files, { tsModuleName, root, titles }) {
   const { ts, message } = resolveTypeScript({ tsModuleName, root })
-  if (!ts) return { skipped: message, exported: [] }
+  if (!ts) return { skipped: message, exported: [], diagnostics: [] }
   const options = compilerOptions(ts)
-  return {
-    exported: files.flatMap(file => {
-      const label = toPosixRelative(root, file)
-      const sourceFile = parseFile(ts, file, options, root)
+  const diagnostics = []
+  const exported = files.flatMap(file => {
+    const label = toPosixRelative(root, file)
+    const sourceFile = readSyntax(ts, file, options, root)
+    if (sourceFile)
       return exportedComponents(ts, sourceFile, label, titlesOf(titles, label))
-    }),
+    diagnostics.push({
+      code: "missing-source-file",
+      file: label,
+      message: `TypeScript could not load ${label}`,
+    })
+    return []
+  })
+  return { exported, diagnostics }
+}
+
+// A file's syntax, or undefined when it is missing or cannot be read.
+function readSyntax(ts, file, options, root) {
+  try {
+    return defaultFs.existsSync(file)
+      ? parseFile(ts, file, options, root)
+      : undefined
+  } catch {
+    return undefined
   }
 }
 

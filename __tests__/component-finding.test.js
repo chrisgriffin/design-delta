@@ -95,6 +95,22 @@ describe("a component a library's own wrapper makes", () => {
     })
   })
 
+  it.each([
+    ["an unknown wrapper", "export const Icon = untyped(() => <svg />)", true],
+    [
+      "a known one",
+      'import { memo } from "react"\nexport const Icon = memo(() => <svg />)',
+      false,
+    ],
+  ])(
+    "takes no props, maybe not all of them, through %s",
+    (_how, body, partial) => {
+      const [icon] = readChip(body).components
+      expect(icon).toMatchObject({ name: "Icon", props: [] })
+      expect(Boolean(icon.partialProps)).toBe(partial)
+    },
+  )
+
   it("is read by what the wrapper returns when its function is untyped", () => {
     const census = readChip(`
       type ChipProps = { label: string } & { tone?: string }
@@ -252,6 +268,40 @@ describe("a default export with a lowercase name", () => {
     expect(census.exported).toHaveLength(found ? 1 : 0)
   })
 
+  it.each([
+    ["a returned variable", "card(p: P) { const el = <section />; return el }"],
+    ["a helper's result", "card(p: P) { return render(p) }"],
+    [
+      "its children",
+      "card(p: P & { children?: unknown }) { return p.children }",
+    ],
+  ])("is one when it renders through %s", (_how, body) => {
+    const census = read({
+      "card.tsx": `declare const render: (p: unknown) => null\ntype P = { a?: string }\nexport default function ${body}`,
+    })
+    expect(census.exported).toHaveLength(1)
+  })
+
+  it.each([
+    ["a function", "makeChip() { return () => <b /> }"],
+    [
+      "an object of them, by name",
+      "makeChip() { function Chip() { return <b /> } return { Chip } }",
+    ],
+    [
+      "an object of them, inline",
+      "makeChip() { return { Chip: () => <b /> } }",
+    ],
+    [
+      "a list of them",
+      "makeChip() { const Chip = () => <b />; return [Chip] }",
+    ],
+  ])("is not one when it returns %s", (_what, body) => {
+    expect(
+      read({ "chip.tsx": `export default function ${body}` }).exported,
+    ).toEqual([])
+  })
+
   it("is one through an arrow that is only markup", () => {
     expect(
       named(
@@ -299,7 +349,81 @@ describe("a file that exports several components", () => {
     expect(none).toEqual({
       skipped: expect.stringContaining("typescript"),
       exported: [],
+      diagnostics: [],
     })
+  })
+
+  it("is listed past a file it cannot read, as a diagnostic", () => {
+    root = makeTempRoot("dd-finding-", { "card.tsx": PARTS })
+    const listed = listComponents(
+      [join(root, "card.tsx"), join(root, "gone.tsx")],
+      { root },
+    )
+    expect(listed.exported.map(({ name }) => name)).toEqual([
+      "Card",
+      "CardHeader",
+    ])
+    expect(listed.diagnostics).toEqual([
+      expect.objectContaining({
+        code: "missing-source-file",
+        file: "gone.tsx",
+      }),
+    ])
+  })
+
+  it.each([
+    [
+      "after",
+      "export function Foo(props: P) { return <b /> }\nexport default observer(Foo)",
+    ],
+    [
+      "before",
+      "export default observer(Foo)\nexport function Foo(props: P) { return <b /> }",
+    ],
+    [
+      "by a variable",
+      "export const Foo = (props: P) => <b />\nexport default observer(Foo)",
+    ],
+  ])(
+    "lists a default export wrapping a named component %s it once",
+    (_where, body) => {
+      const census = read(
+        {
+          "foo.tsx": `declare const observer: <T,>(c: T) => T\ntype P = { a: string }\n${body}`,
+        },
+        new Map([["foo.tsx", ["Foo"]]]),
+      )
+      expect(census.exported).toEqual([
+        { file: "foo.tsx", name: "Foo", titles: ["Foo"] },
+      ])
+    },
+  )
+
+  it("names a default-exported namespace part for the file, imported as the default", () => {
+    const parts = `
+      import { forwardRef } from "react"
+      type CP = { inset?: boolean }
+      export const Root = () => <div />
+      export const Trigger = () => <button />
+      const Content = forwardRef<HTMLDivElement, CP>((props, ref) => <div ref={ref} />)
+      export default Content`
+    for (const titles of [
+      undefined,
+      new Map([["dialog.tsx", ["DialogContent"]]]),
+    ]) {
+      const census = read({ "dialog.tsx": parts }, titles)
+      expect(named(census)).toEqual([
+        "DialogRoot",
+        "DialogTrigger",
+        "DialogContent",
+      ])
+      const content = census.components.find(c => c.name === "DialogContent")
+      expect(content).toMatchObject({ namedExport: false })
+      expect(content).not.toHaveProperty("exportName")
+      if (titles) expect(content.props.map(p => p.name)).toEqual(["inset"])
+      removeTempRoot(root)
+      root = undefined
+    }
   })
 
   it("names a namespace's parts for the file, and answers to either name", () => {
@@ -451,6 +575,26 @@ describe("the commands", () => {
         .filter(f => f.ruleId === "coverage/contract-only")
         .map(f => f.entity),
     ).toEqual(["gone"])
+  })
+
+  it("names the exports a misspelled title chooses none of, as scaffold does", async () => {
+    project({
+      "ui/card.tsx": PARTS,
+      "contracts/crad.contract.json": {
+        schemaVersion: 1,
+        id: "crad",
+        title: "Crad",
+        sources: { code: { path: "ui/card.tsx" } },
+        anatomy: { root: { type: "container", element: "section" } },
+        props: {},
+      },
+    })
+    expect(uncontracted(await audit())).toEqual([
+      [
+        '"ui/card.tsx" exports 2 component(s) with no contract: Card and CardHeader',
+        ["Card", "CardHeader"],
+      ],
+    ])
   })
 
   it("writes a drafted contract where an absolute contracts folder says", async () => {

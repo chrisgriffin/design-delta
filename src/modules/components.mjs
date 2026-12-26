@@ -1123,9 +1123,13 @@ export function runComponentsCheck(
   // `unreadableProps` carries confirmed components only: a file that declares
   // no component at all (a re-export barrel) is in neither list, because
   // adding it would invent authoring work rather than surface it.
+  // A file only the export list knows (its one contract's title chooses no
+  // export) still has components with no contract: the same census
+  // `scaffold --uncontracted` drafts from.
   const uncontractedFiles = [
     ...(codeCensus?.components || []).map(component => component.file),
     ...(codeCensus?.unreadableProps || []),
+    ...exportedByFile.keys(),
   ].sort(compareEntities)
 
   // One finding a file, whatever it exports: the file is what a contract's

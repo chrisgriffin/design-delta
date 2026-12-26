@@ -29,8 +29,9 @@
  * A name that starts lowercase (`useThing`, `formatLabel`) is never a
  * component: React renders a lowercase tag as a DOM element, so such a
  * function cannot be one. A default export hands its importer no name, so its
- * own is not held against it: `export default function chip()` is a component
- * when it returns markup, and a hook or a factory is not.
+ * own is not held against it: `export default function chip()` is a
+ * component, whatever it renders through (a variable, a helper), unless it is
+ * a hook (`use…`) or a factory, returning a function or an object of them.
  *
  * NAMES. A component is named by its export, with one exception. A file that
  * exports `Root` beside others, and none under its own name, is a namespace: it is read as
@@ -98,17 +99,77 @@ function rendersMarkup(ts, node) {
   )
 }
 
-// Whether a function returns markup itself, not through one it creates: what
-// tells a component from a factory that makes components.
-function returnsMarkup(ts, fn) {
-  const visit = node =>
-    !ts.isFunctionLike(node) &&
-    (ts.isReturnStatement(node)
-      ? Boolean(node.expression && rendersMarkup(ts, node.expression))
-      : Boolean(ts.forEachChild(node, visit)))
-  return ts.isBlock(fn.body) ? visit(fn.body) : rendersMarkup(ts, fn.body)
+// React's own rule for a hook's name: `use`, then the end or a capital.
+const HOOK_NAME = /^use(?:[A-Z0-9]|$)/
+
+// Every expression a function can return, nested functions' own left out.
+function returnedExpressions(ts, fn) {
+  if (!ts.isBlock(fn.body)) return [fn.body]
+  const found = []
+  const visit = node => {
+    if (ts.isFunctionLike(node)) return
+    if (ts.isReturnStatement(node)) {
+      if (node.expression) found.push(node.expression)
+      return
+    }
+    ts.forEachChild(node, visit)
+  }
+  ts.forEachChild(fn.body, visit)
+  return found
 }
 
+// Whether an expression is a function: one written there, or a known
+// wrapper's call around one.
+const isFunctionValue = (ts, node) => {
+  const expr = stripExpression(ts, node)
+  return Boolean(
+    expr &&
+    (ts.isArrowFunction(expr) ||
+      ts.isFunctionExpression(expr) ||
+      unwrapHoc(ts, expr)),
+  )
+}
+
+// The names a function's body binds to functions of its own.
+function innerFunctionNames(ts, fn) {
+  const names = new Set()
+  if (!ts.isBlock(fn.body)) return names
+  const visit = node => {
+    if (ts.isFunctionDeclaration(node) && node.name) names.add(node.name.text)
+    else if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      isFunctionValue(ts, node.initializer)
+    )
+      names.add(node.name.text)
+    if (!ts.isFunctionLike(node)) ts.forEachChild(node, visit)
+  }
+  ts.forEachChild(fn.body, visit)
+  return names
+}
+
+// Whether a function makes components rather than being one: it returns a
+// function, or an object or array holding one.
+function isFactory(ts, fn) {
+  const inner = innerFunctionNames(ts, fn)
+  const makesOne = node => {
+    const expr = stripExpression(ts, node)
+    if (!expr) return false
+    if (ts.isIdentifier(expr)) return inner.has(expr.text)
+    if (ts.isObjectLiteralExpression(expr))
+      return expr.properties.some(property =>
+        ts.isShorthandPropertyAssignment(property)
+          ? inner.has(property.name.text)
+          : ts.isPropertyAssignment(property)
+            ? makesOne(property.initializer)
+            : ts.isMethodDeclaration(property),
+      )
+    if (ts.isArrayLiteralExpression(expr)) return expr.elements.some(makesOne)
+    return isFunctionValue(ts, expr)
+  }
+  return returnedExpressions(ts, fn).some(makesOne)
+}
 function hasModifier(ts, node, kind) {
   if (!ts.canHaveModifiers(node)) return false
   return Boolean(
@@ -320,12 +381,34 @@ function nameForNamespace(components, base) {
     if (!component.name || component.name.startsWith(prefix)) continue
     const full = `${prefix}${component.name}`
     if (names.has(full)) continue
-    component.aliases.set(full, {
-      ...component.aliases.get(component.name),
-      exportName: component.name,
-    })
+    // A default-exported part is imported as the default, under any name.
+    const key = component.aliases.has(component.name)
+      ? component.name
+      : "default"
+    const via = component.aliases.get(key)
+    component.aliases.set(full, { ...via, exportName: key })
+    if (key === "default") component.aliases.set(key, { ...via, name: full })
     component.name = full
   }
+}
+
+// `export function Foo` beside `export default observer(Foo)`: the default
+// export is another name for Foo, not a second component also called Foo,
+// which no contract title could ever choose over the named one.
+function foldWrappedDefaults(components) {
+  return components.filter(component => {
+    if (component.aliases.size !== 1 || !component.aliases.has("default"))
+      return true
+    const named = components.find(
+      other =>
+        other !== component &&
+        other.fn === component.fn &&
+        other.aliases.has(component.name),
+    )
+    if (!named) return true
+    named.aliases.set("default", component.aliases.get("default"))
+    return false
+  })
 }
 
 /**
@@ -340,7 +423,7 @@ function nameForNamespace(components, base) {
  * BProps>(Inner)`), and the component picked as B must read BProps, not the
  * type of whichever export came first.
  *
- * @returns {Array<{fn: object, propsTypeNode: object|null, name: string|undefined, localName: string|undefined, aliases: Map<string, {propsTypeNode: object|null, localName: string|undefined, wrapper: object|undefined, exportName?: string}>}>}
+ * @returns {Array<{fn: object, propsTypeNode: object|null, name: string|undefined, localName: string|undefined, aliases: Map<string, {propsTypeNode: object|null, localName: string|undefined, wrapper: object|undefined, exportName?: string, name?: string}>}>}
  *   `name` is the exported identifier for a named export and the declaration's
  *   own name for a default one (undefined when anonymous); `aliases` maps
  *   every name the module exports it under, `default` included, to what that
@@ -356,10 +439,13 @@ function findExportedComponents(ts, sourceFile) {
     // The case rule reads only the name an importer receives: a lowercase
     // export name would render as a DOM tag, so it is a helper, not a
     // component. A default export hands the importer no name at all (it
-    // names it on import), so what it returns decides instead.
+    // names it on import), so only a hook's name or a factory's return
+    // rules it out.
     if (
       !isPascalCase(name ?? "Anonymous") &&
-      (!entry.isDefault || !returnsMarkup(ts, resolved.fn))
+      (!entry.isDefault ||
+        HOOK_NAME.test(name ?? "") ||
+        isFactory(ts, resolved.fn))
     )
       continue
     const viaExport = {
@@ -387,7 +473,7 @@ function findExportedComponents(ts, sourceFile) {
       aliases: new Map([[entry.exportName, viaExport]]),
     })
   }
-  const components = [...byFn.values()]
+  const components = foldWrappedDefaults([...byFn.values()])
   nameForNamespace(components, fileBase(sourceFile.fileName))
   return components
 }
@@ -452,14 +538,15 @@ export function findComponent(ts, sourceFile, { title, fileName } = {}) {
   // `findExportedComponents`), never the first export's of the same function.
   const pick = (candidate, exportName) => {
     const via = candidate.aliases.get(exportName)
+    const imported = via.exportName ?? exportName
     return {
       fn: candidate.fn,
       propsTypeNode: via.propsTypeNode,
       declaredTypeNode: via.declaredTypeNode,
-      name: exportName === "default" ? via.localName : exportName,
-      namedExport: exportName !== "default",
+      name: exportName === "default" ? (via.name ?? via.localName) : exportName,
+      namedExport: imported !== "default",
       wrapper: via.wrapper,
-      exportName: via.exportName,
+      exportName: imported === "default" ? undefined : via.exportName,
     }
   }
 
