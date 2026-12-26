@@ -559,7 +559,7 @@ same findings always give the same ids.
 attribute or mode it is about), so the entry covers that finding and not the
 next one of the same rule on the same entity; it is left out for a finding
 that declares none. An entry already there that covers it is not written
-again.
+again, unless its `expires` date has passed: the new entry replaces that one.
 
 `accept` and `waive` need a reason and `track` an issue reference. An answer
 can cover some of a decision's entities and leave the rest for later. A
