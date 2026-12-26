@@ -5,7 +5,13 @@ case beside `TIMING`: the vendor's easing vocabulary stays in the provider,
 and the engine reads a plain `cubic-bezier(…)` string, the same spelling the
 code side renders a `cubicBezier` token as. `censusVariables` names each
 easing it could not store, with its type, in the `unresolved` list `ingest`
-already reports by name.
+already reports by name. `comparableForm` in `src/modules/tokens.mjs` reads a
+`cubic-bezier(…)` on either side as its four points rounded to four places,
+as every other number there is, so a code curve written past four places
+still agrees with the design tool's rounded copy.
+
+Not covered: the tool's named easing presets (`EASE_OUT` and the rest) are
+skipped by type; the issue scopes the work to a custom cubic bezier.
 
 Not changed: `normalizationSince` — the change adds records and alters no
 existing one.

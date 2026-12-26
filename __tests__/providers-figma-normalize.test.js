@@ -1260,19 +1260,19 @@ describe("censusTokensFromRaw — a native easing variable (#278)", () => {
       {
         name: "easing/alias-of-bounce",
         reason: expect.stringMatching(
-          /"Value" is CUSTOM_SPRING, not a cubic bezier/,
+          /"Value" is CUSTOM_SPRING, not a custom cubic bezier/,
         ),
       },
       {
         name: "easing/bounce",
         reason: expect.stringMatching(
-          /"Value" is CUSTOM_SPRING, not a cubic bezier/,
+          /"Value" is CUSTOM_SPRING, not a custom cubic bezier/,
         ),
       },
       {
         name: "easing/mixed",
         reason: expect.stringMatching(
-          /"Reduced" is CUSTOM_SPRING, not a cubic bezier/,
+          /"Reduced" is CUSTOM_SPRING, not a custom cubic bezier/,
         ),
       },
     ])
@@ -1305,7 +1305,9 @@ describe("censusTokensFromRaw — a native easing variable (#278)", () => {
       ],
       [
         "easing/untyped",
-        expect.stringContaining('"Value" is of no type, not a cubic bezier'),
+        expect.stringContaining(
+          '"Value" is of no type, not a custom cubic bezier',
+        ),
       ],
     ])
   })
@@ -1321,8 +1323,22 @@ describe("censusTokensFromRaw — a native easing variable (#278)", () => {
     expect(unresolved).toBeUndefined()
   })
 
+  it("a native easing variable whose default mode aliases an ungathered variable is still counted when another mode is named", () => {
+    const { skipped, unresolved } = census([
+      easing("VariableID:1:1", "easing/half-library", {
+        "1:0": { type: "VARIABLE_ALIAS", id: "VariableID:lib/9:9" },
+        "1:1": { type: "CUSTOM_SPRING" },
+      }),
+    ])
+    expect(skipped).toBe(1)
+    expect(unresolved.map(entry => entry.name)).toEqual(["easing/half-library"])
+  })
+
   // The issue's case, from the code's `tokens.json` through the report.
-  const auditEasing = async codeCurve =>
+  const auditEasing = async (
+    codeCurve,
+    designCurve = [0.215, 0.61, 0.355, 1],
+  ) =>
     withSyntheticProject(
       async project => {
         writeFileSync(
@@ -1333,7 +1349,7 @@ describe("censusTokensFromRaw — a native easing variable (#278)", () => {
         )
         const { tokens } = census([
           easing("VariableID:1:1", "easing/out", {
-            "1:0": bezier(0.215, 0.61, 0.355, 1),
+            "1:0": bezier(...designCurve),
           }),
           {
             id: "VariableID:1:2",
@@ -1366,5 +1382,10 @@ describe("censusTokensFromRaw — a native easing variable (#278)", () => {
     expect(wrong).toHaveLength(1)
     expect(wrong[0].message).toContain("easing")
     expect(await auditEasing([0.215, 0.61, 0.355, 1])).toEqual([])
+  })
+
+  it("a native easing variable is compared at the rounding both sides share: points past four places still agree", async () => {
+    const curve = [0.333333, 0, 0.666667, 1]
+    expect(await auditEasing(curve, curve)).toEqual([])
   })
 })

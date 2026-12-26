@@ -1521,8 +1521,9 @@ as a text style's `lineHeight: {unit: "AUTO"}`, is omitted; a malformed raw
 entry (`null` in a list) is skipped with its reason, and the rest ingests.
 An easing variable holding a cubic bezier is stored as
 `cubic-bezier(x1, y1, x2, y2)`, the spelling a code `cubicBezier` token
-renders as; any other easing (a spring, say) has no such spelling and is
-skipped by name, with its type as the reason.
+renders as, and both sides' points are compared rounded to four places; any
+other easing type (a spring, a named preset) is skipped by name, with its
+type as the reason.
 
 ### A partial gather never drops another pass's fields
 

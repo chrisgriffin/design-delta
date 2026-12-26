@@ -631,7 +631,7 @@ function easingOf(raw) {
   const type =
     isRecord(raw) && typeof raw.type === "string" ? raw.type : "of no type"
   if (type !== "CUSTOM_CUBIC_BEZIER")
-    return { reason: `${type}, not a cubic bezier` }
+    return { reason: `${type}, not a custom cubic bezier` }
   const curve = raw.easingFunctionCubicBezier
   const points = isRecord(curve)
     ? [curve.x1, curve.y1, curve.x2, curve.y2].map(finite4)
@@ -791,7 +791,7 @@ function censusVariables(payload, index) {
     const modeNames = modeNamesOf(collection)
     const values = {}
     let aliasOf
-    let namedSkip = false
+    const namedModes = new Set()
     for (const [modeId, raw] of Object.entries(valuesByModeOf(variable))) {
       const modeName = modeNames.get(modeId) || modeId
       // A color-plus-opacity pair (issue #517) is resolved here, through the
@@ -818,7 +818,7 @@ function censusVariables(payload, index) {
           const list = otherEasings.get(variable.name) ?? []
           list.push(`in mode "${modeName}" is ${reason}`)
           otherEasings.set(variable.name, list)
-          namedSkip = true
+          namedModes.add(modeName)
           continue
         }
       }
@@ -850,7 +850,8 @@ function censusVariables(payload, index) {
       modeNames.get(collection?.defaultModeId) || Object.keys(values)[0]
     const value = renderVariableValue(values[defaultMode])
     if (value === null) {
-      if (!namedSkip) skipped++
+      // Counted unless the default mode's own easing is named above.
+      if (!namedModes.has(defaultMode)) skipped++
       continue
     }
     const token = {
