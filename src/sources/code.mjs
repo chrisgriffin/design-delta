@@ -598,8 +598,7 @@ function transformToCss(token, tokensSet, opacity, mode) {
     color: { legacyHex: true },
     transformAlias: aliasTarget =>
       transformToCss(
-        applyOpacity(tokenInMode(aliasTarget, mode), tokensSet, opacity, mode)
-          .token,
+        readToken(aliasTarget, tokensSet, opacity, mode).token,
         tokensSet,
         opacity,
         mode,
@@ -733,12 +732,13 @@ function withOpacity(token, alpha) {
 }
 
 /**
- * A token, already in `mode`, with its opacity extension applied in that mode:
- * `{token, ref?, problem?}`. `token` is the one passed in when there is no
- * extension, or when `problem` (the rest of a message naming the token) says
- * why it could not be applied.
+ * A token as it is in `mode`, its opacity extension applied in that mode:
+ * `{token, ref?, problem?}`. No opacity is applied when there is no extension,
+ * or when `problem` (the rest of a message naming the token) says why it could
+ * not be.
  */
-function applyOpacity(token, tokensSet, opacity, mode) {
+function readToken(authored, tokensSet, opacity, mode) {
+  const token = tokenInMode(authored, mode)
   const resolved =
     opacity && resolveOpacityExtension(token, tokensSet, opacity, mode)
   if (!resolved) return { token }
@@ -811,7 +811,7 @@ function normalizeToken(token, tokensSet, opacity) {
   //
   // The opacity extension is applied BEFORE `cssValue` is resolved, so the
   // census carries one value and one CSS string that agree (issue #517).
-  const base = applyOpacity(token, tokensSet, opacity, ".")
+  const base = readToken(token, tokensSet, opacity, ".")
   if (base.token !== token)
     entry.value = JSON.parse(JSON.stringify(base.token.$value))
   // The opacity token is REFERENCED by this one, the same way an alias target
@@ -835,12 +835,7 @@ function normalizeToken(token, tokensSet, opacity) {
   const modeCssValues = {}
   for (const name of entry.modes) {
     if (name === ".") continue
-    const inMode = applyOpacity(
-      tokenInMode(token, name),
-      tokensSet,
-      opacity,
-      name,
-    )
+    const inMode = readToken(token, tokensSet, opacity, name)
     problem ??= inMode.problem
     const css = resolveTokenCssValue(inMode.token, tokensSet, opacity, name)
     if (typeof css === "string") modeCssValues[name] = css

@@ -570,6 +570,9 @@ const modeNamesOf = collection =>
       .map(mode => [mode.modeId, mode.name]),
   )
 
+const valuesByModeOf = variable =>
+  isRecord(variable.valuesByMode) ? variable.valuesByMode : {}
+
 /**
  * One variable's raw values as an alias reads them: `(mode) => raw`, the value
  * in the mode of that NAME, else in the variable's default mode (#255). By
@@ -578,7 +581,7 @@ const modeNamesOf = collection =>
  * pairs modes. `undefined` when the variable carries no value at all.
  */
 function modeValues(variable, collection) {
-  const byMode = isRecord(variable.valuesByMode) ? variable.valuesByMode : {}
+  const byMode = valuesByModeOf(variable)
   const fallback = byMode[collection?.defaultModeId] ?? Object.values(byMode)[0]
   if (fallback === undefined) return undefined
   const names = modeNamesOf(collection)
@@ -743,8 +746,6 @@ function censusVariables(payload, index) {
   // the file it was gathered from — then the cross-file index, which only
   // answers the `<key>/…` form a subscribed library variable's alias carries.
   const valueById = new Map()
-  const valuesByModeOf = variable =>
-    isRecord(variable.valuesByMode) ? variable.valuesByMode : {}
   for (const variable of variables) {
     const values = modeValues(
       variable,

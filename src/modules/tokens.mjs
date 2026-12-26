@@ -180,10 +180,10 @@
  * census with no `values` at all, an unthemed code token, and a design
  * collection whose only mode is the tool's placeholder name each share
  * nothing, so the folded comparison runs unchanged and no mode finding is
- * raised. The gate is for modes read out of an id; a token that carries its
- * own modes is the exception below. Measured on the consuming project's committed snapshot before this
+ * raised. Measured on the consuming project's committed snapshot before this
  * was written — 171 variables, zero carrying `values` — that is the live
- * shape, not a hypothetical.
+ * shape, not a hypothetical. The gate is for modes read out of an id; a token
+ * that carries its own modes is the exception below.
  *
  * A TOKEN THAT CARRIES ITS OWN MODES (issue #255) holds one value per mode in
  * `$extensions.mode`, which the census resolves in `modeCssValues`. They pair
@@ -1059,9 +1059,11 @@ function designModeValue(raw) {
  * so its base value is what has to agree; never when it does carry it, since
  * the base value then says nothing about that mode.
  *
- * @param {{values?: object}} entry a design token census entry
- * @param {Array<{id: string, cssValue?: string}>} matched the code tokens
- *   sharing the collapsed id the entry's identity resolved to
+ * @param {{value: string, values?: object, defaultMode?: string}} entry a
+ *   design token census entry
+ * @param {Array<{id: string, cssValue?: string, modes?: string[],
+ *   modeCssValues?: object}>} matched the code tokens sharing the collapsed id
+ *   the entry's identity resolved to
  * @param {{unit?: string, type?: string}} options the declared unit for the entry's name, and its token's `$type`
  * @returns {{compared: number, mismatches: object[], missingInDesign:
  *   object[], missingInCode: object[], compareBase: boolean}|null}
