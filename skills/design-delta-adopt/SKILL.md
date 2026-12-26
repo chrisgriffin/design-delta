@@ -210,8 +210,8 @@ the new `id`. Do all of it; do not shorten it. Its questions are asked as it
 writes them, and **this procedure answers none of them**: not from the code,
 not from a sibling, not to keep the session moving.
 
-Never use `scaffold --uncontracted` here. It drafts every contract at once,
-each one a record of what the code does today, and skips the asking step
+Never use `scaffold --uncontracted` here, nor the drafting `init` offers
+(answer no, and never pass `--draft`). It drafts every contract at once, each one a record of what the code does today, and skips the asking step
 that makes a contract a decision.
 
 After each component, before the next:

@@ -833,7 +833,7 @@ array of the same per-component record (empty when nothing was uncontracted):
 ## `init` — interactive setup wizard (Phase 4)
 
 ```
-design-delta init [--yes]
+design-delta init [--yes] [--draft]
 ```
 
 Writes `design-delta.json`. Detects real values from the filesystem
@@ -862,7 +862,20 @@ fields above — everything else a prior run or hand-edit added (e.g. `lint`,
 its bytes. An existing config `init` cannot parse
 (a trailing comma, a comment) is never replaced: `init` names it, leaves it
 byte for byte, and exits 1. With no terminal (stdin or stdout not a TTY),
-`init` without `--yes` exits 1 having written nothing.
+`init` without `--yes` exits 1 having written nothing. With `--config`, values
+are detected in that file's own folder, the one every path in it is read from.
+
+Then the contracts. `init` counts the components no contract covers and asks
+whether to draft one for each from the code; nothing is written before that
+answer, so cancelling there writes nothing either. `--draft` answers yes, with
+or without a terminal. `--yes` alone drafts nothing and prints the two
+`scaffold` commands that would. The drafting is `scaffold --uncontracted`'s
+own pass (below): it never overwrites a contract, and each draft records what
+the code does today, to be read and corrected. The report that follows says
+how many files were read and contracts drafted, then what is missing: each
+component that got no contract and why, each file with no component in it, and
+each contract drafted without anatomy, without styles or with a `_scaffold`
+note. Ten names are shown under each reason, then a count.
 
 Also writes `.claude/skills/design-delta/SKILL.md` — a generated stub that
 links to this package's canonical skill (`skills/design-delta/SKILL.md`,
