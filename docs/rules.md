@@ -61,8 +61,8 @@ A component's public API: each prop's presence, type, enum values, default value
 | `components/prop-optionality-mismatch` | error | A shared prop's required/optional status disagrees between contract and code. |
 | `components/prop-type-mismatch` | error | A shared prop's type disagrees between the contract and the compared side (code or design). For a prop whose `design` marker declares a `mechanism`, the design side is compared against the type that mechanism implies instead, so the finding means the declared translation stopped being true. |
 | `components/prop-type-unresolved` | review | A prop's type could not be resolved in code, so the contract's declared type was neither confirmed nor contradicted. Code-only: the design provider's own type vocabulary always resolves or is skipped, never "unknown". |
-| `components/prop-unexpected` | warn | The compared side (code or design) has a prop the contract does not declare, or one the contract explicitly forbids via a `"none"` deviation marker. |
-| `components/unused-component` | review | A contracted component's code file is never imported by any other file under `paths.componentsDir`. |
+| `components/prop-unexpected` | warn | The compared side (code or design) has a prop the contract does not declare, or one the contract explicitly forbids via a `"none"` deviation marker. A prop named with a leading `_` is never reported as undeclared: in a contract that name is a comment. |
+| `components/unused-component` | review | A contracted component's code file is never imported by any other file under `paths.componentsDir`, relatively or through a path alias. |
 | `components/variant-combinations-mismatch` | review | A contract declaring `invalidVariantCombinations` disagrees with the design component set about which variant COMBINATIONS exist — the design publishes one the contract forbids, or lacks one the contract implies (the product of its enum props' values, minus the forbidden ones). Requires a bindings gather (`gather --bindings` + `ingest --bindings`); a design entry without `variantCombinations` is skipped silently, never reported. |
 
 ### `styles`

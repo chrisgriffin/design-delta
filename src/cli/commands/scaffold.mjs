@@ -388,12 +388,18 @@ function takenByContracts(config, root) {
 function draftContractForComponent({
   title,
   absFile,
-  component,
+  component: censused,
   config,
   root,
   resolveTokenBinding,
   taken,
 }) {
+  // A `_` key in a contract is a comment, so a prop named that way (`__size`)
+  // cannot be declared, bound or counted.
+  const component = {
+    ...censused,
+    props: censused.props.filter(prop => !prop.name.startsWith("_")),
+  }
   const id = kebabCase(title)
   const { contractsDir } = resolvePaths(config)
   const { contractSuffix } = resolveConventions(config)
