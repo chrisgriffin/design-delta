@@ -212,6 +212,9 @@ When the config has a `rendered` block, the `--styles` surface also reads
 judges each declared binding by what the page showed. A page that was not read
 is named under `skipped.rendered` and by `styles/rendered-unchecked`.
 
+The `--tokens` surface reads the same file: a token the page's CSS uses counts
+as referenced, which is how one used only through a utility class does.
+
 ### `--staged` — audit the change, not the codebase
 
 `--staged` narrows the run to the files `git diff --staged --name-only`
@@ -1531,8 +1534,8 @@ design-delta observe [--base-url <url>] [--config <path>] [--json]
 ```
 
 Opens each page the config's `rendered` block names in a headless browser and
-finds which CSS custom properties move which of the component's styles
-([ADR-007](./adr/ADR-007-rendered-styles.md)). It saves that as
+finds which CSS custom properties move which of the component's styles, and
+which the page's CSS uses at all ([ADR-007](./adr/ADR-007-rendered-styles.md)). It saves that as
 `rendered-styles.json` under `paths.snapshotDir`, and `audit`, `verify` and
 `report` compare the file with the contracts. They never open a browser. This
 is how utility classes, CSS-in-JS and preprocessor output are checked.

@@ -23,8 +23,8 @@ The token checks look for `var(--name)` in source text. A utility class such as
 
 ## Success criteria
 
-- [ ] 1. A token that moves a style on an observed page, or that the page's CSS uses in a rule, is not reported by `tokens/token-unreferenced`, `tokens/token-unemitted` or `tokens/component-token-unreferenced`, and counts as used in the health score.
-- [ ] 2. A token the page only declares, or only passes to another custom property nothing uses, is still reported.
-- [ ] 3. An observation that is out of date, or a page that was not read, proves nothing.
-- [ ] 4. `docs/` names the styling technologies the engine reads, and how each is read.
-- [ ] 5. **Runnable:** `NODE_OPTIONS=--experimental-vm-modules npx jest __tests__/rendered-token-use.test.js 2>&1 | grep -qE "Tests:.* [1-9][0-9]* passed"` exits 0. The work adds that file.
+- [x] 1. A token that moves a style on an observed page, or that the page's CSS uses in a rule, is not reported by `tokens/token-unreferenced`, `tokens/token-unemitted` or `tokens/component-token-unreferenced`, and counts as used in the health score.
+- [x] 2. A token the page only declares, or only passes to another custom property nothing uses, is still reported.
+- [x] 3. An observation that is out of date, or a page that was not read, proves nothing.
+- [x] 4. `docs/` names the styling technologies the engine reads, and how each is read.
+- [x] 5. **Runnable:** `NODE_OPTIONS=--experimental-vm-modules npx jest __tests__/rendered-token-use.test.js 2>&1 | grep -qE "Tests:.* [1-9][0-9]* passed"` exits 0. The work adds that file.

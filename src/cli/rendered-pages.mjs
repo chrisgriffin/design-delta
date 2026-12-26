@@ -61,7 +61,7 @@ export function sourceHash(root, contract) {
  *
  * @param {object} config
  * @param {{root: string, snapshotDir: string, contracts: object[]}} options
- * @returns {{skipped: string|null, observations: Array<{id: string, reason?: string, variables?: string[], elements?: object[]}>}}
+ * @returns {{skipped: string|null, observations: Array<{id: string, reason?: string, variables?: string[], used?: string[], elements?: object[]}>}}
  *   `skipped` says what was not read, for `audit`'s `skipped`: no usable
  *   snapshot, or the pages that could not be read. A component edited since is
  *   an observation with a `reason`, not a skip: the page itself was fine.
@@ -103,7 +103,27 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
         id,
         reason: `its code changed since it was observed — ${OBSERVE}`,
       }
-    return { id, variables: entry.variables, elements: entry.elements }
+    const { variables, used, elements } = entry
+    return { id, variables, used, elements }
   })
   return { skipped: unread.length > 0 ? unread.join("; ") : null, observations }
+}
+
+/**
+ * The custom properties the observed pages use: the ones their CSS reads, and
+ * the ones that move an observed style, which a value set by script may do
+ * with no rule to read. A component whose saved page is out of date has only a
+ * `reason`, so it proves nothing.
+ *
+ * @param {Array<{used?: string[], elements?: object[]}>} observations
+ *   `readObservations`'s
+ * @returns {Set<string>}
+ */
+export function variablesOnPages(observations) {
+  return new Set(
+    observations.flatMap(({ used = [], elements = [] }) => [
+      ...used,
+      ...elements.flatMap(({ styles }) => styles.flatMap(s => s.follows)),
+    ]),
+  )
 }
