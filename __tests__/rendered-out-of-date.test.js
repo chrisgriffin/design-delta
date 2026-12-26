@@ -24,6 +24,7 @@ const AGAIN = "changed since it was observed — run `design-delta observe`"
 const DRIVER = `module.exports = { chromium: { launch: async () => ({
   close: async () => {},
   newContext: async () => ({ newPage: async () => ({
+    on() {}, setViewportSize: async () => {},
     goto: async () => null, waitForFunction: async () => {}, close: async () => {},
     evaluate: async () => ({ reach: { checked: [], disabled: [], hover: [], focus: [], within: [] }, variables: ["--primary"], elements: [{ name: "root", styles: [
       { property: "background-color", value: "red", set: true, follows: [] },

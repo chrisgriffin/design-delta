@@ -42,6 +42,7 @@ describe("the probe, on a stand-in for a heavy page", () => {
       styleSheets: [],
       adoptedStyleSheets: [],
       querySelectorAll: () => [],
+      createElement: () => new FakeElement(null),
       querySelector: () => button,
     }
     return { all: [html, note, main, label, button, icon], shown }

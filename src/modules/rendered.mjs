@@ -35,7 +35,7 @@ export const RULES = [
     surface: "styles",
     defaultSeverity: "warn",
     description:
-      "On the rendered page, a style the contract binds to a token is a hardcoded value: changing any of the page's custom properties, the token's included, does not move it. Read at rest, and in dark mode when `rendered.dark` is set. Needs `rendered` in the config and a run of `design-delta observe`.",
+      "On the rendered page, a style the contract binds to a token is a hardcoded value: changing any of the page's custom properties, the token's included, does not move it. A style a breakpoint changes is judged by the page at a phone's width. Read at rest, and in dark mode when `rendered.dark` is set. Needs `rendered` in the config and a run of `design-delta observe`.",
   },
   {
     id: "styles/rendered-token-mismatch",
@@ -49,7 +49,7 @@ export const RULES = [
     surface: "styles",
     defaultSeverity: "review",
     description:
-      "On the rendered page, an element sets a hardcoded value for a style its contract does not declare, such as a height of 37px, or shows one only on hover, on keyboard focus, while pressed, checked or disabled, or in dark mode. Zero, `auto`, `none`, percentages, transparent colors, borders that are not drawn, and anything inherited or given by the browser are left out. The page gives lengths in pixels, so `100vh` reads as the pixels it came to.",
+      "On the rendered page, an element sets a hardcoded value for a style its contract does not declare, such as a height of 37px, or shows one only on hover, on keyboard focus, while pressed, checked or disabled, or in dark mode. A value typed into a media query for a style the contract does declare is reported here too. Zero, `auto`, `none`, percentages, transparent colors, borders that are not drawn, and anything inherited or given by the browser are left out. The page gives lengths in pixels, so `100vh` reads as the pixels it came to.",
   },
   {
     id: "styles/rendered-unchecked",
@@ -209,6 +209,19 @@ const written = ({ property, value }) =>
 
 const shown = styles => unique(styles.map(written)).join(" ")
 
+// The style that carries a longhand: a background with no color of its own is
+// the gradient that paints it.
+function carrier(styles, longhand) {
+  const style = styles.get(longhand)
+  const image = styles.get("background-image")
+  return longhand === "background-color" &&
+    NO_DECISION.test(style?.value) &&
+    image &&
+    image.value !== "none"
+    ? image
+    : style
+}
+
 // Each state an element can be put in, besides at rest: how a sentence ends,
 // the pseudo-class a contract's variant stands for, and why no element was in it.
 const INTERACTIONS = {
@@ -299,17 +312,37 @@ function judgeSlot(key, cssVar, observed, variables) {
 const isFixed = style =>
   style?.set && style.follows.length === 0 && !NO_DECISION.test(written(style))
 
+const isBound = ({ outcome }) => outcome === "bound"
+
 // Judge what one element shows against the styles declared for it, and count
 // the ones the page answered. `news` is false for what an earlier state
-// already said.
+// already said. `narrow` holds what the element shows at a phone's width: a
+// contract names the value a stylesheet starts from, which a breakpoint can
+// change on a wide page, so a style that follows its token there is bound.
+// `widened` notes each of those, with what the wide page showed.
 function judgeDeclared(
-  { emit, news, id, cssVarPrefix, state },
-  { name, styles, declared },
+  { emit, news, id, cssVarPrefix, state, widened },
+  { name, styles, declared, narrow },
   variables,
 ) {
   const entity = `${id}.${name}`
   const ending = inState(state)
   let judged = 0
+  const judge = (key, slot, cssVar, longhands) => {
+    const from = seen =>
+      longhands.map(longhand => carrier(seen, longhand)).filter(Boolean)
+    const wide = judgeSlot(key, cssVar, from(styles), variables)
+    if (!narrow || wide.every(isBound)) return wide
+    const at = [name, key, slot].join("\n")
+    const said = JSON.stringify(wide)
+    // In dark mode, only what the light page showed as well is the breakpoint's.
+    const isWidened = state
+      ? widened.get(at)?.said === said
+      : judgeSlot(key, cssVar, from(narrow), variables).every(isBound)
+    if (!isWidened) return wide
+    if (!state) widened.set(at, { said, name, longhands })
+    return [{ outcome: "bound" }]
+  }
 
   for (const { key, finestSlots } of PROPERTY_DEFS) {
     const outcomes = new Map()
@@ -323,13 +356,7 @@ function judgeDeclared(
       if (value.kind === "raw") continue // sanctioned by the contract
       const cssVar = candidateVarName(value.tokenId, cssVarPrefix)
       if (!cssVar) continue // the id names no custom property, as in `styles`
-      const judgements = judgeSlot(
-        key,
-        cssVar,
-        longhands.map(longhand => styles.get(longhand)).filter(Boolean),
-        variables,
-      )
-      for (const { outcome, detail } of judgements) {
+      for (const { outcome, detail } of judge(key, slot, cssVar, longhands)) {
         const line = `${outcome}\n${value.tokenId}\n${detail}`
         if (!outcomes.has(line))
           outcomes.set(line, {
@@ -417,21 +444,33 @@ function judgePage(context, contract, props, observation) {
   const {
     variables,
     elements,
+    narrow,
     states,
     interactions = ["hover", "focus"],
   } = observation
+  const widened = new Map()
+  const narrowed =
+    narrow?.elements &&
+    withChanges(elements, narrow.elements).map(({ styles }) =>
+      byProperty(styles),
+    )
   const stylesOf = name => contract.styles?.[name] ?? {}
   let judged = 0
 
   // Everything declared, at rest or in dark mode.
   const judgeWhole = (seen, state) => {
-    for (const { name, styles } of seen) {
+    for (const [i, { name, styles }] of seen.entries()) {
       const element = {
         name,
         styles: byProperty(styles),
         declared: declaredLonghands(stylesOf(name), props),
+        narrow: narrowed?.[i],
       }
-      judged += judgeDeclared({ ...context, state }, element, variables)
+      judged += judgeDeclared(
+        { ...context, state, widened },
+        element,
+        variables,
+      )
       reportFixed({ ...context, state }, element, {
         scope: "",
         why: ", which the contract does not declare",
@@ -495,6 +534,21 @@ function judgePage(context, contract, props, observation) {
   }
 
   judgeWhole(elements)
+  // A value typed into a media query is still typed in.
+  for (const { name, longhands } of widened.values()) {
+    const styles = byProperty(
+      elements.find(element => element.name === name).styles,
+    )
+    const wide = new Map(longhands.map(key => [key, styles.get(key)]))
+    reportFixed(
+      context,
+      { name, styles: wide, declared: new Map() },
+      {
+        scope: "",
+        why: " on a wide page, though a narrow one follows the declared token",
+      },
+    )
+  }
   let base = elements
   for (const { state, reason, elements: changed } of states ?? []) {
     if (reason) {
@@ -531,10 +585,10 @@ function judgePage(context, contract, props, observation) {
 
 /**
  * @param {Array<{id: string, contract: object}>} contracts
- * @param {Array<{id: string, reason?: string, variables?: string[], elements?: object[], states?: object[], interactions?: string[]}>} observations
+ * @param {Array<{id: string, reason?: string, variables?: string[], elements?: object[], narrow?: object, states?: object[], interactions?: string[]}>} observations
  *   one per component the config's `rendered` block names, in config order: a
- *   `reason` when it was not read, else what the page showed, and the states
- *   it was looked for in
+ *   `reason` when it was not read, else what the page showed, at a phone's
+ *   width too, and the states it was looked for in
  * @param {object} config the project's (unresolved) config, with a `rendered` block
  * @returns {{findings: object[], judged: Map<string, number>}} `judged` counts
  *   the declared bindings the page answered, per contract id

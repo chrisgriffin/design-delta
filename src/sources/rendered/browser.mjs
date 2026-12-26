@@ -13,6 +13,8 @@ import { loadFirstPeer } from "../peer.mjs"
 
 const DRIVERS = ["playwright", "playwright-core"]
 const VIEWPORT = { width: 1280, height: 800 }
+// A phone's, below the breakpoints a stylesheet starts from.
+const NARROW = { width: 390, height: 800 }
 
 // Read as text, so what runs in the page is what is on disk.
 const IN_PAGE = ["./probe.mjs", "./controls.mjs"]
@@ -40,6 +42,10 @@ const changesCall = (elements, base, state) => {
   )
 }
 
+// Waits until the page is drawn again.
+const DRAWN = `new Promise(done =>
+    requestAnimationFrame(() => requestAnimationFrame(() => done(null))))`
+
 // The class or attributes a project's dark theme hangs on. A `light` class
 // would contradict a new one, so it goes.
 const darkCall = attributes => `(attributes => {
@@ -49,8 +55,7 @@ const darkCall = attributes => `(attributes => {
       html.classList.remove("light")
       html.classList.add(...value.split(/\\s+/).filter(Boolean))
     } else html.setAttribute(name, value)
-  return new Promise(done =>
-    requestAnimationFrame(() => requestAnimationFrame(() => done(null))))
+  return ${DRAWN}
 })(${JSON.stringify(attributes)})`
 
 // Holds elements in a state a stylesheet can ask about, as the browser's own
@@ -186,6 +191,57 @@ async function observeStates(context, page, { elements, dark }, rest) {
 
 const firstLine = err => String(err.message).split("\n")[0]
 
+// A page drawn by script may lack a part when it loads. The probe says what is
+// missing, so running out of time here is not the answer.
+const showing = (page, elements, timeout) =>
+  page
+    .waitForFunction(
+      `${json(Object.values(elements))}.every(selector => document.querySelector(selector))`,
+      undefined,
+      { timeout },
+    )
+    .catch(() => {})
+
+// What differs from `rest` on a narrow page, or why that was not read: a
+// component can have parts it draws only on a wide one.
+async function observeNarrow(page, elements, rest, timeout) {
+  let seen
+  try {
+    await page.setViewportSize(NARROW)
+    await page.evaluate(DRAWN)
+    seen = await page.evaluate(changesCall(elements, rest.elements))
+  } catch (err) {
+    seen = { error: `it could not be read: ${firstLine(err)}` }
+  }
+  // Outside the try: a page that stays narrow would be read so in every state.
+  await page.setViewportSize(VIEWPORT)
+  await page.evaluate(DRAWN)
+  await showing(page, elements, timeout)
+  return seen.error ? { reason: seen.error } : { elements: seen.elements }
+}
+
+// The page's own stylesheets that did not load, each with why. One from
+// another origin is most often a font's, and says nothing of the component.
+function missingStylesheets(page) {
+  const missing = []
+  const note = (request, why) => {
+    if (request.resourceType() !== "stylesheet") return
+    const { origin, pathname } = new URL(request.url())
+    if (
+      origin === new URL(page.url()).origin &&
+      request.frame() === page.mainFrame()
+    )
+      missing.push(`its stylesheet ${pathname} did not load (${why})`)
+  }
+  page.on("requestfailed", request =>
+    note(request, request.failure().errorText),
+  )
+  page.on("response", response => {
+    if (response.status() >= 400) note(response.request(), response.status())
+  })
+  return missing
+}
+
 // The driver's own browser first, then the Chrome already on the machine, as
 // on a CI runner.
 async function launch(chromium) {
@@ -206,24 +262,19 @@ async function observeOne(context, target, timeout) {
   const { url, elements } = target
   const page = await context.newPage()
   try {
+    const missing = missingStylesheets(page)
     const response = await page.goto(url, { timeout })
     if (response && response.status() >= 400)
       return { reason: `${url} answered ${response.status()}` }
-    // A page drawn by script may lack a part when it loads. The probe
-    // says what is missing, so running out of time here is not the answer.
-    await page
-      .waitForFunction(
-        `${JSON.stringify(Object.values(elements))}.every(selector => document.querySelector(selector))`,
-        undefined,
-        { timeout },
-      )
-      .catch(() => {})
+    await showing(page, elements, timeout)
     await page.evaluate("document.fonts.ready.then(() => null)")
     const { error, ...rest } = await page.evaluate(probeCall(elements))
     if (error) return { reason: `${url}: ${error}` }
+    const narrow = await observeNarrow(page, elements, rest, timeout)
     const states = await observeStates(context, page, target, rest)
+    if (missing.length > 0) return { reason: `${url}: ${missing[0]}` }
     const { reach, ...observed } = rest
-    return { observed: { ...observed, states } }
+    return { observed: { ...observed, narrow, states } }
   } catch (err) {
     return { reason: `${url} could not be read: ${firstLine(err)}` }
   } finally {
