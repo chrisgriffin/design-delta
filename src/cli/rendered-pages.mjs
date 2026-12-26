@@ -80,7 +80,7 @@ export function sourceHash(root, contract, fs = nodeFs) {
  */
 export function sharedStyleHashes(
   config,
-  { root, contracts, diagnostics = [], fs = nodeFs },
+  { root, contracts, diagnostics, fs = nodeFs },
 ) {
   const { componentsDir, styleRoots, tokensFile, ignore } = resolvePaths(config)
   const named = contracts
