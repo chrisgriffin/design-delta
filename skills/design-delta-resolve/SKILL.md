@@ -189,7 +189,10 @@ After each component, before starting the next:
 
 A `tokens/var-unresolved` finding names the custom property, not the file
 that uses it. Search the project's components for the property to find
-where it is, and treat that file's component as the one being worked.
+where it is, and treat that file's component as the one being worked. When the
+finding's `data.useInstead` holds one property, the token was renamed: replace
+the old property with that one in the code. When it holds several, ask the owner
+which one it is.
 
 Keep each component's change separate (its own commit, where the project's
 workflow has commits), so one that has to be undone takes nothing with it.

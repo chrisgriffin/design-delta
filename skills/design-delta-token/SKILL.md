@@ -306,7 +306,8 @@ owners. This procedure does none of it.
 
 A rename lands safely only once every contract and every reference above has
 moved. Until then the project's gate may fail on `tokens/var-unresolved`; say
-so rather than hide it.
+so rather than hide it. Where the last `design-delta snapshot` was taken before
+the rename, that finding names the new token.
 
 ### 8. Report
 

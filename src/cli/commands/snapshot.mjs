@@ -22,9 +22,11 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 import { resolvePaths, resolveRunConfig } from "../../core/config.mjs"
-import { hashJson } from "../../core/state.mjs"
+import { hashJson, readState } from "../../core/state.mjs"
+import { recordTokens } from "../../core/token-renames.mjs"
 import { loadProvider } from "../../providers/index.mjs"
 import { loadContracts, stripCommentKeys } from "../../spec/contracts.mjs"
+import { censusTokens } from "../../sources/code.mjs"
 import { resolveFramework } from "../../sources/frameworks.mjs"
 import { componentTitles } from "../component-titles.mjs"
 import { readDesignSnapshot } from "../design-snapshot.mjs"
@@ -201,21 +203,39 @@ export async function runSnapshot(cmdArgv, ctx) {
     designHashFor,
   })
 
+  const { stateFile } = resolvePaths(config)
+  const outputAbs = join(root, stateFile)
+  const prior = readState(outputAbs, stateFile).state ?? {}
+  const census = await censusTokens(config, { root })
+  const [tokenProblem] = census.ok ? [] : census.diagnostics
+  // A project with no tokens file has none to record. One that cannot be read
+  // keeps what the last run knew, or its next rename would look like a typo.
+  if (tokenProblem && tokenProblem.code !== "missing-tokens-file")
+    io.stderr.write(
+      `design-delta snapshot: tokens not recorded — ${tokenProblem.message}\n`,
+    )
+  const recorded = census.ok
+    ? recordTokens(prior, census.tokens)
+    : { tokens: prior.tokens, renamedTokens: prior.renamedTokens }
+
   const state = {
     $schema: "https://chrisgriffin.io/schemas/design-delta/state.schema.json",
     entities,
+    ...recorded,
     lastRun: now,
-    lastRunByScope: { components: now },
+    lastRunByScope: {
+      components: now,
+      tokens: census.ok ? now : prior.lastRunByScope?.tokens,
+    },
   }
 
-  const { stateFile } = resolvePaths(config)
-  const outputAbs = join(root, stateFile)
   mkdirSync(dirname(outputAbs), { recursive: true })
   writeFileSync(outputAbs, `${JSON.stringify(state, null, 2)}\n`)
 
   const counts = {
     entities: Object.keys(entities).length,
     skipped: skipped.length,
+    tokens: Object.keys(recorded.tokens ?? {}).length,
   }
 
   if (opts.json) {
@@ -224,7 +244,7 @@ export async function runSnapshot(cmdArgv, ctx) {
     )
   } else {
     io.stdout.write(
-      `wrote ${stateFile} (${counts.entities} entit${counts.entities === 1 ? "y" : "ies"}, ${counts.skipped} skipped)\n`,
+      `wrote ${stateFile} (${counts.entities} entit${counts.entities === 1 ? "y" : "ies"}, ${counts.skipped} skipped, ${counts.tokens} token(s))\n`,
     )
     for (const skip of skipped)
       io.stdout.write(`  SKIP  ${skip.id}: ${skip.reason}\n`)

@@ -1010,16 +1010,16 @@ component, `component:<id>`, each carrying a deterministic `codeHash` (from
 the live props census) and `specHash` (from the contract body), plus a
 `designHash` (the design census's hash for the contract's design counterpart)
 when a provider is configured, its snapshot reads and `sources.design`
-resolves; otherwise `designHash` is omitted, never null. See
+resolves; otherwise `designHash` is omitted, never null. It also records every
+token's id with a hash of its value, so that when one is renamed `audit` can
+say what a leftover `var(--old)` should be now (`tokens/var-unresolved`). See
 [`docs/state-shape.md`](./state-shape.md) for the full schema.
 
 The **only** command that writes state — `audit`/`verify` read it (never
 write it) to tag findings `isNew`, see `audit`'s own section above and
 [`docs/report-structure.md`](./report-structure.md#isnew--new-since-the-last-snapshot).
-`lint`/`report` are unaffected by its existence either way. Scope is
-components only for now; a token's own DTCG entry already is both its code
-and its spec, so it doesn't split into a code/spec hash pair the same way a
-component does.
+`lint` is unaffected by its existence either way. `movers` lists components
+only.
 
 An orphan contract (no `sources.code.path`) or an unreadable component is
 skipped with a stated reason — the same "surface skips, it doesn't fail the
@@ -1033,7 +1033,7 @@ run" convention `audit` already follows.
 {
   command: "snapshot",
   output: string,             // paths.stateFile, as written
-  counts: { entities: number, skipped: number },
+  counts: { entities: number, skipped: number, tokens: number },
   skipped: [{ id: string, reason: string }],
 }
 ```
