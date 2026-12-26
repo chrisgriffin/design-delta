@@ -904,6 +904,14 @@ comment documents the exact `PreToolUse` and `PostToolUse` entries to add. `init
 every linked stub too, through these same templates and this writer; the
 hook and the verify skill are `dock`'s alone.
 
+Recording the first run's drift suits a project adopting design-delta with
+drift already there. A project that holds `verify` at zero gating findings
+sets `"hook": { "missingBaseline": "empty" }` in `design-delta.json` instead
+([config reference](config-reference.md#hook)): a missing baseline is then
+an empty one, so drift made where the hook never runs, by a shell command or
+before `npm install`, blocks the next edit until it is fixed, with no
+baseline file to commit.
+
 It also writes a design-delta section into the project's root `AGENTS.md`,
 for agents that read that file rather than `.claude/`: the same `verify
 --json` guidance the verify skill gives, and the path of every skill this

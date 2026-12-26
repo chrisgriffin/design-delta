@@ -91,6 +91,16 @@ describe("core/config — validateConfig", () => {
     expect(validateConfig(full)).toEqual({ valid: true, errors: [] })
   })
 
+  it("takes hook.missingBaseline as record or empty, and nothing else (#238)", () => {
+    for (const value of ["record", "empty"])
+      expect(validateConfig({ hook: { missingBaseline: value } }).valid).toBe(
+        true,
+      )
+    expect(validateConfig({ hook: { missingBaseline: "never" } }).valid).toBe(
+      false,
+    )
+  })
+
   it("rejects a non-object config", () => {
     const { valid, errors } = validateConfig("nope")
     expect(valid).toBe(false)

@@ -22,6 +22,8 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import base from "@chrisgriffin/config/eslint"
+import { ESLint } from "eslint"
 import yaml from "js-yaml"
 
 import {
@@ -243,6 +245,27 @@ describe("generated template validity", () => {
     })
     expect(check.status).toBe(0)
   })
+
+  // A consumer may lint its whole tree with the shared base, generated hook
+  // included, and cannot edit that file: every form of it lints clean.
+  it.each([
+    [undefined],
+    ["agent-config"],
+    ["/abs/agent-config"],
+    ["../outside"],
+  ])(
+    "the hook written into %s lints clean on the shared ESLint base",
+    async dir => {
+      const eslint = new ESLint({
+        overrideConfigFile: true,
+        overrideConfig: base,
+      })
+      const [result] = await eslint.lintText(renderHookTemplate(dir), {
+        filePath: "design-delta-verify.mjs",
+      })
+      expect(result.messages).toEqual([])
+    },
+  )
 
   it("the hook shells out to the design-delta CLI itself, not a project-specific path", () => {
     const hook = renderHookTemplate()
