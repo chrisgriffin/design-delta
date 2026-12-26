@@ -322,7 +322,9 @@ if (!existsSync(BASELINE)) {
   try {
     const config = readFileSync("design-delta.json", "utf8").replace(/^\\uFEFF/, "")
     emptyWhenMissing = JSON.parse(config)?.hook?.missingBaseline === "empty"
-  } catch {}
+  } catch {
+    // Unreadable: keep the default; verify reports why.
+  }
 }
 
 // Before an edit the hook only records a missing baseline, and never blocks
