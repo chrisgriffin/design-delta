@@ -15,9 +15,30 @@ const DRIVERS = ["playwright", "playwright-core"]
 const VIEWPORT = { width: 1280, height: 800 }
 
 // Read as text, so what runs in the page is what is on disk.
-const PROBE = readFileSync(new URL("./probe.mjs", import.meta.url), "utf8")
-const probeCall = (...args) =>
-  `(() => { ${PROBE.replace(/^export /m, "")}\nreturn probe(${args.map(arg => JSON.stringify(arg)).join(", ")}) })()`
+const IN_PAGE = ["./probe.mjs", "./controls.mjs"]
+  .map(name => readFileSync(new URL(name, import.meta.url), "utf8"))
+  .map(text => text.replace(/^export /m, ""))
+  .join("\n")
+const json = JSON.stringify
+const inPage = body => `(() => { ${IN_PAGE}\n${body} })()`
+
+// The whole page as it stands, with the names of the elements that can be in
+// each state.
+const probeCall = elements =>
+  inPage(`const seen = probe(${json(elements)})
+    return seen.error
+      ? seen
+      : { ...seen, reach: { ...seen.reach, ...controls(${json(elements)}) } }`)
+
+// What differs from `base` now, or while the elements are held in `state`.
+const changesCall = (elements, base, state) => {
+  const read = `probe(${json(elements)}, ${json(base)})`
+  return inPage(
+    state
+      ? `return controls(${json(elements)}, ${json(state)}, () => ${read})`
+      : `return ${read}`,
+  )
+}
 
 // The class or attributes a project's dark theme hangs on. A `light` class
 // would contradict a new one, so it goes.
@@ -54,9 +75,13 @@ async function stateForcer(context, page, selectors) {
   }
 }
 
+/** The states a page is read in besides at rest, wherever an element can be. */
+export const INTERACTIONS = ["checked", "disabled", "hover", "focus", "pressed"]
+
 const FOCUSED = ["focus", "focus-visible"]
 
-// The pseudo-classes each state puts on each element.
+// The pseudo-classes each state puts on each element. What is pressed is under
+// the pointer too.
 const forced = ({ hover, focus, within }) => ({
   hover: Object.fromEntries(hover.map(name => [name, ["hover"]])),
   focus: Object.fromEntries(
@@ -65,6 +90,7 @@ const forced = ({ hover, focus, within }) => ({
       ["focus-within", ...(focus.includes(name) ? FOCUSED : [])],
     ]),
   ),
+  pressed: Object.fromEntries(hover.map(name => [name, ["hover", "active"]])),
 })
 
 // Each element with only the styles that differ from `base`.
@@ -81,8 +107,8 @@ const changedFrom = (base, elements) =>
   }))
 
 /**
- * What the component looks like in each state besides at rest: `hover` and
- * `focus`, then the same again under `dark`, when the config has a dark theme.
+ * What the component looks like in each state of `INTERACTIONS`, then at rest
+ * and in each again under `dark`, when the config has a dark theme.
  *
  * @returns {Promise<Array<{state: string, reason?: string, elements?: object[]}>>}
  *   `elements` hold only the styles that differ from the same theme at rest,
@@ -96,6 +122,20 @@ async function observeStates(context, page, { elements, dark }, rest) {
   // checked: what the page showed in the others still stands.
   const unread = (state, err) =>
     states.push({ state, reason: `it could not be read: ${firstLine(err)}` })
+  // Checked and disabled come first: they need nothing forced, and an element
+  // that could not be let go would be read held.
+  const addInteractions = async (base, prefix) => {
+    for (const state of ["checked", "disabled"])
+      if (base.reach[state].length > 0)
+        try {
+          const call = changesCall(elements, base.elements, state)
+          const seen = await page.evaluate(call)
+          add(prefix + state, seen, seen.elements)
+        } catch (err) {
+          unread(prefix + state, err)
+        }
+    return addForced(base, prefix)
+  }
   const addForced = async (base, prefix) => {
     const reached = Object.entries(forced(base.reach)).filter(
       ([, byName]) => Object.keys(byName).length > 0,
@@ -111,7 +151,7 @@ async function observeStates(context, page, { elements, dark }, rest) {
     for (const [state, byName] of reached)
       try {
         await force(byName)
-        const seen = await page.evaluate(probeCall(elements, base.elements))
+        const seen = await page.evaluate(changesCall(elements, base.elements))
         add(prefix + state, seen, seen.elements)
       } catch (err) {
         unread(prefix + state, err)
@@ -123,7 +163,7 @@ async function observeStates(context, page, { elements, dark }, rest) {
     )
   }
 
-  const held = await addForced(rest, "")
+  const held = await addInteractions(rest, "")
   if (!dark) return states
   if (held) {
     unread("dark", held)
@@ -140,7 +180,7 @@ async function observeStates(context, page, { elements, dark }, rest) {
     return states
   }
   add("dark", seen, seen.elements && changedFrom(rest.elements, seen.elements))
-  if (!seen.error) await addForced(seen, "dark ")
+  if (!seen.error) await addInteractions(seen, "dark ")
   return states
 }
 

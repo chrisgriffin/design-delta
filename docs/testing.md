@@ -54,8 +54,8 @@ What each step of the chain checks:
 - The two reference generators with `--check` — the generated docs match
   their sources; re-run either without `--check` to regenerate.
 
-Nothing needs a build or a registry token first. One suite,
-`rendered-styles.test.js`, opens a headless Chrome: the one already installed,
+Nothing needs a build or a registry token first. The
+`rendered-*.test.js` suites open a headless Chrome: the one already installed,
 as on a CI runner, or Playwright's own (`npx playwright install chromium`).
 
 ## What is tested

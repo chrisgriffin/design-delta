@@ -170,7 +170,7 @@ const OPENS = `async options => {
         newContext: async () => ({ newPage: async () => ({
           goto: async url => { if (!url.endsWith("/up")) throw new Error("refused " + url); return null },
           waitForFunction: async () => {}, close: async () => {},
-          evaluate: async () => ({ reach: { hover: [], focus: [], within: [] }, variables: [], elements: [] }),
+          evaluate: async () => ({ reach: { checked: [], disabled: [], hover: [], focus: [], within: [] }, variables: [], elements: [] }),
         }) }),
       }
     }`
@@ -525,7 +525,7 @@ describe("a snapshot that does not answer for the code", () => {
         close: async () => {},
         newContext: async () => ({ newPage: async () => ({
           goto: async () => null, waitForFunction: async () => {}, close: async () => {},
-          evaluate: async () => ({ reach: { hover: [], focus: [], within: [] }, variables: [], elements: [{ name: "root", styles: [
+          evaluate: async () => ({ reach: { checked: [], disabled: [], hover: [], focus: [], within: [] }, variables: [], elements: [{ name: "root", styles: [
             { property: "background-color", value: "red", set: true, follows },
           ] }] }),
         }) }),

@@ -26,7 +26,7 @@ const DRIVER = `module.exports = { chromium: { launch: async () => ({
   close: async () => {},
   newContext: async () => ({ newPage: async () => ({
     goto: async () => null, waitForFunction: async () => {}, close: async () => {},
-    evaluate: async () => ({ reach: { hover: [], focus: [], within: [] }, variables: ["--primary"], elements: [{ name: "root", styles: [
+    evaluate: async () => ({ reach: { checked: [], disabled: [], hover: [], focus: [], within: [] }, variables: ["--primary"], elements: [{ name: "root", styles: [
       { property: "background-color", value: "red", set: true, follows: [] },
     ] }] }),
   }) }),

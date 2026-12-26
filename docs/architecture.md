@@ -56,8 +56,8 @@ The work happens in five layers inside `src/`, and they only ever flow one way:
   `src/sources/css-tokenizer.mjs`, so a brace, a `var(` or a `--name` inside a
   comment, a string or a `url()` is never mistaken for CSS.
   `src/sources/rendered/` reads styles from a page instead: `probe.mjs` runs
-  inside it and finds which custom properties move each style, `browser.mjs`
-  opens it, and `snapshot.mjs` holds the saved shape
+  inside it and finds which custom properties move each style, `controls.mjs`
+  holds an element checked or disabled there meanwhile, `browser.mjs` opens it, and `snapshot.mjs` holds the saved shape
   ([ADR-007](adr/ADR-007-rendered-styles.md)).
 - `src/providers/` — the design side, by the same trick. A design tool is a
   **provider**: a module behind a five-member interface that censuses that
