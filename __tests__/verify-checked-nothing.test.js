@@ -9,7 +9,13 @@
  * a configured provider with no snapshot, and a blank `--fail-below`.
  */
 
-import { mkdtempSync, readdirSync, rmSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 
@@ -283,6 +289,93 @@ describe("verify fails when it checked nothing (#130)", () => {
       expect(verify.stdout).toMatch(
         /FAIL {2}design \(tokens\) not checked: no design-tokens\.json/,
       )
+      expect(verify.stdout).toContain(
+        "run `design-delta gather` then `design-delta ingest` to write it",
+      )
+      expect(verify.stdout).toContain(
+        "run `design-delta gather --tokens` then `design-delta ingest --tokens` to write it",
+      )
+    })
+
+    // The smallest case of issue #227: a provider, `files` as given, one
+    // contract with `sources.design` as given (none by default).
+    function providerWithFiles(
+      files,
+      { design, command = runVerify, argv = [] } = {},
+    ) {
+      empty = mkdtempSync(join(tmpdir(), "design-delta-nofile-"))
+      const write = (path, body) => {
+        mkdirSync(dirname(join(empty, path)), { recursive: true })
+        writeFileSync(join(empty, path), body)
+      }
+      write(
+        "design-delta.json",
+        JSON.stringify({
+          design: { provider: "figma", files },
+          paths: { componentsDir: "components", contractsDir: "components" },
+        }),
+      )
+      write("components/box/box.tsx", "export const Box = () => <div />\n")
+      write(
+        "components/box/box.contract.json",
+        JSON.stringify({
+          id: "box",
+          title: "Box",
+          status: "published",
+          sources: {
+            code: { path: "components/box/box.tsx" },
+            ...(design === undefined ? {} : { design }),
+          },
+          props: {},
+        }),
+      )
+      return run(command, empty, argv, "design-delta.json")
+    }
+
+    it("a provider with no design file says to name one, never to gather (#227)", async () => {
+      const verify = await providerWithFiles([])
+      expect(verify.code).toBe(1)
+      expect(verify.stdout).not.toContain("design-delta gather")
+      expect(verify.stdout).not.toContain("design-delta ingest")
+      for (const surface of ["components", "tokens"])
+        expect(verify.stdout).toContain(
+          `FAIL  design (${surface}) not checked: no design file to gather:`,
+        )
+      expect(verify.stdout).toContain(
+        "name one in `design.files` or a contract's `sources.design`, or remove the `design` block",
+      )
+    })
+
+    it("a provider with no design file in a contract but one in design.files keeps the gather advice (#227)", async () => {
+      const verify = await providerWithFiles(["FILEKEY"])
+      expect(verify.code).toBe(1)
+      expect(verify.stdout).toContain(
+        "run `design-delta gather` then `design-delta ingest` to write it",
+      )
+      expect(verify.stdout).not.toContain("no design file to gather")
+    })
+
+    it("a tokens-only audit reads the contracts' design files too (#227)", async () => {
+      const audit = await providerWithFiles([], {
+        design: { fileKey: "K", nodeId: "1:2" },
+        command: runAudit,
+        argv: ["--tokens"],
+      })
+      const out = audit.stdout + audit.stderr
+      expect(out).toContain(
+        "run `design-delta gather --tokens` then `design-delta ingest --tokens` to write it",
+      )
+      expect(out).not.toContain("no design file to gather")
+    })
+
+    it("a tokens-only audit with no design file anywhere says to name one (#227)", async () => {
+      const audit = await providerWithFiles([], {
+        command: runAudit,
+        argv: ["--tokens"],
+      })
+      const out = audit.stdout + audit.stderr
+      expect(out).toContain("no design file to gather")
+      expect(out).not.toContain("design-delta gather --tokens")
     })
 
     it("stays silent when no provider is configured", async () => {

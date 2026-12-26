@@ -616,8 +616,32 @@ export async function runAudit(cmdArgv, ctx) {
   // A configured provider whose snapshot is not there compared nothing on the
   // design side. That is said, as a diagnostic and a skip, never left to read
   // as a design side with no drift (issue #130).
-  const missingSnapshot = (file, flag) =>
-    `no ${file} under ${snapshotDir}: the "${configuredProviderName}" provider is configured, so the design side was not compared — run \`design-delta gather${flag}\` then \`design-delta ingest${flag}\` to write it`
+  // Gather and ingest can write a snapshot only once a design file is named,
+  // in `design.files` or a contract's `sources.design`, the scope `gather`
+  // plans from; with none, the step that works is naming one (issue #227).
+  const configFiles = (
+    Array.isArray(config?.design?.files) ? config.design.files : []
+  ).filter(file => typeof file === "string" && file.length > 0)
+  // A tokens-only run loads no contracts above, so this check loads its own:
+  // what gather plans from does not depend on the surfaces in scope.
+  let addressedContracts = null
+  const contractsToAddress = () => {
+    if (addressedContracts === null)
+      addressedContracts = needsContracts
+        ? contractsResult.contracts
+        : loadContracts(config, { root }).contracts
+    return addressedContracts
+  }
+  const namesDesignFile = address =>
+    configFiles.length > 0 ||
+    contractsToAddress().some(({ contract }) => {
+      const named = address(contract?.sources?.design)
+      return typeof named === "string" && named.length > 0
+    })
+  const missingSnapshot = (file, flag, address) =>
+    namesDesignFile(address)
+      ? `no ${file} under ${snapshotDir}: the "${configuredProviderName}" provider is configured, so the design side was not compared — run \`design-delta gather${flag}\` then \`design-delta ingest${flag}\` to write it`
+      : `no design file to gather: the "${configuredProviderName}" provider is configured, but \`design.files\` is empty and no contract's \`sources.design\` addresses one, so the design side was not compared — name one in \`design.files\` or a contract's \`sources.design\`, or remove the \`design\` block`
   let designSnapshotResult = { present: false, snapshot: null }
   let designSnapshotMissing = null
   if (needsDesignComponents && designProvider) {
@@ -627,7 +651,11 @@ export async function runAudit(cmdArgv, ctx) {
     )
     designReason = designReason || designSnapshotResult.reason
     if (!designSnapshotResult.present)
-      designSnapshotMissing = missingSnapshot("design-components.json", "")
+      designSnapshotMissing = missingSnapshot(
+        "design-components.json",
+        "",
+        designProvider.sourceFileKey,
+      )
   }
   // The provider's private components (issue #460) are censused — a
   // contract may still address one, and prop parity still runs — but flagged
@@ -708,6 +736,7 @@ export async function runAudit(cmdArgv, ctx) {
       designTokenSnapshotMissing = missingSnapshot(
         "design-tokens.json",
         " --tokens",
+        designProvider.designAddress,
       )
   }
   // A snapshot normalized by an engine older than the provider's

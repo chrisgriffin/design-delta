@@ -866,15 +866,20 @@ one.
 
 Writes these generic templates under `--dir` (default `.claude`, resolved
 against the current working directory): a `hooks/design-delta-verify.mjs`
-PostToolUse hook that shells out to `design-delta verify --json` and turns
+PreToolUse and PostToolUse hook that shells out to `design-delta verify --json` and turns
 drift new since its baseline into stderr feedback naming each finding's rule,
-entity and message + exit 2 (the first run records what already fails the gate
+entity and message + exit 2 (run before the first edit with `--before-edit`, it records what already fails the gate
 in `.design-delta/hook-baseline.json`, machine-local, so add it to
-`.gitignore`; the baseline only shrinks as drift is fixed, never on a run that
+`.gitignore`, and never blocks that edit; run after an edit with no baseline, it
+cannot tell the edit's drift from older drift, so it reports all of it once,
+exits 2 and records it; the baseline only shrinks as drift is fixed, never on a run that
 checked less (a contract newly invalid, a surface newly unchecked), and
 deleting it re-records; the hook also exits 2 when `verify` cannot run or
 writes no usable JSON, or the baseline is unreadable, never passing
-silently), a
+silently; it runs from the project root it was written into, whichever
+subfolder the agent's shell is in, found from the path it was run by so a
+symlinked folder keeps its place, except under a `--dir` absolute or outside
+the project, where it runs from the shell's folder), a
 `skills/design-delta-verify/SKILL.md` skill telling an agent to run
 `verify`/`lint --json` and fix what they report before calling a change done,
 a `skills/design-delta/SKILL.md` stub that links to this
@@ -894,7 +899,7 @@ design tool from its contract). Each of those stubs reads its
 frontmatter description from the packaged skill, so the two cannot
 disagree. The generated hook is
 not wired into `.claude/settings.json` automatically — its own top-of-file
-comment documents the exact `PostToolUse` entry to add. `init` (above) writes
+comment documents the exact `PreToolUse` and `PostToolUse` entries to add. `init` (above) writes
 every linked stub too, through these same templates and this writer; the
 hook and the verify skill are `dock`'s alone.
 

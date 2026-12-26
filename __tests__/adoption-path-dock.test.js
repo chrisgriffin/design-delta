@@ -18,8 +18,10 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -47,16 +49,28 @@ function realNpx() {
   stubNpx(`shift\nexec "${process.execPath}" "${CLI}" "$@"`)
 }
 
-function runHook() {
-  const hook = join(project.root, ".claude/hooks/design-delta-verify.mjs")
+/**
+ * Runs the hook as its wiring comment does: `--before-edit` for the
+ * PreToolUse entry, no flag after an edit or by hand.
+ */
+function runHook({
+  dir = ".claude",
+  cwd = ".",
+  args = [],
+  root = project.root,
+} = {}) {
+  const hook = join(root, dir, "hooks/design-delta-verify.mjs")
   mkdirSync(dirname(hook), { recursive: true })
-  writeFileSync(hook, renderHookTemplate())
-  return spawnSync(process.execPath, [hook], {
-    cwd: project.root,
+  writeFileSync(hook, renderHookTemplate(dir))
+  return spawnSync(process.execPath, [hook, ...args], {
+    cwd: join(root, cwd),
     encoding: "utf8",
     env: { ...process.env, PATH: bin },
   })
 }
+
+/** The hook before an edit, which records the baseline on a fresh checkout. */
+const beforeEdit = () => runHook({ args: ["--before-edit"] })
 
 function setRules(rules) {
   const config = JSON.parse(readFileSync(project.configPath, "utf8"))
@@ -81,7 +95,7 @@ describe("the dock hook, end to end (#148)", () => {
     project = createSyntheticProject()
     realNpx()
 
-    const first = runHook()
+    const first = beforeEdit()
     expect(first.status).toBe(0)
     expect(existsSync(join(project.root, BASELINE))).toBe(true)
 
@@ -90,10 +104,43 @@ describe("the dock hook, end to end (#148)", () => {
     expect(unchanged.stderr).not.toContain("introduced")
   })
 
-  it("blocks new drift and names its rule and entity, until it is fixed", () => {
+  it("blocks the first edit's own drift when nothing recorded a baseline before it (#229)", () => {
     project = createSyntheticProject({ rules: { [RULE]: "off" } })
     realNpx()
+
+    setRules(null)
+    const edit = runHook()
+    expect(edit.status).toBe(2)
+    expect(edit.stderr).toMatch(new RegExp(`${RULE}\\s+\\S*badge`))
+    expect(edit.stderr).toContain("--before-edit")
+
+    // Told once: recorded now, it blocks no later edit.
     expect(runHook().status).toBe(0)
+  })
+
+  it("never blocks an edit before it happens, even when verify cannot run", () => {
+    project = createSyntheticProject()
+    expect(beforeEdit().status).toBe(0)
+    expect(existsSync(join(project.root, BASELINE))).toBe(false)
+    expect(runHook().stderr).toMatch(/could not run/)
+  })
+
+  it("never blocks an edit before it happens, even when its baseline cannot be kept", () => {
+    project = createSyntheticProject()
+    realNpx()
+    // A file where the baseline's directory goes: it can be neither read nor written.
+    writeFileSync(join(project.root, dirname(BASELINE)), "")
+    expect(beforeEdit().status).toBe(0)
+    const edit = runHook()
+    expect(edit.status).toBe(2)
+    expect(edit.stderr).toContain(BASELINE)
+  })
+
+  it("blocks the first edit's own drift and names its rule and entity, until it is fixed (#229)", () => {
+    // verify passes before the first edit; the edit adds the finding (#229).
+    project = createSyntheticProject({ rules: { [RULE]: "off" } })
+    realNpx()
+    expect(beforeEdit().status).toBe(0)
 
     setRules(null)
     const introduced = runHook()
@@ -111,7 +158,7 @@ describe("the dock hook, end to end (#148)", () => {
   it("reports drift again when fixed drift comes back", () => {
     project = createSyntheticProject()
     realNpx()
-    expect(runHook().status).toBe(0)
+    expect(beforeEdit().status).toBe(0)
 
     setRules({ [RULE]: "off" })
     expect(runHook().status).toBe(0)
@@ -144,6 +191,103 @@ describe("the dock hook, end to end (#148)", () => {
     expect(result.status).toBe(2)
     expect(result.stderr).toMatch(/could not run/)
   })
+})
+
+describe.each([".claude", "nested/agent-config"])(
+  "the dock hook from a subfolder (#232), written under %s",
+  dir => {
+    beforeEach(() => {
+      project = createSyntheticProject({ rules: { [RULE]: "off" } })
+      mkdirSync(join(project.root, "app"))
+      realNpx()
+    })
+
+    it("blocks the edit it blocks from the root", () => {
+      expect(runHook({ dir, cwd: "app" }).status).toBe(0)
+
+      setRules(null)
+      const fromApp = runHook({ dir, cwd: "app" })
+      expect(fromApp.status).toBe(2)
+      expect(fromApp.stderr).toContain(RULE)
+      expect(runHook({ dir }).status).toBe(2)
+      expect(runHook({ dir, cwd: "app" }).status).toBe(2)
+    })
+
+    it("records the root's baseline, and none in the subfolder", () => {
+      setRules(null)
+      const args = ["--before-edit"]
+      expect(runHook({ dir, cwd: "app", args }).status).toBe(0)
+      expect(existsSync(join(project.root, "app/.design-delta"))).toBe(false)
+      const recorded = readFileSync(join(project.root, BASELINE), "utf8")
+
+      rmSync(join(project.root, BASELINE))
+      expect(runHook({ dir, args }).status).toBe(0)
+      expect(readFileSync(join(project.root, BASELINE), "utf8")).toBe(recorded)
+      expect(recorded).toContain(RULE)
+    })
+  },
+)
+
+// The root comes from the path the hook was run by, never a realpath or URL
+// text (#234): a symlinked folder, a project reached by a path holding `#`
+// or `%`, and a `--dir` outside the project are one class.
+describe("the dock hook's root, from the path it was run by (#232)", () => {
+  beforeEach(() => {
+    project = createSyntheticProject({ rules: { [RULE]: "off" } })
+    mkdirSync(join(project.root, "app"))
+    realNpx()
+  })
+
+  function expectRootRun(options) {
+    setRules(null)
+    const args = ["--before-edit"]
+    expect(runHook({ ...options, cwd: "app", args }).status).toBe(0)
+    expect(existsSync(join(project.root, "app/.design-delta"))).toBe(false)
+    expect(readFileSync(join(project.root, BASELINE), "utf8")).toContain(RULE)
+    rmSync(join(project.root, BASELINE))
+    const after = runHook({ ...options, cwd: "app" })
+    expect(after.status).toBe(2)
+    expect(after.stderr).toContain(RULE)
+  }
+
+  it("keeps a symlinked .claude's place, not its target's", () => {
+    mkdirSync(join(project.root, "dot/claude"), { recursive: true })
+    symlinkSync("dot/claude", join(project.root, ".claude"))
+    expectRootRun({})
+    expect(existsSync(join(project.root, "dot/.design-delta"))).toBe(false)
+  })
+
+  it.each(["ui#2", "ui%41"])("runs from a project folder named %s", name => {
+    const parent = mkdtempSync(join(tmpdir(), "design-delta-name-"))
+    const real = join(parent, name)
+    try {
+      renameSync(project.root, real)
+      symlinkSync(real, project.root)
+      expectRootRun({ root: real })
+      expectRootRun({})
+    } finally {
+      rmSync(project.root, { force: true })
+      renameSync(real, project.root)
+      rmSync(parent, { recursive: true, force: true })
+    }
+  })
+
+  it.each(["../shared/.claude", "a/../../shared/.claude"])(
+    "names no folder under a --dir outside the project (%s)",
+    dir => {
+      const elsewhere = mkdtempSync(join(tmpdir(), "design-delta-cwd-"))
+      const cwd = process.cwd()
+      try {
+        const here = renderHookTemplate(dir)
+        process.chdir(elsewhere)
+        expect(renderHookTemplate(dir)).toBe(here)
+        expect(here).not.toContain("process.chdir")
+      } finally {
+        process.chdir(cwd)
+        rmSync(elsewhere, { recursive: true, force: true })
+      }
+    },
+  )
 })
 
 /** An `npx` that answers with whatever `report` the test last set. */
@@ -180,7 +324,7 @@ describe("the dock hook's baseline (#148)", () => {
 
   it("blocks a new finding on an entity that already carries one under the same rule", () => {
     setReport(report({ gating: [SIZE] }))
-    expect(runHook().status).toBe(0)
+    expect(beforeEdit().status).toBe(0)
 
     setReport(report({ gating: [SIZE, VARIANT] }))
     const result = runHook()
@@ -192,7 +336,7 @@ describe("the dock hook's baseline (#148)", () => {
   it("blocks a new diagnostic in a contract that was already invalid", () => {
     const old = { file: "badge.contract.json", message: "missing name" }
     setReport(report({ diagnostics: [old] }))
-    expect(runHook().status).toBe(0)
+    expect(beforeEdit().status).toBe(0)
 
     const added = { file: "badge.contract.json", message: "unknown prop type" }
     setReport(report({ diagnostics: [old, added] }))
@@ -212,7 +356,7 @@ describe("the dock hook's baseline (#148)", () => {
     ],
   ])("keeps old drift in the baseline through a run with %s", (_, narrowed) => {
     setReport(report({ gating: [SIZE] }))
-    expect(runHook().status).toBe(0)
+    expect(beforeEdit().status).toBe(0)
 
     // The run checks less, so the old finding is missing from it.
     setReport(report(narrowed))
@@ -225,7 +369,7 @@ describe("the dock hook's baseline (#148)", () => {
 
   it("still drops fixed drift from the baseline on a full run", () => {
     setReport(report({ gating: [SIZE] }))
-    expect(runHook().status).toBe(0)
+    expect(beforeEdit().status).toBe(0)
     setReport(report())
     expect(runHook().status).toBe(0)
     setReport(report({ gating: [SIZE] }))
@@ -251,7 +395,7 @@ describe("the dock hook's baseline (#148)", () => {
 
   it("leaves no temporary file beside the baseline", () => {
     setReport(report({ gating: [SIZE] }))
-    expect(runHook().status).toBe(0)
+    expect(beforeEdit().status).toBe(0)
     const dir = dirname(join(project.root, BASELINE))
     expect(readdirSync(dir).filter(name => name.endsWith(".tmp"))).toEqual([])
   })
@@ -262,6 +406,8 @@ describe("the dock hook's baseline (#148)", () => {
     )
     setReport(report({ gating: many }))
     expect(statSync(reportPath).size).toBeGreaterThan(1024 * 1024)
+    expect(beforeEdit().status).toBe(0)
+    expect(existsSync(join(project.root, BASELINE))).toBe(true)
     const result = runHook()
     expect(result.stderr).not.toMatch(/could not run/)
     expect(result.status).toBe(0)
