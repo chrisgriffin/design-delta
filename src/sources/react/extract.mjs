@@ -324,14 +324,19 @@ function findComponentPropsParam(ts, sourceFile, { title }) {
     exportName,
   }
 
-  // Made by a call that was given no function: the type is all there is.
-  if (!fn)
+  const param = fn?.parameters?.[0]
+  // Made by a call that was given no function, or typed beside it in a way
+  // that names no single props type: the type beside it is all there is to
+  // read, never the parameter of a function that made it.
+  if (!fn || (built && !propsTypeNode && declaredTypeNode))
     return {
       ...answer,
-      param: { paramTypeNode: propsTypeNode, bindingPattern: null },
+      param: {
+        paramTypeNode: propsTypeNode,
+        bindingPattern: param ? paramBindingPattern(ts, fn, param) : null,
+      },
     }
 
-  const param = fn.parameters?.[0]
   // No parameter at all. This is a COMPLETE answer about the component's
   // API — it has no props — not a failure to read one (issue #152).
   if (!param) return { ...answer, param: null, shape: "propless" }
@@ -353,13 +358,17 @@ function findComponentPropsParam(ts, sourceFile, { title }) {
   // body. A pattern is OPTIONAL, never a precondition (issue #154): props
   // come from `paramTypeNode`; the pattern supplies only destructuring
   // defaults.
-  const bindingPattern = ts.isObjectBindingPattern(param.name)
+  const bindingPattern = paramBindingPattern(ts, fn, param)
+
+  return { ...answer, param: { node: param, paramTypeNode, bindingPattern } }
+}
+
+function paramBindingPattern(ts, fn, param) {
+  return ts.isObjectBindingPattern(param.name)
     ? param.name
     : ts.isIdentifier(param.name)
       ? bodyBindingPattern(ts, fn, param.name.text)
       : null
-
-  return { ...answer, param: { node: param, paramTypeNode, bindingPattern } }
 }
 
 // ---------------------------------------------------------------------------

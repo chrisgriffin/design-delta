@@ -181,6 +181,92 @@ describe("a component built by a function of the same file", () => {
   })
 })
 
+describe("a built component the file names again", () => {
+  it.each([
+    [
+      "a call's type argument",
+      `interface IconProps { size?: string }
+       interface NextProps { dir: string }
+       const Icon = styled("svg")
+       export const Next = withPart<HTMLDivElement, NextProps>(Icon, "next")`,
+    ],
+    [
+      "a type of its own name",
+      `interface IconProps { size?: string }
+       interface NextProps { dir: string }
+       const Icon = styled("svg")
+       export const Next = withPart(Icon, "next")`,
+    ],
+    [
+      "the type it is declared as",
+      `interface IconProps { size?: string }
+       interface DirProps { dir: string }
+       const Icon = styled("svg")
+       export const Next: React.FC<DirProps> = withPart(Icon)`,
+    ],
+    [
+      "the type it is cast to",
+      `interface IconProps { size?: string }
+       interface DirProps { dir: string }
+       const Icon = styled("svg")
+       export const Next = withPart(Icon) as Polymorphic<"a", DirProps>`,
+    ],
+    [
+      "the type a function's component is cast to",
+      `interface DirProps { dir: string }
+       function makeEdge() {
+         const C = (p: { size?: string }) => <b />
+         return withPart(C)
+       }
+       export const Next = makeEdge() as Polymorphic<"a", DirProps>`,
+    ],
+    [
+      "the type a function's component is declared as",
+      `interface DirProps { dir: string }
+       function makeEdge() {
+         const C = (p: { size?: string }) => <b />
+         return withPart<{ size?: string }>(C)
+       }
+       export const Next: React.FC<DirProps> = makeEdge()`,
+    ],
+  ])("is read by %s, not the one it was built from", (_how, body) => {
+    const next = one(body, "Next")
+    expect(next.props.map(({ name }) => name)).toEqual(["dir"])
+  })
+
+  it("is the default export's own, by a call's type argument", () => {
+    const part = one(
+      `interface IconProps { size?: string }
+       interface NextProps { dir: string }
+       const Icon = styled("svg")
+       export default withPart<NextProps>(Icon)`,
+      "Next",
+    )
+    expect(part.props.map(({ name }) => name)).toEqual(["dir"])
+  })
+
+  it("is two components when two calls built them", () => {
+    const census = read(`
+      interface AProps { a?: string }
+      interface BProps { b?: string }
+      const A = styled("a")
+      const B = styled("b")
+      export { A as B }
+      export default B`)
+    expect(census.exported).toHaveLength(2)
+  })
+
+  it("is one component when a default export wraps it", () => {
+    const census = read(`
+      import { observer } from "./library"
+      interface PartProps { size?: string }
+      const Part = styled("span")
+      export { Part }
+      export default observer(Part)`)
+    expect(named(census)).toEqual(["Part"])
+  })
+})
+
 describe("what is still not a component", () => {
   it.each([
     ["a call with no props type", `export const Cart = createStore("cart")`],

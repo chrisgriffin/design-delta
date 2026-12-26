@@ -254,13 +254,20 @@ function resolveDeclaration(ts, declaration, declarations, seen) {
   }
   // Every other declaration reaching here is a variable declaration with an
   // identifier name: `localDeclarations` and `collectExports` keep no other.
-  const resolved =
+  const name = declaration.name.text
+  let resolved =
     resolveExpression(ts, declaration.initializer, declarations, seen) ??
     resolveBuilt(ts, declaration, declarations, seen)
   if (!resolved) return null
+  // A built component under a name of its own, `const Next = memo(Icon)`.
+  if (resolved.localName !== name)
+    resolved = besideBuilt(ts, resolved, {
+      propsTypeNode: declarations.get(typeKey(`${name}Props`)),
+      declaredTypeNode: declaration.type,
+    })
   return {
     ...withDeclaredType(ts, resolved, declaration.type),
-    localName: declaration.name.text,
+    localName: name,
   }
 }
 
@@ -269,7 +276,34 @@ function resolveDeclaration(ts, declaration, declarations, seen) {
 // function it describes.
 function resolveExpression(ts, node, declarations, seen) {
   const resolved = resolveUncast(ts, node, declarations, seen)
-  return resolved && withDeclaredType(ts, resolved, castType(ts, node))
+  const cast = castType(ts, node)
+  return (
+    resolved &&
+    withDeclaredType(
+      ts,
+      besideBuilt(ts, resolved, { declaredTypeNode: cast }),
+      cast,
+    )
+  )
+}
+
+// A built component the file names again, through a call, a cast or a
+// declaration of its own: the type written there is that export's own, and
+// comes before any the component it was built from carries.
+function besideBuilt(ts, resolved, { propsTypeNode, declaredTypeNode }) {
+  if (!resolved.built || !(propsTypeNode || declaredTypeNode)) return resolved
+  return {
+    ...resolved,
+    propsTypeNode:
+      propsTypeNode || annotationPropsType(ts, declaredTypeNode) || null,
+    declaredTypeNode: declaredTypeNode ?? resolved.declaredTypeNode,
+  }
+}
+
+// The one props type a call's type arguments name, `withPart<El, PartProps>`.
+function givenPropsType(ts, call) {
+  const given = call.typeArguments?.filter(node => namesProps(ts, node)) ?? []
+  return given.length === 1 ? given[0] : undefined
 }
 
 function resolveUncast(ts, node, declarations, seen) {
@@ -301,7 +335,10 @@ function resolveUnknownWrapper(ts, expr, declarations, seen) {
   for (const argument of expr.arguments) {
     const inner = resolveExpression(ts, argument, declarations, seen)
     if (inner && (inner.built || rendersMarkup(ts, inner.fn)))
-      return { ...inner, wrapper: expr }
+      return {
+        ...besideBuilt(ts, inner, { propsTypeNode: givenPropsType(ts, expr) }),
+        wrapper: expr,
+      }
   }
   return null
 }
@@ -349,19 +386,23 @@ function resolveBuilt(ts, declaration, declarations, seen) {
   if (MAKES_A_CONTEXT.test(callee.text) || isContextType(ts, declaredTypeNode))
     return null
 
-  const given = call.typeArguments?.filter(node => namesProps(ts, node)) ?? []
   const propsTypeNode =
-    given.length === 1
-      ? given[0]
-      : declarations.get(typeKey(`${name.text}Props`))
+    givenPropsType(ts, call) ?? declarations.get(typeKey(`${name.text}Props`))
   const returned = returnedComponent(ts, call.expression, declarations, seen)
-  const built = { built: true, wrapper: call, localName: name.text }
+  // `madeBy` is what tells one built component from another: two calls that
+  // give no function, or return the same one, still make two.
+  const built = {
+    built: true,
+    wrapper: call,
+    madeBy: call,
+    localName: name.text,
+  }
   if (returned)
-    return {
-      ...returned,
-      ...built,
-      propsTypeNode: propsTypeNode ?? returned.propsTypeNode,
-    }
+    return besideBuilt(
+      ts,
+      { ...returned, ...built },
+      { propsTypeNode, declaredTypeNode },
+    )
   if (!isTagOrComponent(ts, call.arguments[0])) return null
   if (!propsTypeNode && !namesProps(ts, declaredTypeNode)) return null
   return { ...built, fn: null, propsTypeNode, declaredTypeNode }
@@ -489,7 +530,8 @@ function nameForNamespace(components, base) {
 
 // `export function Foo` beside `export default observer(Foo)`: the default
 // export is another name for Foo, not a second component also called Foo,
-// which no contract title could ever choose over the named one.
+// which no contract title could ever choose over the named one. A built
+// component is the same one only when the same call made it.
 function foldWrappedDefaults(components) {
   return components.filter(component => {
     if (component.aliases.size !== 1 || !component.aliases.has("default"))
@@ -497,7 +539,7 @@ function foldWrappedDefaults(components) {
     const named = components.find(
       other =>
         other !== component &&
-        other.fn === component.fn &&
+        other.source === component.source &&
         other.aliases.has(component.name),
     )
     if (!named) return true
@@ -563,6 +605,7 @@ function findExportedComponents(ts, sourceFile) {
     }
     byFn.set(identity, {
       fn: resolved.fn,
+      source: resolved.built ? resolved.madeBy : resolved.fn,
       propsTypeNode: resolved.propsTypeNode,
       name,
       localName: resolved.localName,
