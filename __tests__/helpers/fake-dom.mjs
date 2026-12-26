@@ -49,10 +49,14 @@ class Style {
  * @param {Record<string, string|((variable: (name: string) => string) => string)>} [options.styles]
  *   its computed styles, as values or functions of the custom properties
  * @param {string} [options.style] its `style` attribute
+ * @param {boolean} [options.focusable] whether the keyboard can reach it
  */
 export class FakeElement {
-  constructor(parentElement, { variables = {}, styles = {}, style } = {}) {
-    Object.assign(this, { parentElement, variables, styles })
+  constructor(
+    parentElement,
+    { variables = {}, styles = {}, style, focusable = false } = {},
+  ) {
+    Object.assign(this, { parentElement, variables, styles, focusable })
     this.style = new Style(style)
     this.attribute = style !== undefined
   }
@@ -61,6 +65,9 @@ export class FakeElement {
   }
   removeAttribute() {
     this.style = new Style()
+  }
+  matches() {
+    return this.focusable
   }
   contains(other) {
     for (let up = other; up; up = up.parentElement) if (up === this) return true

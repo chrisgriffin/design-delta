@@ -299,13 +299,16 @@ export { validateDesignTokens }
  *
  * Move `version` (and rewrite `staleShape`) whenever `normalize.mjs`
  * changes the OUTPUT of an existing record; never for an additive field a
- * reader treats as optional. `tokens`: 0.18.1 rendered a TIMING variable as
- * `<n>s` (issue #447) — the stale form is a TIMING record whose `value` is
- * still a bare number. No such change has touched the components snapshot.
+ * reader treats as optional. `tokens`: 0.33.0 resolves an alias in the mode
+ * it is read in, where every mode used to take the target's default one
+ * (issue #255). A stored value does not show which it is, so `staleShape`
+ * still answers only for 0.18.1's change, a TIMING variable rendered as `<n>s`
+ * (issue #447): the stale form is a TIMING record whose `value` is still a
+ * bare number. No such change has touched the components snapshot.
  */
 export const normalizationSince = {
   tokens: {
-    version: "0.18.1",
+    version: "0.33.0",
     staleShape: snapshot =>
       (snapshot?.tokens || []).some(
         token =>
@@ -420,4 +423,4 @@ export function censusLayers(ctx) {
  * provider) and `modules/components.mjs` turns the statuses into findings;
  * the deleted `codegen` command's compare semantics live on here unchanged.
  */
-export { bindingPath, bindingStatus } from "./codegen.mjs"
+export { bindingPath, bindingStatus, connectedComponents } from "./codegen.mjs"

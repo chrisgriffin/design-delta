@@ -150,6 +150,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { componentLookup } from "../../core/component-lookup.mjs"
 import { compareVersions } from "../../core/version.mjs"
 
 import {
@@ -179,6 +180,7 @@ import {
   renderDecisionsHuman,
 } from "../../core/report.mjs"
 import { readState } from "../../core/state.mjs"
+import { findRenames } from "../../core/token-renames.mjs"
 import { markIsNew } from "../is-new.mjs"
 import { contractApiView, loadContracts } from "../../spec/contracts.mjs"
 import { loadProvider } from "../../providers/index.mjs"
@@ -196,6 +198,7 @@ import {
   registry as componentRegistry,
   runComponentsCheck,
   runBindingFilesCheck,
+  runLeftoverBindingsCheck,
 } from "../../modules/components.mjs"
 import {
   RULES as tokenRules,
@@ -207,13 +210,15 @@ import {
   registry as renderedRegistry,
   runRenderedCheck,
 } from "../../modules/rendered.mjs"
-import { readObservations } from "../rendered-pages.mjs"
+import { readObservations, variablesOnPages } from "../rendered-pages.mjs"
+import { todayFor } from "../today.mjs"
 import {
   RULES as styleRules,
   registry as styleRegistry,
   runStylesCheck,
   runUnreadStylingCheck,
   runDesignBindingsCheck,
+  runGoneTokensCheck,
 } from "../../modules/styles.mjs"
 import {
   RULES as anatomyRules,
@@ -222,6 +227,7 @@ import {
   runDesignAnatomyCheck,
 } from "../../modules/anatomy.mjs"
 import { componentTitles } from "../component-titles.mjs"
+import { leftoverBindings } from "../leftover-bindings.mjs"
 import { parseCommandFlags } from "../flags.mjs"
 import { stagedFileScope } from "../staged.mjs"
 import { parseJson } from "../../core/text.mjs"
@@ -363,7 +369,7 @@ function renderHuman(result, { componentsDirLabel, tokensFileLabel }) {
   const headerParts = []
   if (result.counts.components !== undefined) {
     headerParts.push(
-      `${result.counts.contracts} contract(s), ${result.counts.components} component(s) under ${componentsDirLabel}`,
+      `${result.counts.contracts} contract(s), ${result.counts.components} component(s) read of ${result.counts.exportedComponents} exported under ${componentsDirLabel}`,
     )
   } else if (result.counts.contracts !== undefined) {
     // `--styles` alone loads contracts (it needs them) without running the
@@ -787,9 +793,18 @@ export async function runAudit(cmdArgv, ctx) {
   // -------------------------------------------------------------------
   // Components surface (Phase 1, #98).
   // -------------------------------------------------------------------
-  let census = { ok: true, components: [], diagnostics: [], skipped: false }
+  let census = {
+    ok: true,
+    components: [],
+    exported: [],
+    diagnostics: [],
+    skipped: false,
+  }
   let usageDiagnostics = []
   let componentFindings = []
+  // Rules that need more than their own surface and did not get it, so an
+  // exemption on one has no evidence either way.
+  const notRun = new Set()
 
   if (scopes.components) {
     census = framework.extractComponents(componentFiles, {
@@ -828,11 +843,8 @@ export async function runAudit(cmdArgv, ctx) {
   // the same opt-in posture as every convention-gated surface).
   if (scopes.components && designProvider?.bindingPath) {
     // The census knows how a component is exported; the render's import
-    // has to match it (issue #453). Keyed the way `runComponentsCheck` keys
-    // it: by the contract's `sources.code.path`.
-    const componentsByFile = new Map(
-      census.components.map(component => [component.file, component]),
-    )
+    // has to match it (issue #453). Found the way `runComponentsCheck` does.
+    const componentFor = componentLookup(census.components)
     const bindingEntries = []
     for (const { id, contract } of contractsResult.contracts) {
       const bindingFile = designProvider.bindingPath(contract, config)
@@ -841,13 +853,16 @@ export async function runAudit(cmdArgv, ctx) {
       const committed = existsSync(committedPath)
         ? readFileSync(committedPath, "utf8")
         : null
-      const component = componentsByFile.get(contract?.sources?.code?.path)
+      const component = componentFor(contract)
       const status = designProvider.bindingStatus(
         contract,
         config,
         contractApiView(contract),
         committed,
-        { namedExport: component?.namedExport === true },
+        {
+          namedExport: component?.namedExport === true,
+          exportName: component?.exportName,
+        },
       )
       if (status.applicable && status.status !== "match")
         bindingEntries.push({
@@ -866,31 +881,61 @@ export async function runAudit(cmdArgv, ctx) {
     }
     componentFindings = componentFindings.concat(
       runBindingFilesCheck(bindingEntries, config),
+      runLeftoverBindingsCheck(
+        leftoverBindings(config, {
+          root,
+          provider: designProvider,
+          framework,
+          contracts: contractsResult.contracts,
+          inScope,
+        }),
+        config,
+      ),
     )
-  }
+  } else notRun.add("components/binding-left-over")
 
   // -------------------------------------------------------------------
   // Tokens surface (Phase 2a, #102).
   // -------------------------------------------------------------------
   let tokenCensus = { ok: true, tokens: [], diagnostics: [] }
   let cssVarCensus = { ok: true, vars: [], diagnostics: [] }
+  // Read-only, and an absent or unreadable file changes nothing: it names a
+  // renamed token below, and marks `isNew` at the end.
+  const stateResult = readState(join(root, stateFile), stateFile)
+  // What the rendered pages showed (ADR-007), when the config names any. The
+  // styles surface judges it, and a token it saw in use counts as used.
+  // Under --staged no page is read.
+  const observed =
+    config.rendered && !stagedScope && (scopes.styles || scopes.tokens)
+      ? readObservations(config, {
+          root,
+          snapshotDir,
+          contracts: contractsToAddress(),
+        })
+      : null
   let tokenFindings = []
+  let renames = new Map()
   // `tokenParity` lands here when the design token census ran.
   const tokensReport = {}
 
   if (scopes.tokens) {
     tokenCensus = await censusTokens(config, { root, onProgress: bus })
-    cssVarCensus = censusCssVars(config, {
-      root,
-      onProgress: bus,
-      include: inScope,
-    })
+    cssVarCensus = {
+      ...censusCssVars(config, { root, onProgress: bus, include: inScope }),
+      onPages: variablesOnPages(observed?.observations ?? []),
+    }
 
     // A tokens.json that failed to load/parse leaves no contract to compare
     // against — skip the check with one stated reason rather than running it
     // against an empty token list, which would misreport every emitted var
     // as untracked (the same "surface skips, it doesn't fail the run"
     // principle as the components surface above).
+    if (tokenCensus.ok)
+      renames = findRenames(
+        stateResult.state ?? {},
+        tokenCensus.tokens,
+        tokenCensus.excluded,
+      )
     tokenFindings = tokenCensus.ok
       ? runTokensCheck(
           tokenCensus,
@@ -898,6 +943,8 @@ export async function runAudit(cmdArgv, ctx) {
           tokensConfig,
           designTokenCensus,
           tokensReport,
+          renames,
+          stateResult.state?.tokenParts,
         )
       : []
 
@@ -921,10 +968,11 @@ export async function runAudit(cmdArgv, ctx) {
   // Contract bindings compared with a stylesheet: at zero, nothing was graded
   // however many declarations the stylesheets hold (#216).
   let styleBindingsCount = 0
-  // What the rendered pages showed (ADR-007), when the config names any.
   const readsPages = Boolean(config.rendered) && scopes.styles
   let renderedSkipped =
     readsPages && stagedScope ? STAGED_RENDERED_REASON : null
+  let renderedOutOfDate = null
+  let renderedDiagnostics = []
   let renderedCounts = {}
   let everyPageRead = false
   // What a read page could not answer, per binding (ADR-007).
@@ -971,18 +1019,16 @@ export async function runAudit(cmdArgv, ctx) {
     }
 
     if (readsPages && !stagedScope) {
-      const { skipped: unread, observations } = readObservations(config, {
-        root,
-        snapshotDir,
-        contracts: contractsResult.contracts,
-      })
+      const { observations } = observed
+      renderedOutOfDate = observed.outOfDate
+      renderedDiagnostics = observed.diagnostics
       const { findings: renderedFindings, judged } = runRenderedCheck(
         contractsResult.contracts,
         observations,
         config,
       )
       styleFindings = styleFindings.concat(renderedFindings)
-      renderedSkipped = unread
+      renderedSkipped = observed.skipped
       everyPageRead = judged.size === observations.length
       renderedUnchecked = renderedFindings.filter(
         finding => finding.ruleId === "styles/rendered-unchecked",
@@ -1013,6 +1059,18 @@ export async function runAudit(cmdArgv, ctx) {
       styleFindings = styleFindings.concat(
         runUnreadStylingCheck(scoped, stylingCensus, config),
       )
+
+    if (scopes.tokens && tokenCensus.ok)
+      styleFindings = styleFindings.concat(
+        runGoneTokensCheck(
+          contractsResult.contracts,
+          tokenCensus,
+          config,
+          renames,
+          stateResult.state?.tokenParts,
+        ),
+      )
+    else notRun.add("styles/token-gone")
 
     // Design-side bindings (issue #401): needs the design component census
     // (for `usedVars`), the token census (as the candidate match set), and
@@ -1144,6 +1202,7 @@ export async function runAudit(cmdArgv, ctx) {
       // `"off"` cases above.
       if (stagedSkipped.has(rule.id)) continue
       if (stylingUnreadSkipped && rule.id === "styles/styling-unread") continue
+      if (notRun.has(rule.id)) continue
       if (isDisabled(rule.id, resolvedConfig.rules, moduleRegistry)) continue
       evaluatedRuleIds.add(rule.id)
     }
@@ -1183,6 +1242,7 @@ export async function runAudit(cmdArgv, ctx) {
     ].filter(finding => !stagedSkipped.has(finding.ruleId)),
     resolvedConfig.exemptions,
     {
+      today: todayFor(config),
       // `"off"` for a `--staged`-skipped rule is how
       // `coverage/stale-exemption` is suppressed — `applyExemptions` still
       // applies every waiver, it just does not report what matched nothing
@@ -1206,7 +1266,6 @@ export async function runAudit(cmdArgv, ctx) {
   // `isNew` (issue #243) — read-only against `state.json` if present. An
   // absent or unreadable state file changes nothing about the run: every
   // finding stays exactly as `sortedFindings` built it, unmarked.
-  const stateResult = readState(join(root, stateFile), stateFile)
   const allFindings = markIsNew(
     sortedFindings,
     stateResult.state,
@@ -1235,6 +1294,7 @@ export async function runAudit(cmdArgv, ctx) {
       ? { "styles/styling-unread": stylingUnreadSkipped }
       : {}),
     ...(renderedSkipped ? { rendered: renderedSkipped } : {}),
+    ...(renderedOutOfDate ? { renderedOutOfDate } : {}),
     ...(designTokensReason || designTokenSnapshotMissing
       ? { designTokens: designTokensReason || designTokenSnapshotMissing }
       : {}),
@@ -1316,7 +1376,12 @@ export async function runAudit(cmdArgv, ctx) {
       ...(needsContracts
         ? { contracts: contractsResult.contracts.length }
         : {}),
-      ...(scopes.components ? { components: census.components.length } : {}),
+      ...(scopes.components
+        ? {
+            components: census.components.length,
+            exportedComponents: census.exported.length,
+          }
+        : {}),
       ...(scopes.tokens
         ? {
             tokens: tokenCensus.tokens.length,
@@ -1370,6 +1435,7 @@ export async function runAudit(cmdArgv, ctx) {
         ? [...tokenCensus.diagnostics, ...cssVarCensus.diagnostics]
         : []),
       ...(scopes.styles ? styleCensus.diagnostics : []),
+      ...renderedDiagnostics,
       ...(scopes.anatomy ? jsxCensus.diagnostics : []),
       // Two distinct causes share `designReason`, so the diagnostic names
       // which one applies: a config naming an unknown provider (no

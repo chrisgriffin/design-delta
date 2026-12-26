@@ -31,7 +31,7 @@ rather than decide. This guide is the reference that procedure points at.
 
 Before hand-authoring, run `design-delta scaffold <Component>` (or
 `design-delta scaffold --uncontracted` for every uncontracted component in
-one pass) — see [`docs/cli.md`'s `scaffold` section](./cli.md#scaffold--draft-a-contract-from-the-props-census-phase-6)
+one pass, which `design-delta init` also offers) — see [`docs/cli.md`'s `scaffold` section](./cli.md#scaffold--draft-a-contract-from-the-props-census-phase-6)
 for flags and exit codes. It drafts `id`, `title`, `sources.code.path`,
 `props`, `anatomy`, and `styles` from the code's own census, so the
 hand-authoring walkthrough below starts from a draft to review rather than an
@@ -69,7 +69,10 @@ Only two fields are required:
 - `id` — stable, kebab-case, unique across the contract set. Every finding,
   report row, and exemption refers to a component by this id — renaming it
   later is a breaking change to a consumer's exemptions config.
-- `title` — PascalCase, matching the exported code component (`Eyebrow`).
+- `title` — PascalCase, matching the exported code component (`Eyebrow`). It
+  picks the component in a file that exports several, so `Card` and
+  `CardHeader` can each have a contract naming `card.tsx`. A part of a
+  namespace file (`Dialog.Root`) is titled `DialogRoot`.
 
 Everything else is optional and additive. A contract with only `id`/`title`
 and no `sources.code.path` is a legitimate draft — `src/modules/components.mjs`
@@ -399,6 +402,10 @@ selector; a variant the check cannot place is reported as
 `styles/variant-unmapped` (review) rather than silently skipped, so an
 unstyled state never reads as a clean one.
 
+A component with a page to read is held to these variants there too: `observe`
+puts it in the state and the audit checks which token it follows
+([`observe`](./cli.md#observe--save-the-rendered-styles-of-each-configured-page)).
+
 ### The anatomy that had to decline
 
 `button` renders one of two roots — a Next `<Link>` when `href` is set, a
@@ -559,7 +566,7 @@ mechanics like flex direction or alignment, which are implementation, not
 design contract; including them would turn the contract into a second
 stylesheet to keep hand-synced with the real one. The full property list:
 `padding`, `margin`, `inset`, `borderWidth`, `borderRadius`, `gap`, `border`
-(an object: `width`/`color`/`style`), `background`, `color`, `maxWidth`,
+(an object: `width`/`color`/`style`), `boxShadow`, `background`, `color`, `maxWidth`,
 `font`, `fontFamily`, `fontSize`, `fontWeight`, `lineHeight`.
 
 Every value is either:
@@ -583,8 +590,19 @@ bare value, each with its own precedence order, most-specific-wins:
 - **Gap axes** (`gap`): `all` < `row`/`column`.
 
 A component with no stylesheet to name, such as one styled with utility
-classes, declares the same `styles`. They are checked on the page that renders
-it, by [`observe`](./cli.md#observe--save-the-rendered-styles-of-each-configured-page).
+classes, declares the same `styles`. How it is written decides what checks
+them:
+
+| Styled with                              | Read from                                                                                    |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------- |
+| CSS, or CSS Modules                      | the file `sources.code.styles` names, as text                                                |
+| SCSS                                     | the same file as text, with no mixin, function or `$variable` worked out; or the page        |
+| Tailwind or other utility classes        | the page, by [`observe`](./cli.md#observe--save-the-rendered-styles-of-each-configured-page) |
+| CSS-in-JS, Sass (indented), Less, Stylus | the page                                                                                     |
+
+The page answers for anything a browser can draw, as long as its tokens reach
+it as CSS custom properties. With neither a stylesheet nor a page,
+`styles/styling-unread` says the styling was not checked.
 
 ## `sources`
 

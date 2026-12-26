@@ -1,6 +1,6 @@
 {
   "name": "design-delta",
-  "version": "0.32.1",
+  "version": "0.33.0",
   "type": "module",
   "description": "Deterministic design-delta engine: a component contract is the source of truth, and the engine reports where the code and the design tool disagree with it. Design tools are pluggable providers.",
   "keywords": [
@@ -54,6 +54,7 @@
     "changelog:first": "conventional-changelog -n ./changelog-preset.config.mjs -i CHANGELOG.md -s -r 0",
     "version:recommend": "conventional-recommended-bump -p conventionalcommits",
     "contracts": "node src/cli/main.mjs contracts",
+    "public-systems": "node scripts/public-systems/run.mjs",
     "release:sync-server-json": "node scripts/sync-server-json.mjs"
   },
   "dependencies": {

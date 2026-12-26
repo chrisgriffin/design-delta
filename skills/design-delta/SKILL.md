@@ -69,7 +69,7 @@ The short map:
 | `decide`                                              | put the findings code cannot clear to their owner: a local page, one question per group, a recommended answer each; answers are written back as exemptions or into `paths.decisionsFile` |
 | `init` / `dock`                                       | scaffold config / a Claude Code hook + skills into the consumer                                                                                                                          |
 | `gather` / `ingest`                                   | design-side census: `gather` prints a plan, `ingest` normalizes results                                                                                                                  |
-| `observe`                                             | open the config's `rendered` pages in a headless browser and save which tokens move each style; re-run it after a styling change, with the pages up                                      |
+| `observe`                                             | open the config's `rendered` pages in a headless browser and save which tokens move each style; re-run it after a change to a styled component or a file it imports, with the pages up   |
 | `scaffold` / `snapshot` / `movers` / `impact` / `map` | draft contracts; write the `isNew` baseline; diff since it; blast radius; ownership overview — **all code-side only**                                                                    |
 | `mcp`                                                 | read-only MCP server over stdio: contracts + tokens for a coding agent, every answer version-stamped                                                                                     |
 

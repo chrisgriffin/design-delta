@@ -100,7 +100,7 @@ variants that match the rendered props.
 When the page has no custom property for the declared token, nothing could have
 moved the style, so it is `rendered-unchecked`, never a hardcoded value. The
 same holds for an element the config gives no selector for, and for a component
-whose code file changed since it was observed.
+whose code or styles changed since it was observed.
 
 The last row exists because a contract cannot declare every style; a height is
 the common case. Values that carry no design decision are left out: zero,
@@ -118,10 +118,80 @@ not be read.
 one by one. An unchecked binding is in neither half of the fraction, so a run
 where every page failed has no score rather than 100/100.
 
-### 6. The first slice
+### 6. A token the page uses is used
 
-Resting styles, one page per component, the browser's default color scheme and
-one viewport.
+The token checks read source text for `var(--name)`, which a utility class
+never writes. The CSS it became does, and the page has loaded it. `observe`
+saves the custom properties that CSS reads for a real property, on any element
+and in any state, directly or through one another, and `audit` counts a token
+behind one as referenced.
+
+A rule counts whether or not it matches an element on the page, the same
+standard the text scan has. Asking for a match would call a hover style, or
+the token of a variant the page does not draw, unused. For the same reason a
+custom property counts whether or not the component is given it: one the
+component declares on itself, or one only a dark rule declares, is used too. A
+custom property that is only declared, or passed only to one nothing uses, does
+not count. Neither does anything from a page that was not read or is out of
+date. What the page's CSS reads is the whole page's, so an edit to any
+contracted component's code or stylesheet makes every saved list out of date,
+while each component's own styles stand until its own files change.
+
+### 7. States and themes
+
+Each page is read at rest, then checked, disabled, on hover, on keyboard focus
+and pressed, then all of it again in dark mode when `rendered.dark` is set.
+
+- **Hover, focus and a press are forced through the browser's developer
+  protocol**, on the elements the config names. No pointer moves and no handler
+  runs, so a tooltip does not open over the thing being read. Only what the user
+  could reach is put in the state: hover not where `pointer-events` is `none`,
+  focus only on an element that can take it, with `:focus-within` on the ones
+  around it. What is pressed is hovered too, as under a real pointer, and a
+  value hover already shows is not reported again.
+- **Checked and disabled are set on the element.** The protocol can force
+  `:checked`, but not the attributes most libraries style: `aria-checked`,
+  `data-state="checked"`, `data-disabled`. So a native control gets its own
+  property, and it and any other control get those attributes, in the one
+  synchronous step that reads the page and undoes it. Nothing is clicked and
+  nothing on the page can react. A `<label>` stands for its control. Only an
+  element that can be in the state is put in it: a native control, a widget
+  role, or one that already carries such an attribute.
+- **Every state but dark reads only the styles that changed**, so they cost little.
+  A style that keeps its value is read again when other custom properties move
+  it there than at rest: a hover rule can give the same color through another
+  token. Dark mode reads every style again: a value typed in for dark can equal
+  the light one.
+- **Dark mode is asked for by the config**, because pages turn it on
+  differently. The browser always says the reader prefers dark, and the
+  attributes in `rendered.dark` are set on `<html>` for a page that hangs its
+  theme on a class or a data attribute.
+
+What a contract declares has to hold in dark mode as it does at rest. In every
+other state the page is judged against the variants the contract declares for
+that state (`when: { "state": "hover" }`, on a `code: "none"` prop). A style
+that changes there and is declared nowhere is reported only when it changes to
+a hardcoded value. Following some other token is no finding, because the
+contract never said which.
+
+The same difference is reported once, not again in every state that shows it.
+A state that could not be read is `rendered-unchecked`, and what the others
+showed still stands; so is a style declared for a state no element the config
+names can be in. So is one declared for checked or disabled on an element where
+nothing changes in that state: a script may draw it with a class of its own,
+and the page cannot tell that from a style nobody wrote.
+
+A shadow is one property, `box-shadow`, read whole: a contract binds
+`boxShadow` to one token, not to a color and four lengths. The value it is
+changed to is a complete shadow, because `0 1px 2px` with a number swapped in
+it can stop being valid. A list of shadows is reported without the layers that
+draw nothing, which utility classes leave behind.
+
+### 8. The limits
+
+One page per component, one viewport, and a state only a stylesheet makes: a
+style a script sets on `mouseenter`, a class it adds to a checked control, or
+one behind an open menu, is not seen.
 
 ## Alternatives considered
 
@@ -141,8 +211,10 @@ one viewport.
 
 - Utility classes, CSS-in-JS, preprocessors and the cascade are read by one
   mechanism, and no styling technology is named in the engine.
-- It covers the first two items of #142 and most of #161 once a project
-  configures its pages.
+- It covers #142 and most of #161 once a project configures its pages.
+- A page that loads a library's whole stylesheet uses every token that
+  stylesheet does, as a scan of the file would. A stylesheet from another
+  origin cannot be read, so it proves nothing.
 - A project has to have a page that renders the component, and tokens that
   reach the browser as custom properties. Tokens compiled away to literals read
   as `rendered-unchecked`.
@@ -150,16 +222,21 @@ one viewport.
   pixels it came to, because nothing in one reading tells the two apart.
 - An exemption is called stale only when every configured page was read. One
   unread page is no evidence that the difference is gone.
-- A snapshot can be old. The component's code file is hashed, so an edit there
-  is noticed, as is one to the stylesheet its contract names; an edit to a
-  shared stylesheet is not, until the next `observe`.
+- A snapshot can be old. The component's code file and the stylesheet its
+  contract names are hashed, and so is every stylesheet the project configures
+  and its tokens, so an edit to any of them is noticed and named. The engine
+  cannot tell from a file which pages load it, so an edit to a shared one puts
+  every page out of date: one more `observe` costs less than a wrong answer.
+- A code file can be shared too, such as a list of utility classes. `observe`
+  follows the imports of each component's code, through any number of files, and
+  saves which project files it reached. An edit to one puts out of date the
+  components that import it, and no others. An import of types alone is not
+  followed, nor is a package's.
 - A component with both a stylesheet and a page is checked by both. They answer
   different questions and can both report.
 
-## Not in this slice
+## Not covered yet
 
-Hover, focus and other states; dark mode and other themes; several pages or
-variants per component; shadows and other composite tokens; a typography token
-the page spells as separate properties, which reads as unchecked. The token
-checks still read source text, so a token used only through utility classes
-keeps reading as unreferenced.
+Several pages or variants per component; states besides those, such as
+selected, indeterminate or a toggle that is on; themes other than dark; a typography token the page spells as separate
+properties, which reads as unchecked.

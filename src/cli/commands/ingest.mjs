@@ -37,12 +37,13 @@
  * outright, naming the pass that has to run first. See `carryForwardBindings`
  * and `ingestBindings` for why one carries and the other fails.
  *
- * Exit codes: 0 once the snapshot is written (even when every raw file was
- * skipped and the census is empty — a legitimate state to report, not a
- * failure); 1 when no raw files were given at all, when `design.provider`
- * is unset or unknown, when `--bindings` has no `design-components.json` to
- * merge onto, or when the assembled snapshot fails its own schema (a
- * normalizer bug, not a data problem — every raw envelope already validated).
+ * Exit codes: 0 once the snapshot is written, one read from a design file with
+ * nothing in it included; 1 when no raw file given could be read, for a
+ * components or `--tokens` ingest (issue #228), when `design.provider` is
+ * unset or unknown, when `--bindings` has no `design-components.json` to merge
+ * onto, or when the assembled snapshot fails its own schema (a normalizer bug,
+ * not a data problem — every raw envelope already validated). Every exit 1
+ * leaves the previous snapshot as it was.
  *
  * Two stream invariants (D8), matching every other subcommand here:
  *   - progress goes to stderr, via the injected bus, never to stdout.
@@ -658,26 +659,35 @@ export async function runIngest(cmdArgv, ctx) {
     validate,
   } = ingested
 
-  const {
-    text,
-    valid,
-    errors: schemaErrors,
-  } = serializeSnapshot(snapshot, validate)
-  if (!valid) {
-    io.stderr.write(
-      `design-delta ingest: assembled an invalid ${snapshotFile}:\n${schemaErrors.map(e => `  - ${e}`).join("\n")}\n`,
-    )
-    return 1
-  }
-
+  // Nothing was read, so there is nothing to compare: an empty snapshot would
+  // make the next `verify` pass on it, and would replace a good one (issue
+  // #228). A design file read and found empty is a different case, and writes,
+  // as does `--bindings`, which only adds to a census that is already there.
+  const wrote = opts.bindings || filesIngested > 0
   const { paths } = resolveConfig(config)
-  const snapshotPath = join(root, paths.snapshotDir, snapshotFile)
-  mkdirSync(dirname(snapshotPath), { recursive: true })
-  writeFileSync(snapshotPath, text)
+  if (wrote) {
+    const {
+      text,
+      valid,
+      errors: schemaErrors,
+    } = serializeSnapshot(snapshot, validate)
+    if (!valid) {
+      io.stderr.write(
+        `design-delta ingest: assembled an invalid ${snapshotFile}:\n${schemaErrors.map(e => `  - ${e}`).join("\n")}\n`,
+      )
+      return 1
+    }
+    const snapshotPath = join(root, paths.snapshotDir, snapshotFile)
+    mkdirSync(dirname(snapshotPath), { recursive: true })
+    writeFileSync(snapshotPath, text)
+  } else
+    io.stderr.write(
+      `design-delta ingest: no raw file could be ingested, so ${snapshotFile} was not written:\n${skipped.map(({ file, reason }) => `  - ${file}: ${reason}`).join("\n")}\n`,
+    )
 
   const result = {
     command: "ingest",
-    snapshotPath: join(paths.snapshotDir, snapshotFile),
+    snapshotPath: wrote ? join(paths.snapshotDir, snapshotFile) : null,
     counts: {
       [`${unit}s`]: count,
       filesIngested,
@@ -695,11 +705,11 @@ export async function runIngest(cmdArgv, ctx) {
     skipped,
   }
 
-  io.stdout.write(
-    opts.json
-      ? `${JSON.stringify(result, null, 2)}\n`
-      : `design-delta ingest: wrote ${result.snapshotPath} (${count} ${unit}(s) from ${filesIngested} raw file(s), ${skipped.length} skipped${bindings?.carried ? `, ${bindings.carried} bindings record(s) carried forward` : ""})\n`,
-  )
+  if (opts.json) io.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+  else if (wrote)
+    io.stdout.write(
+      `design-delta ingest: wrote ${result.snapshotPath} (${count} ${unit}(s) from ${filesIngested} raw file(s), ${skipped.length} skipped${bindings?.carried ? `, ${bindings.carried} bindings record(s) carried forward` : ""})\n`,
+    )
 
-  return 0
+  return wrote ? 0 : 1
 }

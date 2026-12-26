@@ -44,7 +44,7 @@ describe("snapshot — contracts it cannot hash", () => {
       const { code, stdout } = await snapshot(project)
       expect(code).toBe(0)
       expect(stdout).toBe(
-        `wrote ${SYNTHETIC_PATHS.stateFile} (1 entity, 1 skipped)\n` +
+        `wrote ${SYNTHETIC_PATHS.stateFile} (1 entity, 1 skipped, 3 token(s))\n` +
           `  SKIP  badge: no component file at ${dir}/badge/badge.tsx\n`,
       )
       expect(Object.keys(readState(project).entities)).toEqual([

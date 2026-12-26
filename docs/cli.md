@@ -98,6 +98,27 @@ meets `high-contrast`. Sharing a mode name is the gate: a snapshot with no
 `Mode 1` each share nothing, so the folded comparison runs unchanged and no
 mode finding is raised.
 
+A code token can also carry its modes **itself**, one value per mode in
+`$extensions.mode`. They pair with the variable's modes by name and compare the
+same way, with no `tokenMap` entry. A mode in the token's id or a per-mode
+`tokenMap` entry wins over them. Three things differ:
+
+- No shared name is needed. When the two sides have no mode name in common,
+  every mode is reported as missing on the other side.
+- A variable whose single mode the token does not carry counts as having none:
+  its value is compared with the token's `$value`, and only the token's modes
+  are reported.
+- The token's `$value` is compared when the variable's default mode is one the
+  token does not carry.
+
+An alias is read in the mode it is resolved for, on both sides: it takes its
+target's value in that same mode, through a chain of aliases, and the target's
+base value (its `$value`, or the variable's default mode) when the target lacks
+the mode. A bound opacity is read the same way. On the design side `ingest`
+does this, matching a mode by name when the target is in another collection or
+file. On the code side the two tokens must spell the mode the same, as the
+token parser requires.
+
 A text style against
 a `typography` token is compared **field by field** on a canonical form
 (family folded; weight as a number, `SemiBold` → 600; size in px; line
@@ -210,7 +231,12 @@ When the config has a `rendered` block, the `--styles` surface also reads
 `rendered-styles.json`, saved by
 [`observe`](#observe--save-the-rendered-styles-of-each-configured-page), and
 judges each declared binding by what the page showed. A page that was not read
-is named under `skipped.rendered` and by `styles/rendered-unchecked`.
+is named under `skipped.rendered` and by `styles/rendered-unchecked`. One whose
+code or stylesheets changed since it was saved is named under
+`skipped.renderedOutOfDate` instead, and is not scored.
+
+The `--tokens` surface reads the same file: a token the page's CSS uses counts
+as referenced, which is how one used only through a utility class does.
 
 ### `--staged` — audit the change, not the codebase
 
@@ -291,7 +317,9 @@ an unreadable `--config` target, or an unknown rule id in `rules`/`exemptions`.
   },
   counts: {
     contracts?: number,       // present when components/styles/anatomy ran
-    components?: number,      // present when --components ran
+    components?: number,      // present when --components ran — the ones read
+    exportedComponents?: number, // present when --components ran — every
+                              // component the scanned files export, read or not
     tokens?: number,          // present when --tokens ran
     cssVars?: number,         // present when --tokens ran
     styleFiles?: number,      // present when --styles ran
@@ -329,6 +357,8 @@ an unreadable `--config` target, or an unknown rule id in `rules`/`exemptions`.
     designAnatomy?: string,   // anatomy's design half: no layer tree, or --staged
     rendered?: string,        // the config names pages, and some or all were not
                               // read; or --staged, which never reads them
+    renderedOutOfDate?: string, // saved pages older than the code or the styles
+                              // they show, by component, and what changed
     [ruleId: string]: string, // a rule that did not run, keyed by its id:
                               // skipped by --staged, or its parser is missing
   },
@@ -395,7 +425,11 @@ design side (a `design.provider` is set and its `design-components.json` or
 `design-tokens.json` is missing or invalid), or the rendered pages (the config
 has a `rendered` block and `rendered-styles.json` is missing, invalid, or says
 a page could not be read; not under `--staged`). `--allow-skipped` reports those
-as `SKIP` lines instead and lets the run pass on its findings. Every other
+as `SKIP` lines instead and lets the run pass on its findings. A saved page
+older than the code or the styles it shows is named on an `OLD` line and left
+out of the score; each component on it gets a `review`-severity
+`styles/rendered-unchecked` finding, so it fails the run only under
+`--fail-on review`. Every other
 diagnostic (a missing tokens file, a stylesheet that would not parse) is
 reported and does not fail the run.
 
@@ -449,6 +483,7 @@ something was not checked (above) without `--allow-skipped`. `0` otherwise.
   failBelow: number | null,   // null unless --fail-below was given
   allowSkipped: boolean,
   unchecked: { surface: string, reason: string }[],  // what was not checked; gates unless allowSkipped
+  renderedOutOfDate: string | null,  // saved pages older than what they show; never gates
   contracts: { ok: boolean, checked: number, diagnostics: Diagnostic[] },
   findings: {
     counts: {error, warn, review, exempted},
@@ -559,7 +594,7 @@ same findings always give the same ids.
 attribute or mode it is about), so the entry covers that finding and not the
 next one of the same rule on the same entity; it is left out for a finding
 that declares none. An entry already there that covers it is not written
-again.
+again, unless its `expires` date has passed: the new entry replaces that one.
 
 `accept` and `waive` need a reason and `track` an issue reference. An answer
 can cover some of a decision's entities and leave the rest for later. A
@@ -652,21 +687,23 @@ design-delta scaffold --uncontracted [--json] [--config <path>]
 
 Drafts a `*.contract.json` from a component's props census, rather than
 requiring hand-authoring from scratch. `<Component>` is the PascalCase
-exported name (`SampleButton`); it must match a `.tsx` file's basename
+exported name (`SampleButton`); it matches a `.tsx` file's basename
 under the configured `componentsDir`, with case, hyphens and underscores
 ignored (`SampleButton` → `sample-button.tsx` or `SampleButton.tsx`), or the
 directory of an `index.tsx` (`sample-button/index.tsx`) when that directory
 holds no file named for it (an `index.tsx` beside `sample-button.tsx` is its
 barrel, not a second match). In that file the
 component is the export named `<Component>`, never simply the first one, so a
-file that exports `CardHeader` above `Card` drafts `Card`.
+file that exports `CardHeader` above `Card` drafts `Card`. A name no file is
+called by is looked for among the exports, so `scaffold CardHeader` finds it in
+`card.tsx`.
 
 `--uncontracted` drafts a contract for **every** code component with no
 contract in one pass, instead of hand-driving one invocation per component.
 The worklist is the same census `coverage/uncontracted-component` uses: every
-confirmed component plus every confirmed-but-unreadable-props file, minus
-whatever `sources.code.path` an already-loaded contract claims — so an
-existing contract is never overwritten. A per-component refusal (props
+component every file exports, one contract each, minus those an already-loaded
+contract's `sources.code.path` and `title` choose — so an existing contract is
+never overwritten. A per-component refusal (props
 unreadable, or an output path an existing file already occupies) skips only
 that component, with its reason on stderr, and never aborts the pass; the
 title used for a scaffolded component is the component's own real exported
@@ -692,8 +729,7 @@ shell when: no file matches `<Component>`, more than one file matches
 (no TypeScript install, or a confirmed component whose props extraction
 failed), a contract already exists at the target path (never overwrites), a
 contract anywhere under the contracts directory already declares the same
-`id` or claims the same `sources.code.path` (one that fails to load still
-counts), or the drafted contract fails the same checks `contracts` runs (a
+`id` or claims the same component (one that fails to load still counts), or the drafted contract fails the same checks `contracts` runs (a
 title that is not PascalCase, say): scaffold validates it before writing and
 names each failure instead.
 Anatomy is never a refusal reason — a component whose render shape the
@@ -797,7 +833,7 @@ array of the same per-component record (empty when nothing was uncontracted):
 ## `init` — interactive setup wizard (Phase 4)
 
 ```
-design-delta init [--yes]
+design-delta init [--yes] [--draft]
 ```
 
 Writes `design-delta.json`. Detects real values from the filesystem
@@ -822,10 +858,24 @@ without asking (CI scaffolding, not a way to skip the decisions silently); an
 existing `design.provider` is kept as-is rather than being overwritten.
 Re-running against an existing config reads it first and merges in only the
 fields above — everything else a prior run or hand-edit added (e.g. `lint`,
-`rules`, `report`) survives untouched. An existing config `init` cannot parse
+`rules`, `report`) survives untouched, and a config with nothing to add keeps
+its bytes. An existing config `init` cannot parse
 (a trailing comma, a comment) is never replaced: `init` names it, leaves it
 byte for byte, and exits 1. With no terminal (stdin or stdout not a TTY),
-`init` without `--yes` exits 1 having written nothing.
+`init` without `--yes` exits 1 having written nothing. With `--config`, values
+are detected in that file's own folder, the one every path in it is read from.
+
+Then the contracts. `init` counts the components no contract covers and asks
+whether to draft one for each from the code; nothing is written before that
+answer, so cancelling there writes nothing either. `--draft` answers yes, with
+or without a terminal. `--yes` alone drafts nothing and prints the two
+`scaffold` commands that would. The drafting is `scaffold --uncontracted`'s
+own pass (below): it never overwrites a contract, and each draft records what
+the code does today, to be read and corrected. The report that follows says
+how many files were read and contracts drafted, then what is missing: each
+component that got no contract and why, each file with no component in it, and
+each contract drafted without anatomy, without styles or with a `_scaffold`
+note. Ten names are shown under each reason, then a count.
 
 Also writes `.claude/skills/design-delta/SKILL.md` — a generated stub that
 links to this package's canonical skill (`skills/design-delta/SKILL.md`,
@@ -872,7 +922,8 @@ entity and message + exit 2 (run before the first edit with `--before-edit`, it 
 in `.design-delta/hook-baseline.json`, machine-local, so add it to
 `.gitignore`, and never blocks that edit; run after an edit with no baseline, it
 cannot tell the edit's drift from older drift, so it reports all of it once,
-exits 2 and records it; the baseline only shrinks as drift is fixed, never on a run that
+exits 2 and records it; the token to use now, which can end a message, is shown but
+not compared, so an older finding whose advice changed blocks nothing; the baseline only shrinks as drift is fixed, never on a run that
 checked less (a contract newly invalid, a surface newly unchecked), and
 deleting it re-records; the hook also exits 2 when `verify` cannot run or
 writes no usable JSON, or the baseline is unreadable, never passing
@@ -899,9 +950,19 @@ design tool from its contract). Each of those stubs reads its
 frontmatter description from the packaged skill, so the two cannot
 disagree. The generated hook is
 not wired into `.claude/settings.json` automatically — its own top-of-file
-comment documents the exact `PreToolUse` and `PostToolUse` entries to add. `init` (above) writes
+comment documents the exact `PreToolUse` and `PostToolUse` entries to add, each
+naming the hook through `$CLAUDE_PROJECT_DIR` (under a relative `--dir`) so it
+starts whichever folder the agent's shell is in. `init` (above) writes
 every linked stub too, through these same templates and this writer; the
 hook and the verify skill are `dock`'s alone.
+
+Recording the first run's drift suits a project adopting design-delta with
+drift already there. A project that holds `verify` at zero gating findings
+sets `"hook": { "missingBaseline": "empty" }` in `design-delta.json` instead
+([config reference](config-reference.md#hook)): a missing baseline is then
+an empty one, so drift made where the hook never runs, by a shell command or
+before `npm install`, blocks the next edit until it is fixed, with no
+baseline file to commit.
 
 It also writes a design-delta section into the project's root `AGENTS.md`,
 for agents that read that file rather than `.claude/`: the same `verify
@@ -1001,16 +1062,17 @@ component, `component:<id>`, each carrying a deterministic `codeHash` (from
 the live props census) and `specHash` (from the contract body), plus a
 `designHash` (the design census's hash for the contract's design counterpart)
 when a provider is configured, its snapshot reads and `sources.design`
-resolves; otherwise `designHash` is omitted, never null. See
+resolves; otherwise `designHash` is omitted, never null. It also records every
+token's id with a hash of its value, so that when one is renamed `audit` can
+say what a leftover `var(--old)`, or a contract still binding the old path,
+should be now (`tokens/var-unresolved`, `styles/token-gone`). See
 [`docs/state-shape.md`](./state-shape.md) for the full schema.
 
 The **only** command that writes state — `audit`/`verify` read it (never
 write it) to tag findings `isNew`, see `audit`'s own section above and
 [`docs/report-structure.md`](./report-structure.md#isnew--new-since-the-last-snapshot).
-`lint`/`report` are unaffected by its existence either way. Scope is
-components only for now; a token's own DTCG entry already is both its code
-and its spec, so it doesn't split into a code/spec hash pair the same way a
-component does.
+`lint` is unaffected by its existence either way. `movers` lists components
+only.
 
 An orphan contract (no `sources.code.path`) or an unreadable component is
 skipped with a stated reason — the same "surface skips, it doesn't fail the
@@ -1024,7 +1086,7 @@ run" convention `audit` already follows.
 {
   command: "snapshot",
   output: string,             // paths.stateFile, as written
-  counts: { entities: number, skipped: number },
+  counts: { entities: number, skipped: number, tokens: number },
   skipped: [{ id: string, reason: string }],
 }
 ```
@@ -1070,8 +1132,9 @@ design-delta impact <entity> [--json]
 ```
 
 A read-only query — never writes anything — answering "what references this,
-before I change it": every file that imports/uses a component, or every place
-a token is referenced. Both branches reuse an existing census rather than
+before I change it": every file that imports/uses a component (relatively,
+through a `tsconfig.json` or `jsconfig.json` path alias, through the package's
+own `imports` or name, or as the `.js` the build emits), or every place a token is referenced. Both branches reuse an existing census rather than
 recomputing "what references this" a second way: the component branch is
 `sources/code.mjs`'s `censusComponentUsage`; the token branch is
 the token census plus the same candidate-custom-property-name hypothesis
@@ -1448,7 +1511,7 @@ judged by its stored values through the provider's own `staleShape`, and a
 provider that cannot tell stays silent rather than call a fresh census stale.
 Every record keeps a comparable string `value`; a
 structured gather adds `kind` (`variable` | `textStyle`), `resolvedType`,
-typed `values` per mode name, `collection`, `aliasOf`, and for a text style
+typed `values` per mode name, `defaultMode`, `collection`, `aliasOf`, and for a text style
 `style` with its unit-bearing fields — additive, so a snapshot written before
 these fields existed still reads. Either way the snapshot is schema-validated
 as the text it is about to write, read back, before a single byte is written,
@@ -1482,13 +1545,15 @@ would otherwise wedge every later `ingest` behind an error no re-gather could
 clear. Re-run `gather --bindings` + `ingest --bindings` if those components
 do still exist.
 
-**Exit codes:** `0` once the snapshot is written (even when every raw file
-was skipped and the census is empty — a legitimate state to report, not a
-failure); `1` when no raw files were given, when `design.provider` is unset
+**Exit codes:** `0` once the snapshot is written, one from a design file that
+holds nothing included; `1` when no raw file was given, or none given to a
+components or `--tokens` ingest could be read, when `design.provider` is unset
 or unknown, when `--bindings` has no `design-components.json` to merge onto,
-or when the assembled snapshot fails its own schema.
+or when the assembled snapshot fails its own schema. Every `1` leaves the
+snapshot already on disk as it was, and `audit` reads a snapshot an older
+version wrote from no raw file as not gathered.
 
-**`--json` payload:**
+**`--json` payload** (`snapshotPath` is `null` when no raw file could be read):
 
 ```
 // no --tokens / --bindings
@@ -1529,8 +1594,8 @@ design-delta observe [--base-url <url>] [--config <path>] [--json]
 ```
 
 Opens each page the config's `rendered` block names in a headless browser and
-finds which CSS custom properties move which of the component's styles
-([ADR-007](./adr/ADR-007-rendered-styles.md)). It saves that as
+finds which CSS custom properties move which of the component's styles, and
+which the page's CSS uses at all ([ADR-007](./adr/ADR-007-rendered-styles.md)). It saves that as
 `rendered-styles.json` under `paths.snapshotDir`, and `audit`, `verify` and
 `report` compare the file with the contracts. They never open a browser. This
 is how utility classes, CSS-in-JS and preprocessor output are checked.
@@ -1538,6 +1603,7 @@ is how utility classes, CSS-in-JS and preprocessor output are checked.
 ```json
 "rendered": {
   "baseUrl": "http://localhost:3000",
+  "dark": { "class": "dark" },
   "components": {
     "button": {
       "url": "/examples/button",
@@ -1552,6 +1618,10 @@ is how utility classes, CSS-in-JS and preprocessor output are checked.
   element, and the first match is read; `root` is required.
 - **`props`** are the ones the page renders where they differ from the
   contract's defaults. They pick which `styles` variants apply.
+- **`dark`** reads every page in dark mode too, with these attributes set on its
+  `<html>`: `{ "class": "dark" }`, or `{ "data-theme": "dark" }`. The browser
+  also says the reader prefers dark, so `{}` is enough for a page that only asks
+  that. Without `dark`, dark mode is not read.
 - **`--base-url`** replaces `rendered.baseUrl` for one run, such as a preview
   deployment.
 - **It starts nothing.** The pages have to be up already.
@@ -1561,12 +1631,27 @@ is how utility classes, CSS-in-JS and preprocessor output are checked.
 
 Each token has to reach the page as a custom property. A page without the
 declared token's property reads as `styles/rendered-unchecked`, never as a
-hardcoded value. Only resting styles are read, at 1280 by 800 in the browser's
-default color scheme.
+hardcoded value. Pages are read at 1280 by 800.
 
-`audit` reports a component as unchecked when its code file, its stylesheet, its
-URL or its selectors changed since it was observed. An edit to a shared
-stylesheet is not noticed until the next `observe`.
+**Each page is read at rest, on hover, on keyboard focus, pressed, checked and
+disabled.** Each state is judged against the variants a contract declares for it
+([Styling a state](./contract-authoring-guide.md#styling-a-state-when--state-hover-)).
+Any other style that changes there is reported only when it changes to a
+hardcoded value. Only an element in `elements` is put in a state, and only when
+it can be in it, so name the control itself, or the `<label>` around it. No
+pointer moves, nothing is clicked and no script runs, so a style set by a
+`mouseenter` handler, or by a class a script adds, is not seen.
+
+**A saved page goes out of date** when the component's code file, its
+stylesheet, its URL, its selectors or `rendered.dark` change, and when any file the pages share
+does: a stylesheet under `paths.componentsDir` or `paths.styleRoots`, or the
+tokens. So does a project file the component's code imports, directly or through
+another, such as a shared list of utility classes; an import of types alone does
+not count. `audit` and `verify` name the file that changed and score nothing from
+that page until the next `observe`. A stylesheet that one component with a page
+names as its own (`sources.code.styles`) puts only that component out of date. A stylesheet
+outside those folders is noticed only by a component whose code imports it, so
+list its folder in `paths.styleRoots`.
 
 **Exit codes:** `0` when every named component was read. `1` when any was not:
 the file is still written, with the reason in place of its styles. Also `1` on a

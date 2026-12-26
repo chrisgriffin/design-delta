@@ -2,7 +2,7 @@
  * init.mjs — the `design-delta init` subcommand (ADR-001 D8, Phase 4): the
  * interactive setup wizard that writes `design-delta.json`.
  *
- *   design-delta init [--yes] [--config <path>]
+ *   design-delta init [--yes] [--draft] [--config <path>]
  *
  * Prompts for `design.provider` (ADR-003 Phase 5) alongside the code-side
  * fields below, offering every provider `src/providers/index.mjs` can
@@ -37,6 +37,14 @@
  * is a consumer's own skill, left untouched and reported as `skipped`. `skills/design-delta/` is a name a
  * project may well have used before installing this package.
  *
+ * Then the contracts. `init` counts the components no contract covers, asks
+ * whether to draft one for each from the code, and says what it could and
+ * could not read. The drafting is `scaffold --uncontracted`'s own pass
+ * (`draftUncontracted`), which never overwrites a contract. `--yes` alone
+ * drafts nothing and says how to: it is also how a set-up project refreshes
+ * its skill stubs, and that must not add a contract nobody asked for.
+ * `--draft` is the yes to this one question.
+ *
  * `@clack/prompts` (ADR-001 D8, decided 2026-07-30: adopted) is
  * INJECTABLE (`opts.prompts`, defaulting to the real module) — the same
  * convention `sources/` uses for `fs`, so a test drives the interactive path
@@ -50,18 +58,23 @@ import {
   readdirSync,
   writeFileSync,
 } from "node:fs"
-import { dirname, isAbsolute, join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 
+import { toPosixRelative } from "../../core/paths.mjs"
 import {
   DEFAULT_CONFIG_PATH,
   DEFAULT_PATHS,
   DEFAULT_CONVENTIONS,
+  resolvePaths,
+  validateConfig,
 } from "../../core/config.mjs"
 import {
   DEFAULT_DIR as DEFAULT_DOCK_DIR,
   linkedStubTemplates,
   writeTemplateFile,
 } from "./dock.mjs"
+import { draftUncontracted, listUncontracted } from "./scaffold.mjs"
+import { plural, renderDraftSummary } from "../draft-summary.mjs"
 import { detectCssVarPrefix, detectProject } from "../init-detect.mjs"
 import { parseCommandFlags } from "../flags.mjs"
 import { parseJson } from "../../core/text.mjs"
@@ -69,7 +82,7 @@ import { listProviders } from "../../providers/index.mjs"
 
 /** @public read by a dynamic import in __tests__/skills.test.js */
 export const FLAG_SPEC = {
-  boolean: ["--yes"],
+  boolean: ["--yes", "--draft"],
 }
 
 // The explicit "no design tool" choice — distinct from `undefined` (never
@@ -77,8 +90,20 @@ export const FLAG_SPEC = {
 // `design.provider`) from "field untouched" (existing value survives).
 const NONE_PROVIDER = "none"
 
-const SCHEMA_RELATIVE_PATH =
-  "./node_modules/design-delta/schema/config.schema.json"
+const SCHEMA = "node_modules/design-delta/schema/config.schema.json"
+
+// The installed schema as an editor looks for it: from the config's own
+// folder. A config in a subfolder, or in a workspace whose packages are
+// installed at the top, has it in a folder above.
+function schemaPath(root, fs) {
+  let dir = root
+  while (!fs.existsSync(join(dir, SCHEMA))) {
+    if (dirname(dir) === dir) return `./${SCHEMA}`
+    dir = dirname(dir)
+  }
+  const path = toPosixRelative(root, join(dir, SCHEMA))
+  return dir === root ? `./${path}` : path
+}
 
 // ---------------------------------------------------------------------------
 // Loading the raw, unresolved existing config (if any) — never the
@@ -138,10 +163,10 @@ function buildPatch({
   return patch
 }
 
-function mergeConfig(existing, patch) {
+function mergeConfig(existing, patch, $schema) {
   const merged = {
     ...existing,
-    $schema: existing.$schema || SCHEMA_RELATIVE_PATH,
+    $schema: existing.$schema || $schema,
     ...(patch.paths
       ? { paths: { ...(existing.paths || {}), ...patch.paths } }
       : {}),
@@ -376,18 +401,64 @@ function renderScripts(scripts) {
   return lines.join("\n") + "\n"
 }
 
+// ---------------------------------------------------------------------------
+// The contracts: which components have none, and whether to draft them.
+// ---------------------------------------------------------------------------
+
+// `listUncontracted`'s worklist for the config about to be written, or
+// `{skipped}` naming why there is none to work from.
+function listWork(config, root) {
+  const { valid, errors } = validateConfig(config)
+  if (!valid)
+    return { skipped: `the config is not valid: ${errors.join("; ")}` }
+  return listUncontracted({ config, root })
+}
+
+// The question, asked only when it has something to act on.
+function confirmDraft(prompts, { uncontracted }, config) {
+  const { componentsDir, contractsDir } = resolvePaths(config)
+  return prompts.confirm({
+    message:
+      `${plural(uncontracted.length, "component")} in ${componentsDir} ` +
+      `${uncontracted.length === 1 ? "has" : "have"} no contract. Draft one for each ` +
+      `from the code as it is today, in ${contractsDir}?`,
+    initialValue: true,
+  })
+}
+
+// What happened to the contracts, as text: the drafts and their gaps, or why
+// there are none.
+async function draftAndReport(work, draft, { config, root, bus }) {
+  const unread = reason => `No component was read: ${reason}\n`
+  if (work.skipped) return unread(work.skipped)
+  const { componentsDir } = resolvePaths(config)
+  if (work.exported.length === 0)
+    return `No component found in ${componentsDir} (${plural(work.files.length, "file")} read), so no contract was drafted.\n`
+  if (work.uncontracted.length === 0)
+    return `Every component in ${componentsDir} has a contract.\n`
+  if (!draft)
+    return (
+      `No contract yet: ${plural(work.uncontracted.length, "component")} in ${componentsDir}. ` +
+      "To draft one, run `design-delta scaffold <Component>`; to draft them all, `design-delta scaffold --uncontracted`.\n"
+    )
+  const result = await draftUncontracted(work, { config, root, bus })
+  return result.skipped
+    ? unread(result.skipped)
+    : renderDraftSummary(work, result, { config, root })
+}
+
 /**
  * Run the subcommand. Returns the exit code; never calls `process.exit`.
  *
  * @param {string[]} cmdArgv
- * @param {{globalOpts: object, io: {stdout: object, stderr: object}, prompts?: object, fs?: object, root?: string, isTTY?: boolean}} ctx
+ * @param {{globalOpts: object, io: {stdout: object, stderr: object}, bus?: object, prompts?: object, fs?: object, root?: string, isTTY?: boolean}} ctx
  *   `prompts`/`fs`/`root`/`isTTY` are injectable for tests; production omits
  *   them and gets the real `@clack/prompts`, real `node:fs`, `process.cwd()`,
  *   and whether stdin and stdout are both a terminal.
  * @returns {Promise<number>}
  */
 export async function runInit(cmdArgv, ctx) {
-  const { io, globalOpts = {} } = ctx
+  const { io, globalOpts = {}, bus } = ctx
   const fs = ctx.fs || {
     existsSync,
     mkdirSync,
@@ -395,15 +466,14 @@ export async function runInit(cmdArgv, ctx) {
     readdirSync,
     writeFileSync,
   }
-  const root = ctx.root || process.cwd()
+  const cwd = ctx.root || process.cwd()
   const opts = parseCommandFlags("init", cmdArgv, FLAG_SPEC, io.stderr)
   if (!opts) return 1
 
-  const configPath = globalOpts.config
-    ? isAbsolute(globalOpts.config)
-      ? globalOpts.config
-      : join(root, globalOpts.config)
-    : join(root, DEFAULT_CONFIG_PATH)
+  // Every path in a config is read from the config's own folder, so that is
+  // where they are detected too. The skill stubs belong to the session's.
+  const configPath = resolve(cwd, globalOpts.config ?? DEFAULT_CONFIG_PATH)
+  const root = dirname(configPath)
 
   // No terminal means no prompt can be answered: the wizard either hung or
   // exited 0 having written nothing (#147). Refuse before touching anything.
@@ -436,28 +506,38 @@ export async function runInit(cmdArgv, ctx) {
     fs,
   )
 
-  let answers
-  if (opts.yes) {
-    answers = resolveYesAnswers(existing, detected)
-  } else {
-    const prompts = ctx.prompts || (await import("@clack/prompts"))
-    answers = await resolveInteractiveAnswers(prompts, existing, detected, {
-      root,
-      fs,
-    })
-    if (answers === CANCELLED) {
-      prompts.cancel("Cancelled — nothing was written.")
-      return 1
-    }
+  const prompts = opts.yes
+    ? null
+    : ctx.prompts || (await import("@clack/prompts"))
+  const answers = prompts
+    ? await resolveInteractiveAnswers(prompts, existing, detected, { root, fs })
+    : resolveYesAnswers(existing, detected)
+
+  // Asked before anything is written, so cancelling here still writes nothing.
+  let config
+  let work
+  let draft = opts.draft
+  if (answers !== CANCELLED) {
+    config = mergeConfig(existing, buildPatch(answers), schemaPath(root, fs))
+    work = listWork(config, root)
+    if (prompts && !draft && work.uncontracted?.length > 0)
+      draft = await confirmDraft(prompts, work, config)
+  }
+  if (answers === CANCELLED || prompts?.isCancel(draft)) {
+    prompts.cancel("Cancelled — nothing was written.")
+    return 1
   }
 
-  const patch = buildPatch(answers)
-  const merged = mergeConfig(existing, patch)
   // `--config some/nested/path.json` naming a directory that does not exist
   // yet is a normal first run, not an error — create it rather than fail on
   // a plain `writeFileSync`, which never makes parent directories itself.
-  fs.mkdirSync(dirname(configPath), { recursive: true })
-  fs.writeFileSync(configPath, JSON.stringify(merged, null, 2) + "\n")
+  // A config that already says all of it keeps its bytes: writing it back
+  // would only undo the project's own formatting.
+  const changed = JSON.stringify(config) !== JSON.stringify(existing)
+  if (changed) {
+    fs.mkdirSync(dirname(configPath), { recursive: true })
+    fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n")
+  }
 
   // The linked skill stubs (issue #336) — `dock`'s own templates, written
   // through `dock`'s own writer so there is one scaffold path, not two, and
@@ -468,7 +548,7 @@ export async function runInit(cmdArgv, ctx) {
       renderStubLine(
         writeTemplateFile(
           fs,
-          root,
+          cwd,
           DEFAULT_DOCK_DIR,
           relative,
           content,
@@ -477,18 +557,19 @@ export async function runInit(cmdArgv, ctx) {
       ),
   )
 
-  const scripts = suggestedScripts()
-  if (opts.yes) {
-    io.stdout.write(`design-delta init: wrote ${configPath}\n`)
+  const contracts = await draftAndReport(work, draft, { config, root, bus })
+  if (prompts) {
+    prompts.outro(
+      `${changed ? "Wrote" : "Nothing to change in"} ${configPath}\n${stubLines.join("\n")}`,
+    )
+  } else {
+    io.stdout.write(
+      `design-delta init: ${changed ? "wrote" : "up-to-date"} ${configPath}\n`,
+    )
     for (const line of stubLines)
       io.stdout.write(`design-delta init: ${line}\n`)
-    io.stdout.write("\n")
-    io.stdout.write(renderScripts(scripts))
-  } else {
-    const prompts = ctx.prompts || (await import("@clack/prompts"))
-    prompts.outro(`Wrote ${configPath}\n${stubLines.join("\n")}`)
-    io.stdout.write("\n" + renderScripts(scripts))
   }
+  io.stdout.write(`\n${contracts}\n${renderScripts(suggestedScripts())}`)
 
   return 0
 }

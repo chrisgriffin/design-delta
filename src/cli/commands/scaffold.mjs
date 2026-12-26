@@ -72,7 +72,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { dirname, resolve } from "node:path"
 
 import {
   listStylesSuffixes,
@@ -80,7 +80,7 @@ import {
   resolvePaths,
   resolveRunConfig,
 } from "../../core/config.mjs"
-import { compareEntities } from "../../core/findings.mjs"
+import { componentLookup } from "../../core/component-lookup.mjs"
 import { kebabCase } from "../../core/text.mjs"
 import {
   buildFileIndex,
@@ -108,6 +108,7 @@ import {
 import { resolveFramework } from "../../sources/frameworks.mjs"
 import { censusTokens } from "../../sources/code.mjs"
 import { censusStyles } from "../../sources/styles.mjs"
+import { componentTitles } from "../component-titles.mjs"
 import { parseCommandFlags } from "../flags.mjs"
 import { toPosixRelative } from "../../core/paths.mjs"
 
@@ -166,6 +167,27 @@ export function matchComponentFiles(files, title) {
     .map(entry => entry.file)
 }
 
+/**
+ * The files a component name can mean: those named for it, else those that
+ * export it, for a part that shares its file (`CardHeader` in `card.tsx`).
+ *
+ * @param {string} title PascalCase component name
+ * @param {{config: object, root: string}} options
+ * @returns {string[]} absolute paths
+ */
+export function filesForComponent(title, { config, root }) {
+  const { findComponentFiles, listComponents } = resolveFramework(config)
+  const { files } = findComponentFiles(config, { root })
+  const named = matchComponentFiles(files, title)
+  if (named.length > 0) return named
+  const exporting = new Set(
+    listComponents(files, { root })
+      .exported.filter(({ name }) => name === title)
+      .map(({ file }) => file),
+  )
+  return files.filter(file => exporting.has(toPosixRelative(root, file)))
+}
+
 // One selector's `styles` properties (`base`, or one variant's own
 // overrides) — `modules/styles.mjs`'s `PROPERTY_DEFS`/`resolveCssFinest` do
 // the actual CSS-to-slot resolution; `spec/scaffold.mjs`'s `draftStyleProps`
@@ -212,6 +234,17 @@ function buildTokenBindingResolver(tokenCensus, cssVarPrefix) {
     }
   }
   return varName => tokenIdsByVarName.get(varName) || []
+}
+
+// The resolver above for a project, built once per run (issue #261). A
+// missing/invalid `tokens.json` degrades to zero matches for every var, never
+// a refusal.
+async function tokenBindingResolver(config, root) {
+  const { cssVarPrefix } = resolveConventions(config)
+  return buildTokenBindingResolver(
+    await censusTokens(config, { root }),
+    cssVarPrefix,
+  )
 }
 
 /**
@@ -343,11 +376,11 @@ function titleFromFile(file) {
  *
  * @param {object} config the project's (unresolved) config
  * @param {string} root project root
- * @returns {{ids: Map<string, string>, codePaths: Map<string, string>}}
+ * @returns {{ids: Map<string, string>, contracts: Array<{file: string, contract: object}>}}
  */
 function takenByContracts(config, root) {
   const ids = new Map()
-  const codePaths = new Map()
+  const contracts = []
   for (const fileAbs of findContractFiles(config, { root }).files) {
     const file = toPosixRelative(root, fileAbs)
     let doc
@@ -357,11 +390,32 @@ function takenByContracts(config, root) {
       continue
     }
     if (typeof doc?.id === "string" && !ids.has(doc.id)) ids.set(doc.id, file)
-    const codePath = doc?.sources?.code?.path
-    if (typeof codePath === "string" && !codePaths.has(codePath))
-      codePaths.set(codePath, file)
+    contracts.push({ file, contract: doc })
   }
-  return { ids, codePaths }
+  return { ids, contracts }
+}
+
+// The contract file that already claims a component, or undefined. In a file
+// that exports several, a title claims the component it chooses. Any contract
+// claims the only component of its file, and one with no title every one.
+function claimedBy(taken, { file, title }, { absFile, config, root }) {
+  const onFile = taken.contracts.filter(
+    ({ contract }) => contract?.sources?.code?.path === file,
+  )
+  const untitled = onFile.find(
+    ({ contract }) => typeof contract.title !== "string",
+  )
+  if (onFile.length === 0 || untitled) return untitled?.file
+  const { exported } = resolveFramework(config).listComponents([absFile], {
+    root,
+    titles: componentTitles([
+      ...onFile,
+      { contract: { title, sources: { code: { path: file } } } },
+    ]),
+  })
+  if (exported.length < 2) return onFile[0].file
+  const { titles } = exported.find(row => row.titles.includes(title))
+  return onFile.find(({ contract }) => titles.includes(contract.title))?.file
 }
 
 /**
@@ -381,25 +435,31 @@ function takenByContracts(config, root) {
  * @param {string} args.root project root
  * @param {(varName: string) => string[]} args.resolveTokenBinding see
  *   `buildTokenBindingResolver`
- * @param {{ids: Map<string, string>, codePaths: Map<string, string>}} args.taken
- *   see `takenByContracts`; a written contract adds its own id and path
- * @returns {{ok: true, record: object, textLine: string}|{ok: false, reason: string}}
+ * @param {{ids: Map<string, string>, contracts: object[]}} args.taken
+ *   see `takenByContracts`; a written contract is added to it
+ * @returns {{ok: true, record: object, contract: object, textLine: string}|{ok: false, reason: string}}
  */
 function draftContractForComponent({
   title,
   absFile,
-  component,
+  component: censused,
   config,
   root,
   resolveTokenBinding,
   taken,
 }) {
+  // A `_` key in a contract is a comment, so a prop named that way (`__size`)
+  // cannot be declared, bound or counted.
+  const component = {
+    ...censused,
+    props: censused.props.filter(prop => !prop.name.startsWith("_")),
+  }
   const id = kebabCase(title)
   const { contractsDir } = resolvePaths(config)
   const { contractSuffix } = resolveConventions(config)
   const { extractJsxComponent } = resolveFramework(config)
-  const outputRel = join(contractsDir, `${id}${contractSuffix}`)
-  const outputAbs = join(root, outputRel)
+  const outputAbs = resolve(root, contractsDir, `${id}${contractSuffix}`)
+  const outputRel = toPosixRelative(root, outputAbs)
 
   const alreadyExists = {
     ok: false,
@@ -407,7 +467,7 @@ function draftContractForComponent({
   }
   if (existsSync(outputAbs)) return alreadyExists
   // Anywhere under the contracts directory, not only at the output path: a
-  // second contract with the same id or code path is `duplicate-contract-id`
+  // second contract with the same id or component is `duplicate-contract-id`
   // or two contracts for one component (issue #136).
   if (taken.ids.has(id)) {
     return {
@@ -415,10 +475,15 @@ function draftContractForComponent({
       reason: `id "${id}" is already declared by ${taken.ids.get(id)} — scaffold never writes a second contract for it`,
     }
   }
-  if (taken.codePaths.has(component.file)) {
+  const owner = claimedBy(
+    taken,
+    { file: component.file, title },
+    { absFile, config, root },
+  )
+  if (owner) {
     return {
       ok: false,
-      reason: `${component.file} is already claimed by ${taken.codePaths.get(component.file)} — scaffold never writes a second contract for it`,
+      reason: `${component.file} is already claimed by ${owner} — scaffold never writes a second contract for it`,
     }
   }
 
@@ -517,7 +582,7 @@ function draftContractForComponent({
     throw err
   }
   taken.ids.set(id, outputRel)
-  taken.codePaths.set(component.file, outputRel)
+  taken.contracts.push({ file: outputRel, contract })
   const anatomyNodeCount = anatomyNodeMap
     ? Object.keys(anatomyNodeMap).length
     : 0
@@ -552,71 +617,83 @@ function draftContractForComponent({
       styleUnmappedCount,
       styleTokenBindingCount,
     },
+    contract,
     textLine: `wrote ${outputRel} (${component.props.length} prop(s)${anatomySuffix}${stylesSuffixMsg} from ${component.file})`,
   }
 }
 
 /**
- * `scaffold --uncontracted` — draft a contract for every code component with
- * no contract, deriving the worklist from the same census `coverage/
- * uncontracted-component` uses (issue #263, module docblock).
+ * Every exported component no contract chooses, under the title its contract
+ * would get. An unnamed default export takes its file's name.
  *
- * @param {{opts: object, config: object, root: string, io: object, bus: object, resolveTokenBinding: (varName: string) => string[]}} args
- * @returns {Promise<number>}
+ * @param {{config: object, root: string}} options
+ * @returns {{skipped?: string, files: string[], exported: object[], uncontracted: Array<{file: string, title: string}>}}
+ *   `skipped` says why nothing could be listed; `files` are absolute paths
  */
-async function runScaffoldUncontracted({
-  opts,
-  config,
-  root,
-  io,
-  bus,
-  resolveTokenBinding,
-}) {
-  const { findComponentFiles, extractComponents } = resolveFramework(config)
+export function listUncontracted({ config, root }) {
+  const { findComponentFiles, listComponents } = resolveFramework(config)
   const { files } = findComponentFiles(config, { root })
-  const census = extractComponents(files, { root, onProgress: bus })
-  if (census.skipped) {
-    io.stderr.write(
-      `design-delta scaffold: ${census.diagnostics[0]?.message || "components census skipped"}\n`,
-    )
-    return 1
-  }
-
   const { contracts } = loadContracts(config, { root })
-  const matchedCodePaths = new Set(
-    contracts.map(entry => entry.contract?.sources?.code?.path).filter(Boolean),
-  )
+  const { skipped, exported } = listComponents(files, {
+    root,
+    titles: componentTitles(contracts),
+  })
+  const uncontracted = exported
+    .filter(({ titles }) => titles.length === 0)
+    .map(({ file, name }) => ({ file, title: name || titleFromFile(file) }))
+  return { skipped, files, exported, uncontracted }
+}
 
-  const componentsByFile = new Map(
-    census.components.map(component => [component.file, component]),
-  )
+/**
+ * Draft a contract for every component in a `listUncontracted` worklist —
+ * the pass `scaffold --uncontracted` and `init` share. One component's
+ * refusal never stops the rest.
+ *
+ * @param {{files: string[], uncontracted: Array<{file: string, title: string}>}} worklist
+ * @param {{config: object, root: string, bus: object}} options
+ * @returns {Promise<{skipped?: string, drafted: object[], refused: Array<{file: string, title: string, reason: string, unreadable?: boolean}>}>}
+ *   `drafted` holds each `draftContractForComponent` success
+ */
+export async function draftUncontracted(
+  { files, uncontracted },
+  { config, root, bus },
+) {
+  const { extractComponents } = resolveFramework(config)
+  const census = extractComponents(files, {
+    root,
+    onProgress: bus,
+    titles: componentTitles(
+      uncontracted.map(({ file, title }) => ({
+        contract: { title, sources: { code: { path: file } } },
+      })),
+    ),
+  })
+  const drafted = []
+  const refused = []
+  if (census.skipped)
+    return {
+      skipped: census.diagnostics[0]?.message || "components census skipped",
+      drafted,
+      refused,
+    }
+
+  const resolveTokenBinding = await tokenBindingResolver(config, root)
+  const componentFor = componentLookup(census.components)
   const diagnosticsByFile = new Map(
     census.diagnostics.filter(diag => diag.file).map(diag => [diag.file, diag]),
   )
   const fileByLabel = new Map(
     files.map(file => [toPosixRelative(root, file), file]),
   )
-
   const taken = takenByContracts(config, root)
-  const uncontractedFiles = [
-    ...census.components.map(component => component.file),
-    ...census.unreadableProps,
-  ]
-    .filter(file => !matchedCodePaths.has(file))
-    .sort(compareEntities)
 
-  const records = []
-  for (const file of uncontractedFiles) {
-    const component = componentsByFile.get(file)
+  for (const { file, title } of uncontracted) {
+    const component = componentFor({ title, sources: { code: { path: file } } })
     if (!component) {
-      const diag = diagnosticsByFile.get(file)
-      io.stderr.write(
-        `design-delta scaffold: skipping "${file}" — its props could not be read (${diag?.message || "extraction failed"})\n`,
-      )
+      const reason = diagnosticsByFile.get(file)?.message || "extraction failed"
+      refused.push({ file, title, reason, unreadable: true })
       continue
     }
-
-    const title = component.name || titleFromFile(file)
     const result = draftContractForComponent({
       title,
       absFile: fileByLabel.get(file),
@@ -626,24 +703,54 @@ async function runScaffoldUncontracted({
       resolveTokenBinding,
       taken,
     })
-    if (!result.ok) {
-      io.stderr.write(
-        `design-delta scaffold: skipping "${title}" — ${result.reason}\n`,
-      )
-      continue
-    }
-    records.push(result.record)
-    if (!opts.json) io.stdout.write(`${result.textLine}\n`)
+    if (result.ok) drafted.push(result)
+    else refused.push({ file, title, reason: result.reason })
   }
+  return { drafted, refused }
+}
+
+/**
+ * `scaffold --uncontracted` — draft a contract for every code component with
+ * no contract, deriving the worklist from the same census `coverage/
+ * uncontracted-component` uses (issue #263, module docblock).
+ *
+ * @param {{opts: object, config: object, root: string, io: object, bus: object}} args
+ * @returns {Promise<number>}
+ */
+async function runScaffoldUncontracted({ opts, config, root, io, bus }) {
+  const worklist = listUncontracted({ config, root })
+  const { skipped, drafted, refused } = await draftUncontracted(worklist, {
+    config,
+    root,
+    bus,
+  })
+  if (skipped) {
+    io.stderr.write(`design-delta scaffold: ${skipped}\n`)
+    return 1
+  }
+  for (const { file, title, reason, unreadable } of refused)
+    io.stderr.write(
+      unreadable
+        ? `design-delta scaffold: skipping "${title}" in "${file}" — its props could not be read (${reason})\n`
+        : `design-delta scaffold: skipping "${title}" — ${reason}\n`,
+    )
 
   // Keyed on the worklist, not on what was written: a pass where every
   // uncontracted component was skipped still has uncontracted components, and
   // claiming otherwise on stdout would be the absent-signal failure
   // `coverage/uncontracted-component` exists to prevent. The skips are on
   // stderr; stdout stays silent about them.
-  if (opts.json) io.stdout.write(`${JSON.stringify(records, null, 2)}\n`)
-  else if (uncontractedFiles.length === 0)
+  if (opts.json)
+    io.stdout.write(
+      `${JSON.stringify(
+        drafted.map(({ record }) => record),
+        null,
+        2,
+      )}\n`,
+    )
+  else if (worklist.uncontracted.length === 0)
     io.stdout.write("no uncontracted components found\n")
+  else for (const { textLine } of drafted) io.stdout.write(`${textLine}\n`)
 
   return 0
 }
@@ -681,25 +788,8 @@ export async function runScaffold(cmdArgv, ctx) {
     return 1
   }
 
-  // Built once per run (issue #261) — see `buildTokenBindingResolver`. A
-  // missing/invalid `tokens.json` degrades to zero matches for every var,
-  // never a refusal.
-  const tokenCensus = await censusTokens(config, { root })
-  const { cssVarPrefix } = resolveConventions(config)
-  const resolveTokenBinding = buildTokenBindingResolver(
-    tokenCensus,
-    cssVarPrefix,
-  )
-
   if (opts.uncontracted)
-    return await runScaffoldUncontracted({
-      opts,
-      config,
-      root,
-      io,
-      bus,
-      resolveTokenBinding,
-    })
+    return await runScaffoldUncontracted({ opts, config, root, io, bus })
 
   const title = opts.positional[0]
   if (!TITLE_PATTERN.test(title)) {
@@ -709,13 +799,12 @@ export async function runScaffold(cmdArgv, ctx) {
     return 1
   }
 
-  const { findComponentFiles, extractComponents } = resolveFramework(config)
-  const { files } = findComponentFiles(config, { root })
-  const matches = matchComponentFiles(files, title)
+  const { extractComponents } = resolveFramework(config)
+  const matches = filesForComponent(title, { config, root })
 
   if (matches.length === 0) {
     io.stderr.write(
-      `design-delta scaffold: no component file matches "${title}" under the configured componentsDir\n`,
+      `design-delta scaffold: no component file matches "${title}", and none exports it, under the configured componentsDir\n`,
     )
     return 1
   }
@@ -753,7 +842,7 @@ export async function runScaffold(cmdArgv, ctx) {
     component: census.components[0],
     config,
     root,
-    resolveTokenBinding,
+    resolveTokenBinding: await tokenBindingResolver(config, root),
     taken: takenByContracts(config, root),
   })
   if (!result.ok) {

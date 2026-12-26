@@ -84,7 +84,7 @@ function readPackageVersion() {
 export const SUBCOMMANDS = {
   init: {
     summary:
-      "interactive setup wizard: writes design-delta.json and suggested npm scripts",
+      "interactive setup wizard: writes design-delta.json and offers to draft contracts from the code",
     phase: 4,
     run: runInit,
   },

@@ -203,6 +203,7 @@ describe("design-delta audit — components surface, end to end", () => {
       expect(payload.counts).toEqual({
         contracts: 2,
         components: 2,
+        exportedComponents: 2,
         findings: 1,
         // Always present, never conditional — see `counts.exempted` in audit.mjs.
         exempted: 0,
@@ -428,6 +429,7 @@ describe("design-delta audit — no scope flag runs every surface", () => {
       expect(payload.counts).toEqual({
         contracts: 2,
         components: 2,
+        exportedComponents: 2,
         tokens: 3,
         cssVars: 2,
         styleFiles: 2,
@@ -1677,7 +1679,7 @@ describe("design-delta audit — design token value coverage (ADR-003 Phase 5.3)
       async project => {
         for (const provenance of [
           undefined,
-          { files: 1, engineVersion: "0.18.0" },
+          { files: 1, engineVersion: "0.32.1" },
         ]) {
           const payload = await auditWith(project, provenance)
           expect(payload.diagnostics).toEqual(
@@ -1685,7 +1687,7 @@ describe("design-delta audit — design token value coverage (ADR-003 Phase 5.3)
               expect.objectContaining({
                 code: "design-token-snapshot-normalization-stale",
                 file: `${project.config.paths.snapshotDir}/design-tokens.json`,
-                message: expect.stringMatching(/changed in 0\.18\.1/),
+                message: expect.stringMatching(/changed in 0\.33\.0/),
               }),
             ]),
           )
@@ -1695,7 +1697,7 @@ describe("design-delta audit — design token value coverage (ADR-003 Phase 5.3)
         }
         const current = await auditWith(project, {
           files: 1,
-          engineVersion: "0.18.1",
+          engineVersion: "0.33.0",
         })
         expect(
           current.diagnostics.some(d => /normalization-stale/.test(d.code)),

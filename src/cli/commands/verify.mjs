@@ -247,6 +247,10 @@ export async function runVerify(cmdArgv, ctx) {
     contractsDir,
     opts.staged,
   )
+  // An edit since the last `observe` is expected between two runs of it, so it
+  // is said and left out of the score; only its `review` rendered-unchecked
+  // findings can fail the run, under `--fail-on review`.
+  const outOfDate = audit.skipped?.renderedOutOfDate ?? null
   const uncheckedGates = unchecked.length > 0 && !opts.allowSkipped
   const failed =
     !contractsOk ||
@@ -263,6 +267,7 @@ export async function runVerify(cmdArgv, ctx) {
           failBelow: failBelow.value,
           allowSkipped: opts.allowSkipped === true,
           unchecked,
+          renderedOutOfDate: outOfDate,
           contracts: {
             ok: contractsOk,
             checked: contracts.contracts.length,
@@ -313,6 +318,8 @@ export async function runVerify(cmdArgv, ctx) {
     lines.push(
       "      (--allow-skipped — a skipped surface does not fail the gate)",
     )
+
+  if (outOfDate) lines.push(`OLD   rendered pages not scored: ${outOfDate}`)
 
   lines.push(
     gatingFindings.length > 0

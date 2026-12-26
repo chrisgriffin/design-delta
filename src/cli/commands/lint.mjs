@@ -60,6 +60,7 @@ import { readDesignSnapshot } from "./audit.mjs"
 import { censusTokenLint, censusTokens } from "../../sources/code.mjs"
 import { buildFullRuleRegistry } from "../rule-registry.mjs"
 import { parseCommandFlags } from "../flags.mjs"
+import { todayFor } from "../today.mjs"
 
 // `--rule` is SINGLE-VALUED: the shared `parseFlags` has no repeatable-flag
 // support, so a second `--rule` would silently overwrite the first. v1's linter
@@ -317,6 +318,7 @@ export async function runLint(cmdArgv, ctx) {
     exempted,
     decided,
   } = applyExemptions(filtered, resolved.exemptions, {
+    today: todayFor(config),
     severityOf: ruleId =>
       resolveRuleConfig(ruleId, resolved.rules, exemptionsRegistry).severity,
     wasEvaluated: ruleId => evaluatedLintRules.has(ruleId),

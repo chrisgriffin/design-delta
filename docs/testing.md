@@ -54,8 +54,8 @@ What each step of the chain checks:
 - The two reference generators with `--check` — the generated docs match
   their sources; re-run either without `--check` to regenerate.
 
-Nothing needs a build or a registry token first. One suite,
-`rendered-styles.test.js`, opens a headless Chrome: the one already installed,
+Nothing needs a build or a registry token first. The
+`rendered-*.test.js` suites open a headless Chrome: the one already installed,
 as on a CI runner, or Playwright's own (`npx playwright install chromium`).
 
 ## What is tested
@@ -110,6 +110,29 @@ provider tests read recorded raw envelopes — and no test runs against a real
 consumer's design system. That half is adjudication by a person against
 a consumer project, per ADR-001's working method, and a green suite has
 repeatedly not been sufficient on its own.
+
+## How much of a real library is read
+
+`npm run public-systems` runs the engine over five public design systems and
+says what share of their components it read. The suite cannot say that: its
+fixtures hold only the shapes somebody thought of.
+
+- `scripts/public-systems/systems.json` pins each to one commit, so a number
+  that moves moved because the engine did. The first run fetches only the
+  folders it reads, into this repo's `tmp-public-systems/`, which git
+  ignores. Nothing in them is installed
+  or executed.
+- What there was to read is counted without the engine
+  (`count-exports.mjs`), and errs high.
+- It exits 1 when a system has fewer components read, fewer with their markup
+  read, or more error findings on contracts just drafted than
+  `scripts/public-systems/baseline.json` records.
+- Name systems to run only those: `npm run public-systems -- mantine`. When a
+  change reads more, commit the new numbers with it:
+  `npm run public-systems -- --update`.
+
+Run it by hand after a change to how components are found or read. It needs the
+network, so it is no part of `npm run verify` or CI.
 
 ## Adding a test
 

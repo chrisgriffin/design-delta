@@ -4,6 +4,76 @@ design-delta was cut from its earlier, privately developed source at 0.26.0.
 Entries start with the first release from this repo; `release-pr.yml` writes
 each one from the Conventional Commits since the previous tag.
 
+## [0.33.0](https://github.com/chrisgriffin/design-delta/compare/v0.32.1...v0.33.0) (2026-12-26)
+
+### Features
+
+* **components:** find every component a library exports ([26b3c97](https://github.com/chrisgriffin/design-delta/commit/26b3c97cae4a7fbf3763040ed4257056874ff930))
+* **components:** find what a library builds with a call ([#273](https://github.com/chrisgriffin/design-delta/issues/273)) ([4fb5834](https://github.com/chrisgriffin/design-delta/commit/4fb58342c239c7873c361a0abffb6e86f3042964))
+* **dock:** let a project say a missing hook baseline means empty ([#238](https://github.com/chrisgriffin/design-delta/issues/238)) ([c582f8a](https://github.com/chrisgriffin/design-delta/commit/c582f8a9b7db74ad64872782639da0177e17017d))
+* **exemptions:** let an exemption carry a last day ([33634cd](https://github.com/chrisgriffin/design-delta/commit/33634cd009b14dc7a19e8c40ffba01f53535453c))
+* **init:** offer to draft the contracts, and say what was not read ([fb681ae](https://github.com/chrisgriffin/design-delta/commit/fb681aea2cb14e7494bd5c77a1058030a3dcd8bf))
+* **observe:** check hover, focus, dark mode and shadows on the page ([f6a14f5](https://github.com/chrisgriffin/design-delta/commit/f6a14f5897d8de4c4aefb833b47a1c5c732a744a))
+* **rendered:** read pressed, checked and disabled, and notice an edited import ([#274](https://github.com/chrisgriffin/design-delta/issues/274)) ([4545bd6](https://github.com/chrisgriffin/design-delta/commit/4545bd64197390c42d3449f31d89655c90949926))
+* **scripts:** measure how much of five public design systems is read ([0353940](https://github.com/chrisgriffin/design-delta/commit/0353940ca5f35dbb8bcb98ce050e5e15b9c8a525))
+* **tokens:** count a token the rendered page uses as used ([093e0b8](https://github.com/chrisgriffin/design-delta/commit/093e0b8ab15367a1bb97935d7db6f58f29af92f2))
+* **tokens:** name the token a missing one was renamed to ([4b4c87e](https://github.com/chrisgriffin/design-delta/commit/4b4c87e7359cfc758eee8d965fd586234f8a59c3))
+
+### Bug Fixes
+
+* **codegen:** compare a shared binding file one component at a time ([733aeae](https://github.com/chrisgriffin/design-delta/commit/733aeae6bb211df904002a2523d75b6c981cf378))
+* **codegen:** leave a platform's own component file out of the leftovers ([0b46bd0](https://github.com/chrisgriffin/design-delta/commit/0b46bd04a6a21bf3c8c1e12788c1a1b8cece4974))
+* **codegen:** report a binding left over for a deleted component ([b4b0730](https://github.com/chrisgriffin/design-delta/commit/b4b073086ef2e00821d3cb3f67d82dc4c66be146))
+* **codegen:** skip an unnamed export, and report a leftover call once ([5214837](https://github.com/chrisgriffin/design-delta/commit/5214837a84572396e5259f70fa08e6e08ac92e49))
+* **components:** close the gaps in finding every exported component ([274f0cf](https://github.com/chrisgriffin/design-delta/commit/274f0cfc071bb69c9b36ecbad631583fba52070f))
+* **components:** read a built component by the type beside it ([#273](https://github.com/chrisgriffin/design-delta/issues/273)) ([ed3678d](https://github.com/chrisgriffin/design-delta/commit/ed3678d81f607bd078f930dfabb4b4c331c71040))
+* **dock:** give the generated hook's catch a body so it lints clean ([#238](https://github.com/chrisgriffin/design-delta/issues/238)) ([2f252df](https://github.com/chrisgriffin/design-delta/commit/2f252df582f2dd574e558251542a0839f33dd30b))
+* **dock:** leave a finding's advice out of the hook's baseline ([655b52d](https://github.com/chrisgriffin/design-delta/commit/655b52d7918cf06fe9caf90eeb0574cacf32fc9b))
+* **dock:** read the hook setting past a byte-order mark, as verify does ([#238](https://github.com/chrisgriffin/design-delta/issues/238)) ([5c446f3](https://github.com/chrisgriffin/design-delta/commit/5c446f38f18702491750de96ad2db8885c618305))
+* **dock:** run an outside-the-project hook from CLAUDE_PROJECT_DIR ([e67dcc7](https://github.com/chrisgriffin/design-delta/commit/e67dcc74063bd42795fbc71454d380ce59ea7b08))
+* **dock:** wire the generated hook through CLAUDE_PROJECT_DIR ([ab2b09b](https://github.com/chrisgriffin/design-delta/commit/ab2b09b1cd43bbaab2ef6a2e46fd29927e94d13f))
+* **exemptions:** date a run in UTC when report.timeZone is not a zone ([97e4953](https://github.com/chrisgriffin/design-delta/commit/97e495320b0a90574b044fc3db8e0eb15773f640))
+* five wrong answers found by running on public design systems ([8cf516b](https://github.com/chrisgriffin/design-delta/commit/8cf516b9cab91643679c683e3ec9c9c5c26d4844))
+* **impact:** follow a package's own imports and name ([b9764df](https://github.com/chrisgriffin/design-delta/commit/b9764dffb047d332d2a91a8a17c6ee6dec01cdef))
+* **imports:** stop at the nearest tsconfig and skip non-string path targets ([ff0ae2d](https://github.com/chrisgriffin/design-delta/commit/ff0ae2d5c43b2577ec9eaac3a2775e51041e5cb5))
+* **ingest:** write no snapshot when no raw file could be read ([57f90ac](https://github.com/chrisgriffin/design-delta/commit/57f90ac830a4f735d2825272bc7b085297dd63f6))
+* **init:** point $schema at the installed schema from a subfolder ([327cdb1](https://github.com/chrisgriffin/design-delta/commit/327cdb10332fc0ede8094230df58a556b5d75825))
+* **observe:** notice an edit to a shared stylesheet or the tokens ([b36532b](https://github.com/chrisgriffin/design-delta/commit/b36532b8c6ac17858d4f02fea8dd63ac4014bdb5))
+* **observe:** read a state's retokened styles, keep the others when one fails ([458e88f](https://github.com/chrisgriffin/design-delta/commit/458e88f150296016b5a21ba04b1adf8b82d4d568))
+* **observe:** report an unreadable stylesheet instead of crashing ([ac2d60e](https://github.com/chrisgriffin/design-delta/commit/ac2d60e6d37bae93944a26240ca55fc10cae4399))
+* **peer:** fall back when the Plug'n'Play runtime cannot load ([c1f1132](https://github.com/chrisgriffin/design-delta/commit/c1f1132e465bc4846cb837644b82b0f86098084b))
+* **peer:** load TypeScript and Playwright from a Plug'n'Play project ([c5bdcc2](https://github.com/chrisgriffin/design-delta/commit/c5bdcc2c6357eb3c78dfea399a1b7191da379985))
+* **rendered:** count every custom property the page's CSS reads ([bf60294](https://github.com/chrisgriffin/design-delta/commit/bf60294d2dee6f558688e11e9bd3d606610c20f8))
+* **rendered:** drop a saved used list once any component changes ([7dcdfd4](https://github.com/chrisgriffin/design-delta/commit/7dcdfd417e8be9dba2f516e5bd75c2db4b32e653))
+* **rendered:** judge pressed against hover, read each radio of a group, accept an old observation ([#274](https://github.com/chrisgriffin/design-delta/issues/274)) ([0400ce8](https://github.com/chrisgriffin/design-delta/commit/0400ce8f3b52b8a098473edddc77f4b66d371704))
+* **scripts:** count class components and credit the read share by name ([65b3d6d](https://github.com/chrisgriffin/design-delta/commit/65b3d6dcf5e4866d983b2286d0a410785c9f6535))
+* **scripts:** keep the public systems out of the shared temp folder ([9777e8e](https://github.com/chrisgriffin/design-delta/commit/9777e8e0f272bff8e8ef08831a30d69113b74cbe))
+* **styles:** report a contract that binds a token that is gone ([2dd526e](https://github.com/chrisgriffin/design-delta/commit/2dd526e4d62ac6318badef97ae231494560615d1))
+* **tokens:** answer every mode of a gone token and record composite parts ([81dbc00](https://github.com/chrisgriffin/design-delta/commit/81dbc003e0ea9048d5700e6d812a4b286481aa65))
+* **tokens:** compare a variable's modes with the modes its code token carries ([#255](https://github.com/chrisgriffin/design-delta/issues/255)) ([8196a79](https://github.com/chrisgriffin/design-delta/commit/8196a79fa0bc938b196c85fbe4702b760e5ff34d))
+* **tokens:** never treat a matched own-mode variable as coverage, and multiply opacity along an alias chain ([#255](https://github.com/chrisgriffin/design-delta/issues/255)) ([39a93bf](https://github.com/chrisgriffin/design-delta/commit/39a93bf6ea7ddde323dc0bfbb7e531bc78b00369))
+* **tokens:** read a bound opacity in its mode, and name a variable's default mode ([#255](https://github.com/chrisgriffin/design-delta/issues/255)) ([dc81ec6](https://github.com/chrisgriffin/design-delta/commit/dc81ec691f270ab696088e279db0c80bed18a544))
+
+### Documentation
+
+* **adapter:** say listComponents reports a file it cannot read ([d6726b5](https://github.com/chrisgriffin/design-delta/commit/d6726b541cd4f8c693cc4a5f8207be3988761002))
+* **skill:** tell adopt to decline init's drafting where init runs ([1c996c5](https://github.com/chrisgriffin/design-delta/commit/1c996c508013fc8fa80ea1c921cb12ee8edb075d))
+* **spec:** Check hover, focus, dark mode and shadows ([#256](https://github.com/chrisgriffin/design-delta/issues/256)) ([c6a68c2](https://github.com/chrisgriffin/design-delta/commit/c6a68c283cdf6347114e2651e728376406df8366))
+* **spec:** count a token the rendered page uses as used ([#245](https://github.com/chrisgriffin/design-delta/issues/245)) ([ce69039](https://github.com/chrisgriffin/design-delta/commit/ce690398acc38f2e2ac7103ece10bf9e2d50c095))
+* **spec:** Find every component a library exports ([#251](https://github.com/chrisgriffin/design-delta/issues/251)) ([9d9e6d5](https://github.com/chrisgriffin/design-delta/commit/9d9e6d5246d41b2c92f8bbc854cdc9d209193fff))
+* **spec:** Find the components a library builds with a call ([#273](https://github.com/chrisgriffin/design-delta/issues/273)) ([2afcd56](https://github.com/chrisgriffin/design-delta/commit/2afcd564b6f2b3b927b1ca58f06e678b58bb5035))
+* **spec:** let a project tell the dock hook a missing baseline means empty ([87e6b97](https://github.com/chrisgriffin/design-delta/commit/87e6b97d35a2d07f4877775cf6ed0c1adc6f13ac))
+* **spec:** let an exemption carry a last day ([#249](https://github.com/chrisgriffin/design-delta/issues/249)) ([62a1864](https://github.com/chrisgriffin/design-delta/commit/62a1864c3de9e46a6a29a705f3454b2f584f267d))
+* **spec:** Measure how much of a real design system the engine reads ([#262](https://github.com/chrisgriffin/design-delta/issues/262)) ([aec0285](https://github.com/chrisgriffin/design-delta/commit/aec0285dfecdb1d84dd2ba781f537abce8bcdccd))
+* **spec:** Name the token a missing one was renamed to ([#252](https://github.com/chrisgriffin/design-delta/issues/252)) ([029ae0a](https://github.com/chrisgriffin/design-delta/commit/029ae0aa4acc96a3a6e1d2f4d8b667f8f41700fd))
+* **spec:** Offer to draft the contracts in init ([#261](https://github.com/chrisgriffin/design-delta/issues/261)) ([ac0d0dd](https://github.com/chrisgriffin/design-delta/commit/ac0d0ddfd025e67ffbbecfe6f01c4fec20460752))
+* **spec:** Read pressed, checked and disabled, and notice an edited import ([#274](https://github.com/chrisgriffin/design-delta/issues/274)) ([dc93dbe](https://github.com/chrisgriffin/design-delta/commit/dc93dbeffbd5a557fadea7b6c4b4991f9aacba5d))
+
+### Code Refactoring
+
+* **dock:** simplify the missing-baseline setting and its tests ([#238](https://github.com/chrisgriffin/design-delta/issues/238)) ([5808f99](https://github.com/chrisgriffin/design-delta/commit/5808f9947aff24ab0d80d2a1f145c58de1ccfcf3))
+* **tokens:** read a token in a mode through one helper ([#255](https://github.com/chrisgriffin/design-delta/issues/255)) ([78e8245](https://github.com/chrisgriffin/design-delta/commit/78e82457f9f0b4185dad476aa4691d0d4d0711f8))
+
 ## [0.32.1](https://github.com/chrisgriffin/design-delta/compare/v0.32.0...v0.32.1) (2026-12-25)
 
 ### Bug Fixes

@@ -109,10 +109,15 @@
       "properties": {
         "stylesSuffix": {
           "oneOf": [
-            { "$ref": "#/$defs/stringValue" },
+            {
+              "$ref": "#/$defs/stringValue"
+            },
             {
               "type": "array",
-              "items": { "type": "string", "minLength": 1 },
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
               "minItems": 1,
               "uniqueItems": true
             }
@@ -137,7 +142,7 @@
         },
         "nonComponentFileSuffixes": {
           "$ref": "#/$defs/stringArray",
-          "description": "File suffixes inside a component dir that are not the component itself (e.g. \".stories.tsx\", \".test.tsx\")."
+          "description": "File suffixes inside a component dir that are not the component itself. A list here replaces the default: `.stories.tsx`, `.story.tsx`, `.test.tsx`, `.spec.tsx`."
         },
         "iconFilePrefix": {
           "$ref": "#/$defs/stringValue",
@@ -208,7 +213,7 @@
       "additionalProperties": {
         "$ref": "#/$defs/exemptionList"
       },
-      "description": "Rule-level exemptions (design-delta's ADR-001 D5), keyed by rule id — absorbs v1's `ignore.waived` / `ignore.trackedGaps` / `ignore.separateEfforts`. Each entry is an entity string/glob, or an `{entity, subject, reason, decision, issue}` object; `subject` narrows it to the findings about one part of the entity (a prop, element, property, attribute or mode), matched against the finding's `data.subject`. `decision` is `waived` (the default, and what a bare string means), `tracked` (a known gap — `issue` required) or `accepted` (correct by design). An exempted finding is never dropped silently: it stays in `audit --json` and `lint --json` under `decided`, carrying `decision: {kind, reason, issue, exemption}`, and never gates `verify` or counts toward severity totals. An exemption matches a finding by its displayed `entity` and also by any alternate identities it declares: `data.tokens`, so a waiver written against an individual token id remains valid when that token is later grouped with others under a shared CSS var; and `data.expectedVar`, so a waiver written against that shared var name remains valid if the group later shrinks back to one token and `entity` reverts to the token's own id. A finding may also declare further rule ids whose exemptions cover it, in `data.exemptionRules`: `tokens/token-unreferenced` and `tokens/token-unemitted` findings each name the other rule, so an entry under either also covers the same token's finding under the other, whether or not `paths.styleRoots` exists, and is reported stale only when neither rule reports the token. An exemption whose rule reported NOTHING matching it is itself reported, as `coverage/stale-exemption` — exemptions are claims to re-verify, not permanent silence. That covers an entity that no longer exists AND one that still exists but has been fixed: either way the waiver has stopped carrying weight. Only literal entities are checked; a glob matching nothing is not reported, since a pattern states a shape rather than a claim about a specific entity. Stale-checking is scoped to rules the run actually EVALUATED, so a surface that was narrowed out (`audit --tokens`) or skipped does not make every exemption on it look stale. A rule turned \"off\", or one whose delegated rule set is unconfigured, counts as not evaluated for the same reason: it reported nothing regardless of the code. Findings an exemption hides are counted and reported as `counts.exempted`, so a clean report is never mistaken for no drift. `^_`-prefixed keys are accepted as documentary comments, same as `rules`."
+      "description": "Rule-level exemptions (design-delta's ADR-001 D5), keyed by rule id — absorbs v1's `ignore.waived` / `ignore.trackedGaps` / `ignore.separateEfforts`. Each entry is an entity string/glob, or an `{entity, subject, reason, decision, issue, expires}` object; `subject` narrows it to the findings about one part of the entity (a prop, element, property, attribute or mode), matched against the finding's `data.subject`. `decision` is `waived` (the default, and what a bare string means), `tracked` (a known gap — `issue` required) or `accepted` (correct by design). `expires` is the last day it holds, as `YYYY-MM-DD`: the finding comes back the day after. An exempted finding is never dropped silently: it stays in `audit --json` and `lint --json` under `decided`, carrying `decision: {kind, reason, issue, exemption}`, and never gates `verify` or counts toward severity totals. An exemption matches a finding by its displayed `entity` and also by any alternate identities it declares: `data.tokens`, so a waiver written against an individual token id remains valid when that token is later grouped with others under a shared CSS var; and `data.expectedVar`, so a waiver written against that shared var name remains valid if the group later shrinks back to one token and `entity` reverts to the token's own id. A finding may also declare further rule ids whose exemptions cover it, in `data.exemptionRules`: `tokens/token-unreferenced` and `tokens/token-unemitted` findings each name the other rule, so an entry under either also covers the same token's finding under the other, whether or not `paths.styleRoots` exists, and is reported stale only when neither rule reports the token. An exemption whose rule reported NOTHING matching it is itself reported, as `coverage/stale-exemption` — exemptions are claims to re-verify, not permanent silence. That covers an entity that no longer exists AND one that still exists but has been fixed: either way the waiver has stopped carrying weight. Only literal entities are checked; a glob matching nothing is not reported, since a pattern states a shape rather than a claim about a specific entity. Stale-checking is scoped to rules the run actually EVALUATED, so a surface that was narrowed out (`audit --tokens`) or skipped does not make every exemption on it look stale. A rule turned \"off\", or one whose delegated rule set is unconfigured, counts as not evaluated for the same reason: it reported nothing regardless of the code. Findings an exemption hides are counted and reported as `counts.exempted`, so a clean report is never mistaken for no drift. `^_`-prefixed keys are accepted as documentary comments, same as `rules`."
     },
     "report": {
       "type": "object",
@@ -406,6 +411,17 @@
           "minLength": 1,
           "description": "Where the pages are served, e.g. `http://localhost:3000`. Each component's `url` is resolved against it; `observe --base-url` overrides it for one run."
         },
+        "dark": {
+          "type": "object",
+          "patternProperties": {
+            "^_": {}
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Read every page in dark mode too, with these attributes set on its `<html>`: `{\"class\": \"dark\"}` or `{\"data-theme\": \"dark\"}`. The browser is told the reader prefers dark as well, so `{}` is enough for a page that only asks that. Absent means dark mode is not read."
+        },
         "components": {
           "type": "object",
           "description": "The page that renders each component, keyed by contract id.",
@@ -415,6 +431,22 @@
           "additionalProperties": {
             "$ref": "#/$defs/renderedComponent"
           }
+        }
+      }
+    },
+    "hook": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^_": {}
+      },
+      "description": "The hook `design-delta dock` writes. It reads this block itself from `design-delta.json` at the project root; the engine's own commands ignore it.",
+      "properties": {
+        "missingBaseline": {
+          "type": "string",
+          "enum": ["record", "empty"],
+          "default": "record",
+          "description": "What the hook takes a missing `.design-delta/hook-baseline.json` to mean. `\"record\"` (the default) records whatever `verify` finds on the hook's first run as the drift it does not block on, which suits a project adopting design-delta with drift already there. `\"empty\"` takes it as an empty baseline: the hook records nothing before an edit and blocks on every gating finding after one, until it is fixed, which suits a project that holds `verify` at zero gating findings, so drift made where the hook never runs (a shell command, an edit before `npm install`) is still caught, with no baseline file to commit."
         }
       }
     }
@@ -464,7 +496,7 @@
       ]
     },
     "exemptionEntry": {
-      "description": "One exempted entity: a bare entity string/glob (a `waived` decision), or an `{entity, subject, reason, decision, issue}` object. `subject` narrows the entry to the findings whose `data.subject` carries every key and value it names; without it the entry covers every finding of its rule on that entity. The exempted finding stays visible in `audit --json`/`lint --json` under `decided`, tagged with its decision; it never gates `verify`.",
+      "description": "One exempted entity: a bare entity string/glob (a `waived` decision), or an `{entity, subject, reason, decision, issue, expires}` object. `subject` narrows the entry to the findings whose `data.subject` carries every key and value it names; without it the entry covers every finding of its rule on that entity. The exempted finding stays visible in `audit --json`/`lint --json` under `decided`, tagged with its decision; it never gates `verify`.",
       "type": ["string", "object"],
       "additionalProperties": false,
       "patternProperties": {
@@ -477,7 +509,9 @@
         },
         "subject": {
           "type": "object",
-          "additionalProperties": { "type": "string" },
+          "additionalProperties": {
+            "type": "string"
+          },
           "description": "The part of the entity this entry covers, matched against the finding's own `data.subject`: `{\"prop\": \"label\"}`, `{\"element\": \"icon\", \"property\": \"color\"}`, `{\"mode\": \"dark\", \"token\": \"color.fg\"}` (a per-mode token finding names its mode folded, lowercase with no `-`, `_` or space, and the code token it compared). A finding matches when its subject carries every key and value named here; one that declares no subject never matches. `decide` writes it from the finding it answers, so accepting one prop's mismatch leaves the next prop's reported."
         },
         "reason": {
@@ -491,14 +525,25 @@
         "issue": {
           "type": "string",
           "description": "Where a `tracked` gap is followed up, e.g. `owner/repo#12` or an issue URL."
+        },
+        "expires": {
+          "type": "string",
+          "format": "date",
+          "description": "The last day the entry holds, as `YYYY-MM-DD` in `report.timeZone`. From the next day the finding it covered is reported and gates `verify` again, its message naming the exemption that ended. Absent, the entry holds until it is removed."
         }
       },
       "if": {
         "type": "object",
-        "properties": { "decision": { "const": "tracked" } },
+        "properties": {
+          "decision": {
+            "const": "tracked"
+          }
+        },
         "required": ["decision"]
       },
-      "then": { "required": ["issue"] }
+      "then": {
+        "required": ["issue"]
+      }
     },
     "exemptionList": {
       "type": "array",

@@ -10,7 +10,7 @@ note on why. Verified against `src/core/state.mjs` and
 
 Every other command in this engine is a fresh census, every run — there is
 no memory of a prior run to compare against. `state.json` is that memory:
-one deterministic hash per entity, written by `snapshot` and read by
+one deterministic hash per component and per token, written by `snapshot` and read by
 `audit`/`verify` to answer "what changed since last time" — see
 [`docs/report-structure.md`](./report-structure.md)'s `isNew` section for
 what they do with it.
@@ -25,10 +25,13 @@ file they compare against; nothing here ever calls the writer.
 ```
 {
   entities: { "<kind>:<id>": EntityState, ... },
+  tokens?: { "<token id>": string, ... },  // a hash of each token's type and value
+  tokenParts?: { "<token id>": string[], ... },  // a composite's sub-property names
+  renamedTokens?: { "<gone id>": string[], ... },  // the current token(s) with its value
   lastRun: string,             // ISO 8601 timestamp of this snapshot
   lastRunByScope?: {
     components?: string,       // ISO 8601, when the components scope last ran
-    tokens?: string,           // reserved — this slice never writes it
+    tokens?: string,           // ISO 8601, when the tokens were last read
   },
 }
 ```
@@ -60,11 +63,20 @@ so a re-gathered design side shows up as movement. The key is never guessed.
 A contract with no code source, or whose component the props census
 couldn't read, has no entry at all — never a placeholder hash.
 
-**Tokens are out of scope for this slice.** A token's own DTCG entry already
-is both its code and its spec (`src/modules/tokens.mjs`'s own docblock,
-D3) — it doesn't split into a `codeHash`/`specHash` pair the same way a
-component does, so token entities are a deliberate future extension, not an
-oversight.
+**Tokens are not entities.** A token's own DTCG entry already is both its code
+and its spec, so it doesn't split into a `codeHash`/`specHash` pair the way a
+component does. `tokens` keeps one hash each instead, for one question: what a
+missing token was renamed to, asked of the code that still reads it and of the
+contracts that still bind it. A rename is an id that left and another that came
+in with the same type and value, so `audit` compares `tokens` with the current
+ones, and `snapshot` writes each pair it finds to `renamedTokens`, following a
+second rename to the token that is there now. Two arrivals with one value are
+told apart by how much of the old id they keep, and both are named when that
+does not settle it. A token whose value changed with its name is not paired.
+`tokenParts` keeps each composite's sub-property names, so a part of one that
+left with no successor (`--body-font-size`) is still named as gone. A token the
+census excluded this run (an unresolvable alias) is still there: it keeps its
+recorded hash and parts, and is never read as gone or as an arrival.
 
 ## Hashing
 
@@ -75,6 +87,8 @@ order whatever upstream census code happened to build it in.
 
 - `codeHash` — `hashJson` of the component's props census (`{name, type,
 values?, default?, required}[]`, from `sources/react/extract.mjs`).
+- `tokens` — `hashJson` of each token's `$type`, its value with aliases
+  resolved, and its values per mode.
 - `specHash` — `hashJson` of the contract body with `^_`-prefixed comment
   keys stripped (`spec/contracts.mjs`'s `stripCommentKeys`) — a comment edit
   never moves the hash.

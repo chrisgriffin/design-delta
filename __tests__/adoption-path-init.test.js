@@ -76,6 +76,7 @@ function enterThroughPrompts() {
         calls.push({ kind: "select", ...opts })
         return opts.initialValue
       },
+      confirm: async () => false,
     },
   }
 }

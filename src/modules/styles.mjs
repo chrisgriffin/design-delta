@@ -124,7 +124,6 @@
  * name it would even expect, so it says nothing rather than guess.
  */
 
-import { candidateTokenIds } from "./tokens.mjs"
 import {
   compareEntities,
   makeFinding,
@@ -137,8 +136,15 @@ import {
   resolveRuleConfig,
 } from "../core/rules.mjs"
 import { resolveConfig } from "../core/config.mjs"
-import { candidateVarName } from "./tokens.mjs"
-import { kebabCase } from "../core/text.mjs"
+import {
+  candidateTokenIds,
+  candidateVarName,
+  candidateVarNames,
+  collapseModeId,
+  formerTokenLookup,
+  formerTokenNote,
+} from "./tokens.mjs"
+import { formatList, kebabCase } from "../core/text.mjs"
 
 // The `data` fields that name the part of a finding's entity it is about,
 // so an exemption can cover that part alone (issue #137).
@@ -197,6 +203,13 @@ export const RULES = [
     defaultSeverity: "review",
     description:
       "The component's styling was not checked. Either its contract names no stylesheet in `sources.code.styles` while the code sets class names, inline styles or styles written in script, or imports a stylesheet; or the contract names a stylesheet and declares no `styles` to compare with it. Only a `.css` or `.scss` file the contract names is read. A component that sets no styling of its own, or only passes on what its caller gives it, is not reported.",
+  },
+  {
+    id: "styles/token-gone",
+    surface: "styles",
+    defaultSeverity: "warn",
+    description:
+      "The contract binds a token that the last `design-delta snapshot` recorded and the tokens file no longer has. The message names the token it was renamed to, or says that no new token has its value. A token no snapshot ever recorded is not reported. Needs the token census, so `audit --styles` on its own does not run it.",
   },
   {
     id: "styles/design-binding-missing",
@@ -344,6 +357,10 @@ const STATE_PSEUDO_CLASSES = {
   checked: ["checked"],
 }
 
+/** The pseudo-classes a design state's name may be written as in code. */
+export const pseudoClassesOf = value =>
+  STATE_PSEUDO_CLASSES[kebabCase(String(value))] || []
+
 /**
  * Candidate selectors for ONE `when` key/value under `parentSelector`, in
  * precedence tiers — each tier is tried alone, so a match in an earlier tier
@@ -362,8 +379,9 @@ function variantCandidateTiers(parentSelector, propName, value, prop) {
   // `.root.disabled` and `.root:disabled` the class tier below is what a
   // prop-driven variant means.
   if (prop?.code === "none") {
-    const pseudo = STATE_PSEUDO_CLASSES[kebabCase(String(value))] || []
-    return [new Set(pseudo.map(name => `${parentSelector}:${name}`))]
+    return [
+      new Set(pseudoClassesOf(value).map(name => `${parentSelector}:${name}`)),
+    ]
   }
 
   const text = String(value)
@@ -720,6 +738,13 @@ export const PROPERTY_DEFS = [
     // shorthand. See `shorthands` in resolveCssFinest: its presence makes the
     // slot INDETERMINATE, never "missing".
     shorthands: BORDER_SHORTHANDS,
+  },
+  {
+    key: "boxShadow",
+    path: ["boxShadow"],
+    finestSlots: SINGLE_FINEST,
+    fallbacks: SINGLE_FALLBACKS,
+    cssNames: { _value: "box-shadow" },
   },
   {
     key: "background",
@@ -1378,6 +1403,71 @@ function declaredTokenBindings(styles) {
     walk(styles_, element, [])
   }
   return byToken
+}
+
+/**
+ * Report each token a contract binds that is gone since the last `snapshot`,
+ * with what it was renamed to: `tokens/var-unresolved`'s note, for the
+ * contract's side.
+ *
+ * @param {Array<{id: string, contract: object}>} contracts
+ * @param {{tokens: object[], excluded: string[]}} tokenCensus
+ * @param {object} config the project's (unresolved) config
+ * @param {Map<string, string[]>} renames `core/token-renames.mjs`'s
+ *   `findRenames` result
+ * @param {Record<string, string[]>} [recordedParts] `state.json`'s `tokenParts`
+ * @returns {object[]} findings, one per contract and token
+ */
+export function runGoneTokensCheck(
+  contracts,
+  { tokens, excluded },
+  config,
+  renames,
+  recordedParts = {},
+) {
+  const {
+    rules: rulesConfig,
+    conventions: { cssVarPrefix },
+  } = resolveConfig(config)
+  const findings = []
+  const emit = createEmitter(findings, {
+    rulesConfig,
+    registry,
+    subjectKeys: ["token"],
+    side: "spec",
+  })
+  // Compared by the property an id is written as, as every check here does:
+  // a contract may spell `font-weight` what the tokens file spells
+  // `fontWeight`, and names no mode.
+  const present = new Set([
+    ...tokens.flatMap(token => candidateVarNames(token, cssVarPrefix)),
+    ...excluded.map(id => candidateVarName(id, cssVarPrefix)),
+  ])
+  const formerToken = formerTokenLookup(
+    renames,
+    tokens,
+    cssVarPrefix,
+    recordedParts,
+  )
+  for (const { id, contract } of sortById(contracts))
+    for (const [token, { elements }] of declaredTokenBindings(
+      contract.styles,
+    )) {
+      const name = candidateVarName(token, cssVarPrefix)
+      if (name === null || present.has(name)) continue
+      const former = formerToken(name)
+      if (!former) continue
+      const part = former.part.replace("-", ".")
+      const ids = former.now.map(to => collapseModeId(to) + part)
+      const { note, data } = formerTokenNote(former, "bind", [...new Set(ids)])
+      const names = [...elements].sort(compareEntities)
+      emit("styles/token-gone", {
+        entity: id,
+        message: `contract "${id}" binds ${formatList(names.map(element => `"${element}"`))} to the token "${token}", which the tokens file does not have${note}`,
+        data: { token, elements: names, ...data },
+      })
+    }
+  return sortFindings(findings)
 }
 
 /**

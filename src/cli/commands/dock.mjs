@@ -66,7 +66,7 @@
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { dirname, isAbsolute, join, normalize } from "node:path"
+import { dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { parseCommandFlags } from "../flags.mjs"
@@ -215,13 +215,15 @@ function yamlQuoted(value) {
  * It blocks only on drift new against a baseline (#148): wired as a
  * PreToolUse hook too (`--before-edit`), it records what already fails the gate in
  * `BASELINE_PATH` before the first edit (#229), later runs report only what
- * is not in it, each by rule, entity and message, and the baseline only
+ * is not in it, each by rule, entity and message (less the advice a message
+ * ends with, which can change while the finding does not), and the baseline only
  * shrinks as drift is fixed, never on a run that checked less. Gating on
  * `report.ok` instead blocked every edit in a project with any drift,
  * including edits that changed nothing. After an edit with no baseline, it
  * cannot tell that edit's drift from older drift, so it reports all of it
  * once and records it, rather than passing the edit's own drift (#229).
  * Before an edit it never blocks: what stops it there, the next run reports.
+ * With `hook.missingBaseline: "empty"` a missing baseline is an empty one (#238).
  *
  * It never passes silently: `npx` failing to start, output too large or not
  * JSON, a `verify` too old to list `findings.gating`, or an unreadable
@@ -232,7 +234,8 @@ function yamlQuoted(value) {
  * The root is found from the path the hook was run by (`process.argv[1]`,
  * which Node does not realpath, so a symlinked `.claude` keeps its place),
  * `dir`'s depth up; under a `--dir` absolute or leaving the project the hook
- * is not in it, so it keeps the shell's folder and names no folder.
+ * is not in it, so it names no folder and runs from `CLAUDE_PROJECT_DIR`,
+ * the root Claude Code sets, keeping the shell's folder only with none set.
  *
  * Takes the dir the file is being written into, because the wiring comment
  * quotes the hook's own path: under `--dir agent-config` the settings snippet
@@ -242,20 +245,26 @@ function yamlQuoted(value) {
  * @param {string} [dir] the `--dir` value as given (default `.claude`)
  */
 export function renderHookTemplate(dir = DEFAULT_DIR) {
-  const hookDir = normalize(dirname(join(dir, HOOK_RELATIVE_PATH))).replace(
-    /\\/g,
-    "/",
-  )
-  const outside =
-    isAbsolute(dir) || hookDir === ".." || hookDir.startsWith("../")
+  const hookPath = join(dir, HOOK_RELATIVE_PATH).replace(/\\/g, "/")
+  const hookDir = dirname(hookPath)
+  const absolute = isAbsolute(dir)
+  const outside = absolute || hookDir === ".." || hookDir.startsWith("../")
   const toRoot = JSON.stringify(
     hookDir
       .split("/")
       .map(() => "..")
       .join("/"),
   )
+  // Claude Code runs a hook in the shell's folder, so a relative path is
+  // spelled from the project root it names (#239); an absolute one as given.
+  const wired = absolute ? hookPath : `\\"$CLAUDE_PROJECT_DIR\\"/${hookPath}`
   const fromRoot = outside
-    ? ""
+    ? `
+// The project root, whichever folder the agent's shell is in. This hook is
+// not inside the project, so the root is the one Claude Code names; run by
+// hand with none set, the hook keeps the shell's folder.
+if (process.env.CLAUDE_PROJECT_DIR) process.chdir(process.env.CLAUDE_PROJECT_DIR)
+`
     : `
 // The project root, whichever folder the agent's shell is in. From the path
 // the hook was run by, not import.meta.url, which follows a symlinked folder.
@@ -268,14 +277,15 @@ process.chdir(resolve(dirname(process.argv[1]), ${toRoot}))
 // Run before an edit too, with --before-edit, it records that baseline on a
 // fresh checkout, so the first edit's own drift is new against it.
 //
-// Wire this into your project's .claude/settings.json:
+// Wire this into your project's .claude/settings.json. Claude Code sets
+// CLAUDE_PROJECT_DIR to the project root, so it runs from any folder:
 //
 //   "hooks": {
 //     "PreToolUse": [
 //       {
 //         "matcher": "Edit|Write",
 //         "hooks": [
-//           { "type": "command", "command": "node ${join(dir, HOOK_RELATIVE_PATH)} --before-edit" }
+//           { "type": "command", "command": "node ${wired} --before-edit" }
 //         ]
 //       }
 //     ],
@@ -283,11 +293,20 @@ process.chdir(resolve(dirname(process.argv[1]), ${toRoot}))
 //       {
 //         "matcher": "Edit|Write",
 //         "hooks": [
-//           { "type": "command", "command": "node ${join(dir, HOOK_RELATIVE_PATH)}" }
+//           { "type": "command", "command": "node ${wired}" }
 //         ]
 //       }
 //     ]
 //   }
+//
+// A project that holds verify at zero gating findings can set
+//
+//   "hook": { "missingBaseline": "empty" }
+//
+// in design-delta.json: then no baseline file means an empty one, so drift
+// made where this hook never runs (a shell command, an edit before
+// npm install) still blocks, with no baseline file to commit. Leave it unset when
+// adopting design-delta with drift already there.
 //
 // Re-run \`design-delta dock\` after upgrading the engine to pick up template
 // changes — this file is generated and safe to overwrite.
@@ -304,9 +323,22 @@ const BASELINE = "${BASELINE_PATH}"
 // after an edit, run by hand too.
 const beforeEdit = process.argv.includes("--before-edit")
 
+// With no baseline, the project's setting (#238), from the design-delta.json
+// verify loads, past a byte-order mark as verify reads it. Unreadable, it
+// leaves the default: verify then fails on it, and this hook says so.
+let emptyWhenMissing = false
+if (!existsSync(BASELINE)) {
+  try {
+    const config = readFileSync("design-delta.json", "utf8").replace(/^\\uFEFF/, "")
+    emptyWhenMissing = JSON.parse(config)?.hook?.missingBaseline === "empty"
+  } catch {
+    // Unreadable: keep the default; verify reports why.
+  }
+}
+
 // Before an edit the hook only records a missing baseline, and never blocks
 // the edit: whatever stops it here, the run after the edit reports.
-if (beforeEdit && existsSync(BASELINE)) process.exit(0)
+if (beforeEdit && (emptyWhenMissing || existsSync(BASELINE))) process.exit(0)
 
 // Every way the hook stops an edit; before one, it never does.
 function block(...lines) {
@@ -361,6 +393,7 @@ const items = [
     side: f.side,
     entity: f.entity,
     message: f.message,
+    advice: f.data?.advice,
   })),
   ...(report.contracts?.diagnostics || []).map(d => ({
     rule: "contract-invalid",
@@ -378,8 +411,15 @@ const items = [
 if (report.ok === false && items.length === 0) {
   cannotRun("it failed without naming a finding.")
 }
-const key = item =>
-  [item.rule, item.side || "", item.entity, item.message || ""].join("\\t")
+// The advice a message ends with (the token to use now) can change while the
+// finding does not, so it is shown and never compared.
+const key = ({ rule, side, entity, message = "", advice = "" }) =>
+  [
+    rule,
+    side || "",
+    entity,
+    advice && message.endsWith(advice) ? message.slice(0, -advice.length) : message,
+  ].join("\\t")
 
 // Written whole to a temporary file and renamed over the baseline, so a
 // hook running alongside this one never reads half of it.
@@ -394,10 +434,11 @@ function save(keys) {
   }
 }
 
-// No baseline yet: record today's drift as it, so only new drift blocks.
+// No baseline yet: record today's drift as it, so only new drift blocks,
+// unless the project says a missing one is empty (#238).
 // One that is there but unreadable is never re-recorded: that would take in
 // whatever drift this edit just added.
-let baseline = null
+let baseline = emptyWhenMissing ? new Set() : null
 let text = null
 try {
   text = readFileSync(BASELINE, "utf8")

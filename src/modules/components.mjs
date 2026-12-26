@@ -148,10 +148,12 @@ import {
   createRegistry,
   resolveRuleConfig,
 } from "../core/rules.mjs"
+import { componentLookup } from "../core/component-lookup.mjs"
 import { resolveConfig } from "../core/config.mjs"
 import { DESIGN_MECHANISM_TYPES } from "../core/mechanisms.mjs"
 import { contractApiView } from "../spec/contracts.mjs"
 import { hashJson } from "../core/state.mjs"
+import { formatList } from "../core/text.mjs"
 
 // The `data` fields that name the part of a finding's entity it is about,
 // so an exemption can cover that part alone (issue #137).
@@ -163,6 +165,11 @@ const SUBJECT_KEYS = ["prop"]
 // the CLI/report layer merges module registries where it needs a combined
 // view, not this module).
 // ---------------------------------------------------------------------------
+
+// A `_` key in a contract is a comment, so no contract can declare a prop with
+// that name, and code uses it for a prop that is not public (`__size`).
+// Reporting one as undeclared would ask for a line the loader drops.
+const isUndeclarable = prop => prop.name.startsWith("_")
 
 export const RULES = [
   {
@@ -177,7 +184,7 @@ export const RULES = [
     surface: "components",
     defaultSeverity: "warn",
     description:
-      'The compared side (code or design) has a prop the contract does not declare, or one the contract explicitly forbids via a `"none"` deviation marker.',
+      'The compared side (code or design) has a prop the contract does not declare, or one the contract explicitly forbids via a `"none"` deviation marker. A prop named with a leading `_` is never reported as undeclared: in a contract that name is a comment.',
   },
   {
     id: "components/prop-type-mismatch",
@@ -226,6 +233,13 @@ export const RULES = [
       "The committed design-to-code binding file differs from what the contract renders — the contract moved and the binding did not, so a design tool shows this component's code wrongly. Applies only to a contract that declares a design source, the same gate as `binding-file-missing`. The comparison is structural, not textual: both sides are parsed, so formatting, comments, semicolons, trailing commas and key quoting never count, imports an example body needs beyond the component's own are not drift, what an author put in a toggle's true/false branch is example content and not drift, and a hand-authored example body is neutralized before comparing and is never itself drift. The finding carries the rendered content the contract says the file holds, in `data.expected`, so a consumer can diff against what was actually compared; where nothing was rendered the field is `null` rather than absent.",
   },
   {
+    id: "components/binding-left-over",
+    surface: "components",
+    defaultSeverity: "warn",
+    description:
+      "A design-to-code binding file under `paths.componentsDir` connects a component the code does not have: its import leads to no file, or to a file that does not export it. It was left behind when the component was deleted, moved or renamed. Not reported when a contract expects the binding, since `coverage/contract-only` covers that component, or when the import leads outside the project. Applicable only when the project configures a binding-file convention; requires an active design provider.",
+  },
+  {
     id: "components/binding-file-compare-unreliable",
     surface: "components",
     // `review` is the engine's own word for "could not reach a verdict, never
@@ -254,7 +268,7 @@ export const RULES = [
     surface: "coverage",
     defaultSeverity: "warn",
     description:
-      "A code component has no contract referencing it at all — doubles as the authoring worklist (design-delta's ADR-001 D1).",
+      "A component the code exports has no contract referencing it — doubles as the authoring worklist (design-delta's ADR-001 D1). One finding a file, naming every component in it with none.",
   },
   {
     id: "coverage/contract-only",
@@ -307,7 +321,7 @@ export const RULES = [
     // consumes it from outside the scanned tree is invisible to the census.
     defaultSeverity: "review",
     description:
-      "A contracted component's code file is never imported by any other file under `paths.componentsDir`.",
+      "A contracted component's code file is never imported by any other file under `paths.componentsDir`: relatively, through a path alias, or by the package's own names (`imports` and `exports` in its `package.json`).",
   },
 ]
 
@@ -581,7 +595,7 @@ function checkDesignProps(id, apiView, designProps, emit) {
   }
 
   for (const prop of designProps) {
-    if (accountedFor.has(prop.name)) continue
+    if (accountedFor.has(prop.name) || isUndeclarable(prop)) continue
     emit("components/prop-unexpected", {
       side: "design",
       entity: id,
@@ -824,15 +838,26 @@ export function runComponentsCheck(
     subjectKeys: SUBJECT_KEYS,
   })
 
-  const componentsByFile = new Map()
-  for (const component of codeCensus?.components || [])
-    componentsByFile.set(component.file, component)
+  const componentFor = componentLookup(codeCensus?.components)
   // Files where a component was confirmed but its props could not be read.
   // "A component exists here" and "its API is readable" are separate facts:
   // treating the second as the first made `coverage/contract-only` claim "no
   // component was found there" about a file that plainly has one (issue #132).
   const unreadableProps = new Set(codeCensus?.unreadableProps || [])
   const matchedFiles = new Set()
+
+  // Every component each file exports, with the contract titles that choose
+  // it. Absent for a caller that knows files only.
+  const exportedByFile = Map.groupBy(
+    codeCensus?.exported ?? [],
+    ({ file }) => file,
+  )
+  // A file can hold a component nobody could read beside a title that names
+  // none of its exports: only the first is covered.
+  const namesNoExport = contract =>
+    exportedByFile
+      .get(contract.sources.code.path)
+      ?.every(({ titles }) => !titles.includes(contract.title)) ?? false
 
   const designByMatchKey = designCensus
     ? new Map((designCensus.entries || []).map(e => [e.matchKey, e]))
@@ -899,13 +924,13 @@ export function runComponentsCheck(
     // nothing yet to compare against. Silent, not a finding (see docblock).
     if (!codePath) continue
 
-    const component = componentsByFile.get(codePath)
+    const component = componentFor(contract)
     if (!component) {
       // The component is there, only its API is unreadable — the contract is
       // covered, and prop parity is skipped because there is nothing to
       // compare, not because the props disagree. The extractor's own
       // `untyped-props-parameter` diagnostic already states the gap.
-      if (unreadableProps.has(codePath)) {
+      if (unreadableProps.has(codePath) && !namesNoExport(contract)) {
         matchedFiles.add(codePath)
         checkUsage(id, codePath)
         continue
@@ -1082,7 +1107,8 @@ export function runComponentsCheck(
 
     for (const codeProp of component.props) {
       if (Object.prototype.hasOwnProperty.call(apiView, codeProp.name)) continue
-      if (codegenDeclared.has(codeProp.name)) continue
+      if (codegenDeclared.has(codeProp.name) || isUndeclarable(codeProp))
+        continue
       emit("components/prop-unexpected", {
         side: "code",
         entity: id,
@@ -1104,18 +1130,30 @@ export function runComponentsCheck(
   // `unreadableProps` carries confirmed components only: a file that declares
   // no component at all (a re-export barrel) is in neither list, because
   // adding it would invent authoring work rather than surface it.
+  // A file only the export list knows (its one contract's title chooses no
+  // export) still has components with no contract: the same census
+  // `scaffold --uncontracted` drafts from.
   const uncontractedFiles = [
     ...(codeCensus?.components || []).map(component => component.file),
     ...(codeCensus?.unreadableProps || []),
+    ...exportedByFile.keys(),
   ].sort(compareEntities)
 
-  for (const file of uncontractedFiles) {
-    if (matchedFiles.has(file)) continue
+  // One finding a file, whatever it exports: the file is what a contract's
+  // `sources.code.path` names, and what an exemption already written names.
+  for (const file of new Set(uncontractedFiles)) {
+    const exported = exportedByFile.get(file) ?? []
+    const open = exported.filter(({ titles }) => titles.length === 0)
+    if (matchedFiles.has(file) && open.length === 0) continue
+    const names = open.map(({ name }) => name ?? "an unnamed default export")
     emit("coverage/uncontracted-component", {
       side: "code",
       entity: file,
-      message: `component at "${file}" has no contract referencing it`,
-      data: { path: file },
+      message:
+        exported.length > 1
+          ? `"${file}" exports ${names.length} component(s) with no contract: ${formatList(names)}`
+          : `component at "${file}" has no contract referencing it`,
+      data: { path: file, ...(names.length > 0 ? { components: names } : {}) },
     })
   }
 
@@ -1218,5 +1256,30 @@ export function runBindingFilesCheck(entries, config = {}) {
       }),
     )
   }
+  return sortFindings(findings)
+}
+
+/**
+ * Turn the binding calls left over for deleted components into findings.
+ * Pure: the CLI finds them, through the active provider and the filesystem.
+ *
+ * @param {Array<{file: string, component: string, specifier: string, fileFound: boolean}>} leftovers
+ * @param {object} config
+ * @returns {object[]} findings
+ */
+export function runLeftoverBindingsCheck(leftovers, config) {
+  const findings = []
+  const emit = createEmitter(findings, {
+    rulesConfig: resolveConfig(config).rules,
+    registry,
+    subjectKeys: ["component"],
+    side: "code",
+  })
+  for (const { file, component, specifier, fileFound } of leftovers)
+    emit("components/binding-left-over", {
+      entity: file,
+      message: `"${file}" connects "${component}", which the code does not have: ${fileFound ? `"${specifier}" does not export it` : `"${specifier}" leads to no file`} — delete the call, or the file when it holds no other, or point its import at where the component is now`,
+      data: { path: file, component, specifier },
+    })
   return sortFindings(findings)
 }

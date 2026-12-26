@@ -104,7 +104,7 @@ describe("ingest — raw files it cannot use", () => {
     await withProject(async project => {
       const raw = writeRaw(project, "raw-null.json", null)
       const { code, stdout } = await ingest(project, ["--json", raw])
-      expect(code).toBe(0)
+      expect(code).toBe(1)
       expect(JSON.parse(stdout).skipped).toContainEqual({
         file: raw,
         reason:

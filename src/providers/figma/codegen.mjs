@@ -380,7 +380,7 @@ export function buildCodeConnectModel(
   contract,
   config = {},
   apiView = {},
-  { namedExport = false } = {},
+  { namedExport = false, exportName } = {},
 ) {
   const codePath = contract?.sources?.code?.path
   if (typeof codePath !== "string" || codePath === "") {
@@ -431,6 +431,9 @@ export function buildCodeConnectModel(
     // code census reports; a default import of a named export does not
     // compile (issue #453). Defaults to a default import when unknown.
     namedExport: namedExport === true,
+    // The name the module exports it by, when the contract titles it by
+    // another: `Root`, for the `DialogRoot` of a file read as `Dialog.Root`.
+    ...(exportName ? { exportName } : {}),
     className: codegen.className === true,
     domPassthrough:
       typeof codegen.domPassthrough === "string"
@@ -633,7 +636,7 @@ export function renderCodeConnect(model) {
   return `${renderHeader(model)}
 import figma from "@figma/code-connect"
 
-import ${model.namedExport ? `{ ${model.componentName} }` : model.componentName} from "${model.importPath}"
+import ${model.namedExport ? `{ ${model.exportName ? `${model.exportName} as ` : ""}${model.componentName} }` : model.componentName} from "${model.importPath}"
 
 figma.connect(${model.componentName}, ${JSON.stringify(model.designTarget)}, {
 ${inner}
@@ -699,6 +702,11 @@ ${inner}
  * `maskExample` cuts the `example` value out entirely, for an authored
  * contract whose body is hand-written and never itself drift.
  *
+ * A code file that exports several components has one binding file, which
+ * connects each of them. `component` names the one compared: the calls that
+ * connect the others, and their imports, are the other contracts' and drop.
+ * A file that does not connect `component` keeps them all, and is stale.
+ *
  * @param {string} source
  * @param {object} ts a loaded `typescript` module (`./typescript.mjs`)
  * @param {{maskExample?: boolean}} [options]
@@ -707,16 +715,18 @@ ${inner}
 export function comparableBindingSource(
   source,
   ts,
-  { maskExample = false } = {},
+  { maskExample = false, component } = {},
 ) {
-  const file = ts.createSourceFile(
-    "binding.tsx",
-    String(source ?? ""),
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TSX,
+  const file = parseBinding(ts, source)
+  const connects = file.statements.filter(
+    ({ expression }) => expression && isFigmaCall(ts, expression, "connect"),
   )
-  const connect = findConnectCall(ts, file)
+  const connected = ({ expression }) => expression.arguments[0]?.text
+  const own = connects.find(call => connected(call) === component)
+  const others = own
+    ? connects.filter(call => connected(call) !== component)
+    : []
+  const connect = own?.expression ?? findConnectCall(ts, file)
   const target = connect?.arguments[0]
   const options = connect
     ? [...connect.arguments].reverse().find(ts.isObjectLiteralExpression)
@@ -733,9 +743,20 @@ export function comparableBindingSource(
     example,
     exampleFn: example && ts.skipParentheses(example),
     maskExample,
+    others: new Set(others),
+    otherNames: new Set(others.map(connected)),
   }
   return JSON.stringify(canonical(ctx, file, {}))
 }
+
+const parseBinding = (ts, source) =>
+  ts.createSourceFile(
+    "binding.tsx",
+    String(source ?? ""),
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  )
 
 // `figma.<method>(…)`, as the render writes it.
 function isFigmaCall(ts, node, method) {
@@ -751,6 +772,64 @@ function isFigmaCall(ts, node, method) {
 function findConnectCall(ts, node) {
   if (isFigmaCall(ts, node, "connect")) return node
   return ts.forEachChild(node, child => findConnectCall(ts, child))
+}
+
+/**
+ * Each component a binding file connects, with the import it comes from. A
+ * call that names no component (a bare URL), or one the file declares itself,
+ * is left out; so is everything when `typescript` is not installed.
+ *
+ * @param {string|null} source the binding file's text, null when unread
+ * @param {{tsModuleName?: string}} [options] as `bindingStatus` takes it
+ * @returns {Array<{component: string, specifier: string, exportName: string|null}>}
+ *   `component` as the call writes it (`Dialog.Root`); `exportName` is what
+ *   the import asks its file for, `default` included, or null for all of it
+ */
+export function connectedComponents(source, { tsModuleName } = {}) {
+  const ts = loadTypeScript(tsModuleName)
+  if (!ts) return []
+  const file = parseBinding(ts, source)
+  const imported = new Map()
+  for (const { importClause: clause, moduleSpecifier } of file.statements) {
+    if (!clause) continue
+    const add = (name, exportName) =>
+      imported.set(name.text, { specifier: moduleSpecifier.text, exportName })
+    if (clause.name) add(clause.name, "default")
+    const bindings = clause.namedBindings
+    if (bindings && ts.isNamespaceImport(bindings)) add(bindings.name, null)
+    if (bindings && ts.isNamedImports(bindings))
+      for (const { name, propertyName } of bindings.elements)
+        add(name, (propertyName ?? name).text)
+  }
+
+  const found = []
+  const visit = node => {
+    if (isFigmaCall(ts, node, "connect") && node.arguments.length > 0) {
+      const [target] = node.arguments
+      let from = target
+      while (ts.isPropertyAccessExpression(from)) from = from.expression
+      const source = ts.isIdentifier(from) && imported.get(from.text)
+      if (source) found.push({ component: target.getText(file), ...source })
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(file)
+  return found
+}
+
+// Another component's connect call, or its name in an import it shares.
+function isAnothers({ ts, others, otherNames }, node) {
+  if (others.has(node)) return true
+  if (ts.isNamedImports(node))
+    return (
+      node.elements.length > 0 &&
+      node.elements.every(({ name }) => otherNames.has(name.text))
+    )
+  const name = ts.isImportSpecifier(node) ? node.name : node
+  return (
+    (ts.isImportSpecifier(node) || ts.isImportClause(node.parent)) &&
+    otherNames.has(name.text)
+  )
 }
 
 // A property name as the object sees it, whatever its quoting: `size`,
@@ -850,6 +929,7 @@ function canonical(ctx, node, mode) {
     return canonical(ctx, node.expression, mode)
   if (node.kind === ts.SyntaxKind.EmptyStatement) return null
   if (ts.isImportDeclaration(node) && !keepsImport(ctx, node)) return null
+  if (node.parent && isAnothers(ctx, node)) return null
   if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node))
     return ["id", node.text]
   // Before the literal check: TypeScript's literal kinds span JSX text too.
@@ -986,8 +1066,8 @@ export function bindingPath(contract, config = {}) {
  * @param {object} [config]
  * @param {object} [apiView] `contractApiView(contract)`
  * @param {string|null} [committed]
- * @param {{namedExport?: boolean, tsModuleName?: string}} [options]
- *   `namedExport` is what the code census knows about the component — see
+ * @param {{namedExport?: boolean, exportName?: string, tsModuleName?: string}} [options]
+ *   `namedExport` and `exportName` are what the code census knows about the component — see
  *   `buildCodeConnectModel`; `tsModuleName` overrides the module the parse
  *   loads (default `"typescript"`), so a test can exercise its absence
  * @returns {{applicable: false, reason: string} | {applicable: true, outputPath: string, status: "missing"|"stale"|"match"|"compare-unreliable", authored: boolean, expected: string, ceiling?: Array<{id: string, detail: string}>}}
@@ -1044,6 +1124,9 @@ export function bindingStatus(
   const ts = loadTypeScript(options.tsModuleName)
   if (!ts) return compared("compare-unreliable", [TYPESCRIPT_NOT_INSTALLED])
   const reduce = text =>
-    comparableBindingSource(text, ts, { maskExample: authored })
+    comparableBindingSource(text, ts, {
+      maskExample: authored,
+      component: model.componentName,
+    })
   return compared(reduce(generated) === reduce(committed) ? "match" : "stale")
 }

@@ -182,7 +182,17 @@
  * nothing, so the folded comparison runs unchanged and no mode finding is
  * raised. Measured on the consuming project's committed snapshot before this
  * was written — 171 variables, zero carrying `values` — that is the live
- * shape, not a hypothetical.
+ * shape, not a hypothetical. The gate is for modes read out of an id; a token
+ * that carries its own modes is the exception below.
+ *
+ * A TOKEN THAT CARRIES ITS OWN MODES (issue #255) holds one value per mode in
+ * `$extensions.mode`, which the census resolves in `modeCssValues`. They pair
+ * and compare the same way, with no `tokenMap` entry, whenever neither the id
+ * nor a per-mode entry names a mode. The modes are stated on the token itself,
+ * so no shared name is needed to trust them: with none, every mode is still
+ * reported as one-sided. The token's `$value` belongs to no named mode. It is
+ * what the token holds in a mode it lacks, so it stands in for the variable's
+ * default mode when that is a mode the token lacks.
  *
  * A per-mode `tokenMap` entry (issue #646) is the other way a variable gets
  * modes on the code side: `{"sm": "acme.layout.sm.gutter", "lg": […]}` names
@@ -215,7 +225,7 @@ import { createRegistry, resolveRuleConfig } from "../core/rules.mjs"
 import { resolveConfig, resolveTokenMapping } from "../core/config.mjs"
 import { componentTierIndex, tierIndexOf } from "../core/tiers.mjs"
 import { matchesEntity } from "../core/exemptions.mjs"
-import { formatList } from "../core/text.mjs"
+import { compareStrings, foldSegment, formatList } from "../core/text.mjs"
 import { foldDesignName } from "./token-folding.mjs"
 import { parseColor } from "@terrazzo/token-tools"
 import { transformCSSValue } from "@terrazzo/token-tools/css"
@@ -258,7 +268,7 @@ export const RULES = [
     // tree", and this rule keeps both.
     defaultSeverity: "review",
     description:
-      "No component references this token and no other token aliases it. A component-tier token is reported by `tokens/component-token-unreferenced` instead. When `paths.styleRoots` is configured and the token's var is declared nowhere in the scanned code, `tokens/token-unemitted` reports it instead; each of the two rules' `exemptions` entries also covers the other's finding of the same token.",
+      "No component references this token and no other token aliases it. A page saved by `design-delta observe` counts: a token its CSS uses is referenced. A component-tier token is reported by `tokens/component-token-unreferenced` instead. When `paths.styleRoots` is configured and the token's var is declared nowhere in the scanned code, `tokens/token-unemitted` reports it instead; each of the two rules' `exemptions` entries also covers the other's finding of the same token.",
     // `ignorePrefixes` scopes the check by TOKEN ID PREFIX (issue #182).
     //
     // A design system deliberately keeps a colour ramp or spacing scale
@@ -327,7 +337,7 @@ export const RULES = [
     surface: "tokens",
     defaultSeverity: "error",
     description:
-      "A component uses var(--x), with no fallback, for a custom property with no declaration anywhere in the scanned code (a stylesheet declaration, an `@property` rule, a quoted style key or a `setProperty` call) and no token in the contract accounting for it — almost always a typo, and a real bug.",
+      "A component uses var(--x), with no fallback, for a custom property with no declaration anywhere in the scanned code (a stylesheet declaration, an `@property` rule, a quoted style key or a `setProperty` call) and no token in the contract accounting for it — a typo, or a token that is gone, and a real bug. When the last `design-delta snapshot` recorded the token, the message names the one it was renamed to.",
   },
   {
     id: "tokens/var-fallback-only",
@@ -345,7 +355,7 @@ export const RULES = [
     surface: "tokens",
     defaultSeverity: "error",
     description:
-      "A design variable maps to exactly one code token by name (design-delta's ADR-003 Amendment 4's candidate rule, or an explicit `design.options.tokenMap` entry), and their resolved values differ — per mode, naming the mode, when both sides are mode-scoped and share a mode name; otherwise on the one folded value. This specific token is wrong on one side.",
+      "A design variable maps to exactly one code token by name (design-delta's ADR-003 Amendment 4's candidate rule, or an explicit `design.options.tokenMap` entry), and their resolved values differ — per mode, naming the mode, when both sides carry modes (a code token by its id or in its own `$extensions.mode`) and share a mode name; otherwise on the one folded value. This specific token is wrong on one side.",
   },
   {
     id: "tokens/design-token-ambiguous",
@@ -370,11 +380,12 @@ export const RULES = [
     // `warn`, not `error`: a missing mode is real, confident drift, but it is
     // not on its own a contradiction — a theme may be mid-rollout on one side.
     // Only ever raised once the two sides are known to SHARE a mode
-    // vocabulary (see the module docblock's per-mode section), which is what
-    // keeps it off every unthemed token in a project.
+    // vocabulary, or the token states its own modes (see the module docblock's
+    // per-mode sections), which is what keeps it off every unthemed token in a
+    // project.
     defaultSeverity: "warn",
     description:
-      "A design variable and the code token it maps to share a mode vocabulary, but one side declares a mode the other has no counterpart for — a theme that exists in code with nothing in design, or the reverse.",
+      "A design variable and the code token it maps to both carry modes, but one side declares a mode the other has no counterpart for — a theme that exists in code with nothing in design, or the reverse. Modes read out of token ids need one mode name in common first; a token's own `$extensions.mode` does not.",
   },
   {
     id: "tokens/design-value-untracked",
@@ -517,7 +528,17 @@ const COMPOSITE_TYPES = new Set([
 export function candidateVarNames(token, cssVarPrefix) {
   const parent = candidateVarName(token?.id, cssVarPrefix)
   if (parent === null) return []
+  return [parent, ...tokenPartNames(token).map(part => `${parent}-${part}`)]
+}
 
+/**
+ * The kebab-case sub-property names of a DTCG composite (`font-size`), the
+ * suffixes `candidateVarNames` puts after its name; none for any other token.
+ *
+ * @param {{$type?: string, value?: unknown}} token a census entry
+ * @returns {string[]}
+ */
+export function tokenPartNames(token) {
   const { $type, value } = token || {}
   // An ARRAY value (a multi-layer shadow, a gradient's stops) has no
   // sub-property NAMES to derive — the hypothesis simply does not apply, and
@@ -527,15 +548,94 @@ export function candidateVarNames(token, cssVarPrefix) {
     value !== null &&
     typeof value === "object" &&
     !Array.isArray(value)
-  if (!expandable) return [parent]
+  if (!expandable) return []
+  return Object.keys(value).map(field =>
+    field.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase(),
+  )
+}
 
-  return [
-    parent,
-    ...Object.keys(value).map(
-      field =>
-        `${parent}-${field.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase()}`,
+/**
+ * For a custom property nothing declares: the token it belonged to before
+ * that token left, and what came in with its value. A token that several
+ * others replaced gives them all, never a pick among them.
+ *
+ * @param {Map<string, string[]>} renames
+ * @param {object[]} tokens the current census's
+ * @param {string} cssVarPrefix
+ * @param {Record<string, string[]>} recordedParts `state.json`'s `tokenParts`
+ * @returns {(name: string) => {gone: string[], now: string[], part: string}|null}
+ *   `gone` are the ids the property was named for, `now` the ones with their
+ *   value, and `part` the `-font-size` a composite's property ends in; null
+ *   for a property no recorded token accounts for
+ */
+export function formerTokenLookup(
+  renames,
+  tokens,
+  cssVarPrefix,
+  recordedParts,
+) {
+  const byId = new Map(tokens.map(token => [token.id, token]))
+  // The modes of one token share a property, so every gone id behind one
+  // property is one answer. Longest name first: `--type-body-size` is a part
+  // of `type.body` only when no gone token has the whole name.
+  const goneByName = [
+    ...Map.groupBy(
+      [...renames.keys()].filter(
+        id => candidateVarName(id, cssVarPrefix) !== null,
+      ),
+      id => candidateVarName(id, cssVarPrefix),
     ),
   ]
+    .map(([parent, ids]) => ({ parent, ids: ids.sort(compareStrings) }))
+    .sort((a, b) => b.parent.length - a.parent.length)
+
+  return name => {
+    for (const { ids, parent } of goneByName) {
+      if (name !== parent && !name.startsWith(`${parent}-`)) continue
+      const part = name.slice(parent.length)
+      // A part of a composite (`-font-size`) counts when a new token with
+      // its value has the same one, or `snapshot` recorded the token had it.
+      const hasPart = parts => part === "" || parts.includes(part.slice(1))
+      const now = [...new Set(ids.flatMap(id => renames.get(id)))]
+        .filter(to => byId.has(to) && hasPart(tokenPartNames(byId.get(to))))
+        .sort(compareStrings)
+      if (now.length === 0 && !ids.some(id => hasPart(recordedParts[id] ?? [])))
+        continue
+      return { gone: ids, now, part }
+    }
+    return null
+  }
+}
+
+/**
+ * The end of the message about a reference to a token that is gone, and the
+ * same facts as data. It is in `data.advice` too: a later rename or `snapshot`
+ * rewords it while the finding stays the same, so the `dock` hook tells
+ * findings apart without it.
+ *
+ * @param {{gone: string[], now: string[]}} former from `formerTokenLookup`
+ * @param {string} verb what to do with the names in `useInstead`
+ * @param {string[]} useInstead what to write now, empty when nothing has the
+ *   value
+ * @returns {{note: string, data: object}}
+ */
+export function formerTokenNote({ gone, now }, verb, useInstead) {
+  const quoted = ids => ids.map(id => `"${id}"`)
+  const [tokens, are, its] =
+    gone.length === 1 ? ["token", "is", "its"] : ["tokens", "are", "their"]
+  const left = ` — the ${tokens} ${formatList(quoted(gone))} it named ${are} gone since the last \`design-delta snapshot\``
+  const note =
+    now.length === 0
+      ? `${left}, and no new token has ${its} value`
+      : `${left}, and ${formatList(quoted(now))} came in with ${its} value: ${verb} ${formatList(quoted(useInstead), "or")}`
+  return {
+    note,
+    data: {
+      formerTokens: gone,
+      ...(now.length > 0 ? { renamedTo: now, useInstead } : {}),
+      advice: note,
+    },
+  }
 }
 
 // Every token id at a leaf of a (possibly nested) `partialAliasOf` structure
@@ -587,10 +687,6 @@ function expandHexShorthand(digits) {
 // Design-name -> token-id candidates (ADR-003 Amendment 4, issue #280).
 // ---------------------------------------------------------------------------
 
-function foldSegment(segment) {
-  return segment.replace(/[-_\s]/g, "").toLowerCase()
-}
-
 // A token id's segments, with a `set/mode` head collapsed to the set: the
 // same fact `candidateVarName` documents — modes are alternate VALUES of one
 // token, not different tokens.
@@ -612,7 +708,7 @@ function kindsForDesignValue(value) {
 
 // A mode-scoped id folded to the one identity its modes share:
 // `system/dark.color.fg` and `system/light.color.fg` are both `system.color.fg`.
-function collapseModeId(id) {
+export function collapseModeId(id) {
   return String(id).replace(/^([^./]+)\/[^.]+/, "$1")
 }
 
@@ -995,6 +1091,18 @@ function tokenModeName(id) {
   return match ? match[1] : null
 }
 
+// The modes a token carries itself, in `$extensions.mode`, each as the token
+// with that mode's CSS value: `undefined` for one the census could not render,
+// which is still a mode the token has.
+function ownModes(token) {
+  return (token.modes || [])
+    .filter(name => name !== ".")
+    .map(name => ({
+      name,
+      token: { ...token, cssValue: token.modeCssValues?.[name] },
+    }))
+}
+
 // One mode's design value reduced to the string form `comparableForm` reads,
 // or `null` when the mode carries nothing comparable: an unresolved `{alias}`
 // object, or no value at all. Same discipline as `hasComparableValue` applies
@@ -1028,12 +1136,26 @@ function designModeValue(raw) {
  * Once a name IS shared, the vocabularies do line up, and a mode present on
  * only one side is a real gap worth reporting.
  *
- * @param {{values?: object}} entry a design token census entry
- * @param {Array<{id: string, cssValue?: string}>} matched the code tokens
- *   sharing the collapsed id the entry's identity resolved to
+ * Modes a token carries itself (issue #255) are read only when no id and no
+ * `tokenMap` entry named one, and need no shared name. A variable whose single
+ * mode the token does not carry is then an unmoded one: that mode is the
+ * token's base value, whatever it is called, so only the token's modes are
+ * missing.
+ *
+ * `compareBase` says whether the folded comparison still has to run. For ids
+ * and `tokenMap` entries, when nothing was comparable per mode. For a token's
+ * own modes, when the variable's default mode is one the token does not carry,
+ * so its base value is what has to agree; never when it does carry it, since
+ * the base value then says nothing about that mode.
+ *
+ * @param {{value: string, values?: object, defaultMode?: string}} entry a
+ *   design token census entry
+ * @param {Array<{id: string, cssValue?: string, modes?: string[],
+ *   modeCssValues?: object}>} matched the code tokens sharing the collapsed id
+ *   the entry's identity resolved to
  * @param {{unit?: string, type?: string}} options the declared unit for the entry's name, and its token's `$type`
  * @returns {{compared: number, mismatches: object[], missingInDesign:
- *   object[], missingInCode: object[]}|null}
+ *   object[], missingInCode: object[], compareBase: boolean}|null}
  */
 function compareModes(entry, matched, { unit, type }) {
   const designModes = new Map()
@@ -1057,11 +1179,20 @@ function compareModes(entry, matched, { unit, type }) {
     if (!known) codeModes.set(key, { name: mode, token, tokens: [token] })
     else if (token.mode !== undefined) known.tokens.push(token)
   }
+  const own = codeModes.size === 0
+  if (own)
+    for (const { name, token } of matched.flatMap(ownModes)) {
+      const key = foldSegment(name)
+      const known = codeModes.get(key)
+      if (known) known.tokens.push(token)
+      else codeModes.set(key, { name, token, tokens: [token] })
+    }
 
   const shared = [...codeModes.keys()]
     .filter(key => designModes.has(key))
     .sort(compareEntities)
-  if (shared.length === 0) return null
+  if (codeModes.size === 0 || designModes.size === 0) return null
+  if (shared.length === 0 && !own) return null
 
   const mismatches = []
   let compared = 0
@@ -1100,11 +1231,25 @@ function compareModes(entry, matched, { unit, type }) {
       .sort(([a], [b]) => compareEntities(a, b))
       .map(([, entry]) => entry)
 
+  const missingInCode =
+    shared.length === 0 && designModes.size === 1
+      ? []
+      : missing(designModes, codeModes)
+  // A snapshot that does not name its default mode shows it only by value.
+  const defaultModes =
+    typeof entry.defaultMode === "string"
+      ? [foldSegment(entry.defaultMode)]
+      : [...designModes.keys()].filter(
+          key => designModes.get(key).value === entry.value,
+        )
   return {
     compared,
     mismatches,
     missingInDesign: missing(codeModes, designModes),
-    missingInCode: missing(designModes, codeModes),
+    missingInCode,
+    compareBase: own
+      ? shared.length === 0 || defaultModes.some(key => !codeModes.has(key))
+      : compared === 0,
   }
 }
 
@@ -1295,10 +1440,11 @@ function fontFamilies(value) {
  *   skips with a reason" convention as `modules/components.mjs`'s
  *   TypeScript-missing case, since an empty token list here would misreport
  *   every emitted var as untracked
- * @param {{vars: Array<{name: string, declarations: object[], usages: object[]}>, missingStyleRoots?: string[]}} cssVarCensus
+ * @param {{vars: Array<{name: string, declarations: object[], usages: object[]}>, missingStyleRoots?: string[], onPages?: Set<string>}} cssVarCensus
  *   `sources/code.mjs`'s `censusCssVars(...)` result (only `.vars` and
  *   `.missingStyleRoots` are read; a non-empty `.missingStyleRoots` keeps
- *   `tokens/token-unemitted` silent)
+ *   `tokens/token-unemitted` silent), plus `.onPages`, the custom properties
+ *   the observed pages use, when there are any
  * @param {object} [config] the project's (unresolved) config — this module
  *   resolves `rules` and `conventions.cssVarPrefix` from it itself, exactly
  *   as every other layer does
@@ -1311,6 +1457,11 @@ function fontFamilies(value) {
  *   given, `report.tokenParity` is set to the design-side parity counts
  *   (`matched`, `mismatched`, `ambiguous`, `designOnly`, `codeOnly`) — the
  *   one thing this function writes outside its return value
+ * @param {Map<string, string[]>} [renames] `core/token-renames.mjs`'s
+ *   `findRenames` result: each token gone since the last `snapshot`, with
+ *   what it may be now
+ * @param {Record<string, string[]>} [recordedParts] `state.json`'s
+ *   `tokenParts`: the sub-property names each recorded composite had
  * @returns {object[]} findings, in `core/findings.mjs`'s deterministic order
  */
 export function runTokensCheck(
@@ -1319,6 +1470,8 @@ export function runTokensCheck(
   config = {},
   designTokenCensus,
   report = {},
+  renames = new Map(),
+  recordedParts = {},
 ) {
   const {
     rules: rulesConfig,
@@ -1545,11 +1698,16 @@ export function runTokensCheck(
     //
     // Any exact occurrence of the name counts, not only `var(`: a utility
     // class (`gap-(--x)`), a script reading it (`getPropertyValue("--x")`)
-    // references the var just as surely (issue #133).
+    // references the var just as surely (issue #133). So does the CSS of an
+    // observed page (ADR-007): it is the only place a utility class such as
+    // `bg-primary` names its token.
     if (
       candidates.some(name => {
         const entry = varsByName.get(name)
-        return (entry?.usages.length || 0) + (entry?.mentions?.length || 0) > 0
+        return (
+          cssVarCensus?.onPages?.has(name) ||
+          (entry?.usages.length || 0) + (entry?.mentions?.length || 0) > 0
+        )
       })
     )
       continue // referenced — fine
@@ -1678,6 +1836,20 @@ export function runTokensCheck(
   // ---------------------------------------------------------------------
   // Var-centric rules: token-untracked, var-unresolved, var-fallback-only.
   // ---------------------------------------------------------------------
+  const formerToken = formerTokenLookup(
+    renames,
+    tokens,
+    cssVarPrefix,
+    recordedParts,
+  )
+  const formerNote = name => {
+    const former = formerToken(name)
+    if (!former) return { note: "", data: {} }
+    const vars = former.now.map(
+      id => candidateVarName(id, cssVarPrefix) + former.part,
+    )
+    return formerTokenNote(former, "use", [...new Set(vars)])
+  }
   for (const varEntry of vars) {
     if (tokenIdsByCandidate.has(varEntry.name)) continue // some token accounts for it
 
@@ -1692,19 +1864,20 @@ export function runTokensCheck(
 
     // A usage with a fallback (`var(--x, 8px)`) works whether or not `--x`
     // is declared; only one without a fallback is unresolved (issue #133).
+    const former = formerNote(varEntry.name)
     if (varEntry.usages.some(usage => !usage.fallback)) {
       emit("tokens/var-unresolved", {
         entity: varEntry.name,
-        message: `"${varEntry.name}" is used by a component but never declared, and no token in the contract accounts for it`,
-        data: { var: varEntry.name },
+        message: `"${varEntry.name}" is used by a component but never declared, and no token in the contract accounts for it${former.note}`,
+        data: { var: varEntry.name, ...former.data },
       })
     } else if (varEntry.usages.length > 0) {
       // Every usage carries a fallback: nothing breaks, but the var itself
       // never resolves, so a typo here would go unseen (issue #133).
       emit("tokens/var-fallback-only", {
         entity: varEntry.name,
-        message: `"${varEntry.name}" is used only with a fallback and never declared, and no token in the contract accounts for it — the fallback always renders`,
-        data: { var: varEntry.name },
+        message: `"${varEntry.name}" is used only with a fallback and never declared, and no token in the contract accounts for it — the fallback always renders${former.note}`,
+        data: { var: varEntry.name, ...former.data },
       })
     }
   }
@@ -2098,7 +2271,8 @@ export function runTokensCheck(
         // which is exactly how a dark-mode value drifting alone stayed
         // invisible. `null` — no shared mode vocabulary — falls through
         // unchanged, and so does a shared vocabulary in which nothing turned
-        // out to be comparable.
+        // out to be comparable, or one that leaves out the variable's default
+        // mode.
         const type = matched[0]?.$type
         const modes = compareModes(entry, matched, {
           unit: declaredUnit(entry.name, options.units),
@@ -2106,7 +2280,9 @@ export function runTokensCheck(
         })
         if (modes) {
           emitModeFindings(entry, modes, () => candidates[0])
-          if (modes.compared > 0) continue
+          // Modes that stand in for the base value settle it, compared or not:
+          // a name-matched variable is never value coverage.
+          if (!modes.compareBase) continue
         }
 
         const design = comparableForm(entry.value, {
@@ -2125,7 +2301,8 @@ export function runTokensCheck(
         // contradict, so the comparison falls through to value coverage
         // below, exactly as before Amendment 4, rather than manufacturing
         // an error out of a unit the engine cannot convert.
-        if (design !== null && forms.length > 0) {
+        const compareBase = modes === null || modes.compareBase
+        if (compareBase && design !== null && forms.length > 0) {
           if (forms.some(form => sameForm(form, design))) continue
           emitDisagreement("tokens/design-token-mismatch", {
             side: "design",

@@ -25,7 +25,7 @@ symmetric twin" — this one covers only the framework adapter.)
 config key:
 `{ name, conventions: { componentFileExtension, nonComponentFileSuffixes },
 extractComponent, extractComponents, findComponentFiles, extractJsxComponent,
-extractJsxComponents, censusStyling }`. The shapes those functions return are documented
+extractJsxComponents, censusStyling, listComponents, listExports }`. The shapes those functions return are documented
 below; the object was shaped against the one adapter that exists, so a
 second adapter gets a vote on the interface when it arrives.
 
@@ -77,14 +77,33 @@ prop as missing from code; absence is evidence only when every part was read.
 Present only when true.
 
 **Which component.** A file can export more than one function. Both readers
-take an optional `title` (the whole-set forms a `titles` map, keyed by file
-label) and census the export carrying that name, never simply the first one
+take an optional `title` (the whole-set forms a `titles` map from file label to
+one title or several) and census the export carrying that name, never simply the first one
 in the file, or else the default export, never another export under another
 name; with no title, the one named after the file. A titled miss is
 `no-component-found`, naming the components the file does export. The CLI
-passes each contract's `title`, keyed by its `sources.code.path`, except for a
-file two contracts name under different titles, which gets none, in `audit`
-and `snapshot` alike.
+passes each contract's `title`, keyed by its `sources.code.path`, in `audit`
+and `snapshot` alike; a file two contracts name under different titles is read
+once for each, and each entry carries its `title`.
+
+**What counts as one.** A library makes components with wrappers of its own, so
+a call to a function the adapter does not know is a component when it is given
+one: a function that makes an element, or a component of the same file. Its
+props are what the wrapper's own types say the function receives, and
+`partialProps` is set, since the wrapper can add a prop or take one away.
+
+A call given no function at all makes one too, when the file says so: the call
+is given a tag or a component, `styled("div")` or `withPart(Base.Item)`, and
+the file names the props type, in the call's type arguments, as `PartProps` for
+`Part`, or in the type the result is declared or cast as. So does a call to a
+function of the same file that returns a component. `partialProps` is set and
+the structure declined, `built-by-call`. A call with no such type beside it, a
+tagged template and a constant that only renames an imported component are not
+found, and a context never is, whatever type it names.
+
+A file that exports `Root` beside others and nothing under its own name is a
+namespace (`Dialog.Root`): each part goes by the file's name too,
+`DialogRoot`, with `exportName` holding the name it is imported by.
 
 `componentConfirmed` is the answer to a DIFFERENT question than `ok`: whether
 this file declares an exported component AT ALL, independent of whether its
@@ -100,11 +119,18 @@ unreadable, and nothing distinguished that from "not a component."
 **Whole-set envelope** (`extractComponents`):
 
 ```
-{ ok, skipped, components: [...], unreadableProps: [...], diagnostics: [...] }
+{ ok, skipped, components: [...], exported: [...], unreadableProps: [...], diagnostics: [...] }
 ```
 
-`components` holds only files that extracted CLEANLY — a props list a parity
-check can compare against a contract. `unreadableProps` is a separate list of
+`components` holds only what extracted CLEANLY — a props list a parity
+check can compare against a contract. `exported` is every component every file
+exports, as `{file, name, titles}`: `titles` are the contract titles that chose
+it, and an empty list means no contract does. `listComponents` returns the same
+list from syntax alone, for a caller that needs no props, as `{exported, diagnostics}`: a
+file it cannot read lists nothing and adds a diagnostic. `listExports(file,
+{ root })` is every value one file exports, component or not, as `{names, from}`,
+`from` being the files whose every export it passes on; null when that cannot be
+told, so a caller never reads "not listed" as "not there". `unreadableProps` is a separate list of
 relative file paths: CONFIRMED components (`componentConfirmed: true`) whose
 props could not be read. The two lists are kept apart deliberately — an entry
 with no prop list must never reach the parity path, where it would report
@@ -217,6 +243,7 @@ encountered wins when more than one applies:
 
 | `reason`             | when                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `built-by-call`      | the component is what a call returns, `styled("div")` or `makeEdge({…})`, and no function in the file is it. The markup of a function that made it is not read either: its tags can be that function's own arguments                                                                                                                                                                                                                                |
 | `multiple-returns`   | some rendering branch has no nameable root (a ternary, a bare call), so neither "they share a root" nor "their roots differ" can be claimed. Branches that DO all share a nameable root no longer decline at all — they are intersected, see below                                                                                                                                                                                                  |
 | `divergent-roots`    | every rendering branch resolves to a plain JSX root and those roots are DIFFERENT elements, so no common structure exists to describe. Split from `multiple-returns` because no resolver change can reconcile it — it needs a variant-keyed contract, a schema decision — whereas branches sharing a root can in principle be compared on what is invariant across them. The one reason that carries `branches` (see the branch-bearing form above) |
 | `no-jsx-returned`    | either zero returns exist in a block body, or EVERY return renders nothing, or the sole rendering return's argument isn't a JSX element/self-closing element (a bare identifier, a string)                                                                                                                                                                                                                                                          |

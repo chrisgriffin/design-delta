@@ -57,6 +57,7 @@ import { renderDecisionsPage } from "../../core/decisions-page.mjs"
 import { loadContracts } from "../../spec/contracts.mjs"
 import { parseFlags } from "../flags.mjs"
 import { sink } from "../gather-health-score.mjs"
+import { todayFor } from "../today.mjs"
 import { runAudit } from "./audit.mjs"
 import { runLint } from "./lint.mjs"
 import { parseJson } from "../../core/text.mjs"
@@ -210,6 +211,7 @@ export function saveAnswers(state, answers) {
       decisions: state.decisions,
       answers,
       done: state.done,
+      today: todayFor(state.config),
     })
   } catch (err) {
     return { errors: err.errors || [err.message] }

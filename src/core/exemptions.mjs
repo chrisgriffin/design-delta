@@ -36,8 +36,11 @@
  * nothing today may be correct tomorrow, and a pattern is a statement about a
  * shape rather than a specific entity. Only literal entities are checked.
  *
+ * An entry can also say when to look again: past its `expires` date it covers
+ * nothing, and the finding it hid is reported as it would be without it.
+ *
  * `core/`: imports nothing outside `core/` (ADR-001 D4). Pure — takes findings
- * and config, returns findings. No fs, no clock.
+ * and config, returns findings. No fs, no clock: the caller passes `today`.
  */
 
 import { makeFinding } from "./findings.mjs"
@@ -61,7 +64,7 @@ export const RULES = [
 export const registry = createRegistry(RULES)
 
 /**
- * Turn one exemption entry into `{entity, reason, kind, issue, subject}`. The
+ * Turn one exemption entry into `{entity, reason, kind, issue, subject, expires}`. The
  * schema allows a bare string or an object; both normalize here so no caller
  * has to know which form an author used. `subject` (issue #137) narrows the
  * entry to the findings whose `data.subject` carries every key and value it
@@ -75,6 +78,7 @@ function normalizeEntry(entry) {
       kind: "waived",
       issue: null,
       subject: null,
+      expires: null,
     }
   if (entry && typeof entry === "object" && typeof entry.entity === "string")
     return {
@@ -83,8 +87,20 @@ function normalizeEntry(entry) {
       kind: entry.decision || "waived",
       issue: entry.issue || null,
       subject: normalizeSubject(entry.subject),
+      expires: entry.expires || null,
     }
   return null
+}
+
+/**
+ * Whether an entry's last day is behind `today`. Both are `YYYY-MM-DD`, which
+ * sorts as text. An entry with no date never expires.
+ *
+ * @param {string|{expires?: string|null}} entry
+ * @param {string} [today] absent means the caller has no date to compare
+ */
+export function hasExpired(entry, today) {
+  return Boolean(entry?.expires && today && entry.expires < today)
 }
 
 // A subject is a plain object of strings; anything else, or an empty one,
@@ -204,6 +220,20 @@ function exemptionRuleIds(finding) {
   return [finding?.ruleId, ...extra.filter(id => id !== finding?.ruleId)]
 }
 
+// A finding whose exemption ran out: itself, saying so, since a gate that
+// turns red with no change to the code has to explain itself.
+function afterExemption(finding, { entity, expires, reason, issue }) {
+  const why = [reason, issue].filter(Boolean).join(", ")
+  return {
+    ...finding,
+    message: `${finding.message} — its exemption ended ${expires}${why ? ` (${why})` : ""}`,
+    data: {
+      ...finding.data,
+      endedExemption: { exemption: entity, expires, reason, issue },
+    },
+  }
+}
+
 /**
  * Apply `exemptions` to a finding list.
  *
@@ -224,9 +254,12 @@ function exemptionRuleIds(finding) {
  *   `typescript` installed) reports nothing, and calling every exemption on it
  *   stale would be true in form and misleading in substance. Absent, every
  *   rule is assumed evaluated — correct only for a caller that ran everything.
+ * @param {string} [options.today] `YYYY-MM-DD`: an entry whose `expires` is
+ *   earlier covers nothing, and a finding it alone matched is kept, its message
+ *   saying which exemption ended. Absent, every entry holds.
  * @returns {{findings: object[], exempted: number, decided: object[]}}
  *   `decided` is every exempted finding, kept visible with the decision that
- *   covers it — `decision: {kind, reason, issue, exemption, subject?}`, where
+ *   covers it — `decision: {kind, reason, issue, exemption, subject?, expires?}`, where
  *   `exemption` is the entity or glob that matched.
  */
 export function applyExemptions(findings, exemptions, options = {}) {
@@ -268,6 +301,7 @@ export function applyExemptions(findings, exemptions, options = {}) {
   for (const finding of list) {
     const candidates = entityCandidates(finding)
     let exemptedBy = null
+    let ended = null
     // Own rule first, then each rule the finding declares; within a rule the
     // first entry in config order decides. EVERY matching literal is marked
     // matched, not only the first: a grouped finding covered by one entry
@@ -281,6 +315,10 @@ export function applyExemptions(findings, exemptions, options = {}) {
         if (!subjectMatches(entry.subject, finding)) return
         if (!isGlob(entry.entity))
           matchedLiterals.add(literalKey(ruleId, entry))
+        if (hasExpired(entry, options.today)) {
+          if (!ended || entry.expires > ended.expires) ended = entry
+          return
+        }
         if (!first || entry.position < first.position) first = entry
       }
       const seen = new Set()
@@ -294,7 +332,7 @@ export function applyExemptions(findings, exemptions, options = {}) {
           consider(entry)
       if (!exemptedBy && first) exemptedBy = first
     }
-    if (!exemptedBy) kept.push(finding)
+    if (!exemptedBy) kept.push(ended ? afterExemption(finding, ended) : finding)
     else
       decided.push({
         ...finding,
@@ -304,6 +342,7 @@ export function applyExemptions(findings, exemptions, options = {}) {
           issue: exemptedBy.issue,
           exemption: exemptedBy.entity,
           ...(exemptedBy.subject ? { subject: exemptedBy.subject } : {}),
+          ...(exemptedBy.expires ? { expires: exemptedBy.expires } : {}),
         },
       })
   }

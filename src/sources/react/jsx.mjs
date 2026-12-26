@@ -117,6 +117,9 @@
  * guessing which branch "counts" is exactly the false-finding class this
  * check exists to avoid:
  *
+ *   - "built-by-call": the component is what a call returns, `styled("div")`
+ *     or `makeEdge({…})`, so its markup is written in the called function, if
+ *     anywhere in reach, and there in terms of that function's own arguments.
  *   - "multiple-returns": more than one branch RENDERING SOMETHING is
  *     reachable in the component's own scope, and they either share a root
  *     element or include a branch with no nameable root. A branch that
@@ -166,7 +169,7 @@
 import { existsSync } from "node:fs"
 
 import { domAttributeName, elementNamespace } from "./dom-attributes.mjs"
-import { compilerOptions, resolveTypeScript } from "./extract.mjs"
+import { compilerOptions, resolveTypeScript, titlesOf } from "./extract.mjs"
 import { componentMissMessage, findComponent } from "./find.mjs"
 import { decodeJsxEntities } from "./jsx-entities.mjs"
 import { parseFile } from "./program.mjs"
@@ -198,6 +201,7 @@ const defaultFs = { existsSync }
  * test fails otherwise, which is the whole point.
  */
 export const DECLINE_REASONS = Object.freeze([
+  "built-by-call",
   "conditional-render",
   "divergent-roots",
   "fragment",
@@ -1150,11 +1154,11 @@ export function extractJsxComponent(
       `TypeScript could not load ${file}`,
     )
 
-  const fn = findComponent(ts, sourceFile, {
+  const found = findComponent(ts, sourceFile, {
     title,
     fileName: sourceFile.fileName,
-  })?.fn
-  if (!fn)
+  })
+  if (!found)
     // Worded IDENTICALLY to `extract.mjs`'s own `no-component-found` (issue
     // #155). Both phases parse the same file and reach this same conclusion
     // independently, so a consumer saw one fact reported twice, in two
@@ -1171,6 +1175,9 @@ export function extractJsxComponent(
       componentMissMessage(ts, sourceFile, file, title),
     )
 
+  if (found.built) return declinedResult(file, "built-by-call")
+
+  const { fn } = found
   const candidates = findReturnedCandidates(ts, fn)
   // Each branch reads the names visible where it is returned.
   const scopeOf = candidate => buildScope(ts, fn, sourceFile, candidate)
@@ -1240,10 +1247,10 @@ export function extractJsxComponent(
  * @param {string} [options.root] when given, each component's `file` label is
  *   made relative to this and POSIX-normalized
  * @param {{start?: Function, update?: Function, done?: Function, skip?: Function}} [options.onProgress]
- * @param {Map<string, string>} [options.titles] the contract title naming
- *   each file, keyed by its label — how the component is chosen in a file
- *   exporting more than one (issue #131); a file with no entry falls back to
- *   the finder's own order (`find.mjs`)
+ * @param {Map<string, string|string[]>} [options.titles] the titles of the
+ *   contracts naming each file, keyed by its label: each chooses its own
+ *   component, whose entry carries it as `title` (issue #131); a file with
+ *   none falls back to the finder's own order (`find.mjs`)
  * @returns {{ok: boolean, skipped: boolean, components: object[], diagnostics: object[]}}
  */
 export function extractJsxComponents(
@@ -1288,15 +1295,13 @@ export function extractJsxComponents(
   for (const file of sorted) {
     const label = root ? toPosixRelative(root, file) : file
     onProgress?.update?.("anatomy", label)
-    const result = extractJsxComponent(file, {
-      ts,
-      fs,
-      label,
-      root,
-      title: titles?.get(label),
-    })
-    diagnostics.push(...result.diagnostics)
-    if (result.ok) components.push(result.component)
+    const wanted = titlesOf(titles, label)
+    for (const title of wanted.length > 0 ? wanted : [undefined]) {
+      const result = extractJsxComponent(file, { ts, fs, label, root, title })
+      diagnostics.push(...result.diagnostics)
+      if (result.ok)
+        components.push({ ...result.component, ...(title ? { title } : {}) })
+    }
   }
 
   components.sort((a, b) => compareStrings(a.file, b.file))

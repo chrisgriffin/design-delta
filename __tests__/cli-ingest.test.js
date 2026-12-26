@@ -6,7 +6,13 @@
  * `providers-figma-normalize.test.js`'s docblock).
  */
 
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { join } from "node:path"
 
 import {
@@ -61,6 +67,25 @@ async function ingestJson(argv) {
   const { code, stdout } = await runCapture(["ingest", ...argv, "--json"])
   expect(code).toBe(0)
   return JSON.parse(stdout)
+}
+
+// `ingest <argv> --json` where nothing given could be read: it fails, names no
+// snapshot, and leaves `file` as it was. Returns the parsed result.
+async function ingestNothing(project, argv, file) {
+  const read = () => (existsSync(file) ? readFileSync(file, "utf8") : null)
+  const before = read()
+  const { code, stdout, stderr } = await runCapture([
+    "ingest",
+    ...argv,
+    "--json",
+  ])
+  expect(code).toBe(1)
+  expect(stderr).toContain("no raw file could be ingested")
+  expect(read()).toBe(before)
+  const result = JSON.parse(stdout)
+  expect(result.snapshotPath).toBeNull()
+  expect(result.counts.filesIngested).toBe(0)
+  return result
 }
 
 // Writes `envelope` as `.agents/<name>`, returning that relative path.
@@ -223,9 +248,12 @@ describe("design-delta ingest", () => {
         payload: { not: "the expected array shape" },
       })
 
-      const result = await ingestJson([badShapePath])
+      const result = await ingestNothing(
+        project,
+        [badShapePath],
+        project.paths.designComponentsFile,
+      )
       expect(result.counts.components).toBe(0)
-      expect(result.counts.filesIngested).toBe(0)
       // The second entry is issue #418's dropped-`usedVars` report for the
       // fixture census, not a second reading of this raw file.
       expect(result.counts.skipped).toBe(2)
@@ -377,7 +405,11 @@ describe("design-delta ingest --tokens (ADR-003 Phase 5.3)", () => {
     await withFigmaProject(async project => {
       const { nodeId, ...withoutNodeId } = RAW_TOKEN_ENVELOPE
       const rawPath = writeRawFile(project, "raw.json", withoutNodeId)
-      const result = await ingestJson(["--tokens", rawPath])
+      const result = await ingestNothing(
+        project,
+        ["--tokens", rawPath],
+        project.paths.designTokensFile,
+      )
       expect(result.counts.tokens).toBe(0)
       expect(result.counts.skipped).toBe(1)
       expect(result.skipped[0].reason).toMatch(/TOKEN envelope shape/)
@@ -391,9 +423,12 @@ describe("design-delta ingest --tokens (ADR-003 Phase 5.3)", () => {
         payload: ["not", "a", "flat", "object"],
       })
 
-      const result = await ingestJson(["--tokens", badShapePath])
+      const result = await ingestNothing(
+        project,
+        ["--tokens", badShapePath],
+        project.paths.designTokensFile,
+      )
       expect(result.counts.tokens).toBe(0)
-      expect(result.counts.filesIngested).toBe(0)
       expect(result.counts.skipped).toBe(1)
       expect(result.skipped).toEqual([
         expect.objectContaining({
@@ -1170,4 +1205,86 @@ describe("design-delta ingest --bindings — the design layer tree (issue #402)"
       expect(field.usedVars).toEqual(["color/fg"])
     })
   })
+})
+
+describe("ingest of an empty folder (issue #228)", () => {
+  const passes = [
+    {
+      name: "components",
+      flags: [],
+      file: "designComponentsFile",
+      surface: "design (components)",
+    },
+    {
+      name: "tokens",
+      flags: ["--tokens"],
+      file: "designTokensFile",
+      surface: "design (tokens)",
+    },
+  ]
+
+  // What `verify` says it did not check, having failed.
+  async function verifyUnchecked(surface) {
+    const { code, stdout } = await runCapture(["verify", "--json"])
+    expect(code).toBe(1)
+    return JSON.parse(stdout).unchecked.find(u => u.surface === surface)?.reason
+  }
+
+  it.each(passes)(
+    "ingest of an empty folder writes no $name snapshot, and verify still fails",
+    async ({ flags, file, surface }) => {
+      await withFigmaProject(async project => {
+        rmSync(project.paths[file], { force: true })
+        mkdirSync(join(project.root, "raw"))
+        const result = await ingestNothing(
+          project,
+          [...flags, "raw"],
+          project.paths[file],
+        )
+        expect(result.skipped[0].reason).toMatch(/^could not read: EISDIR/)
+        expect(await verifyUnchecked(surface)).toMatch(/^no design/)
+      })
+    },
+  )
+
+  it("ingest of an empty folder keeps the snapshot an earlier gather wrote, and says why in text", async () => {
+    await withFigmaProject(async project => {
+      await ingestEnvelopeJson(project)
+      const before = readFileSync(project.paths.designComponentsFile, "utf8")
+      mkdirSync(join(project.root, "raw"))
+      const { code, stdout, stderr } = await runCapture(["ingest", "raw"])
+      expect(code).toBe(1)
+      expect(stdout).toBe("")
+      expect(stderr).toMatch(/was not written:\n {2}- raw: could not read/)
+      expect(readFileSync(project.paths.designComponentsFile, "utf8")).toBe(
+        before,
+      )
+    })
+  })
+
+  it("writes a snapshot from a design file that holds nothing", async () => {
+    await withFigmaProject(async project => {
+      const raw = writeRawFile(project, "raw.json", {
+        ...RAW_ENVELOPE,
+        payload: [],
+      })
+      const result = await ingestJson([raw])
+      expect(result.counts).toMatchObject({ components: 0, filesIngested: 1 })
+    })
+  })
+
+  it.each(passes)(
+    "verify does not pass on an empty $name snapshot an older engine wrote",
+    async ({ name, file, surface }) => {
+      await withFigmaProject(async project => {
+        writeFileSync(
+          project.paths[file],
+          JSON.stringify({ [name]: [], provenance: { files: 0 } }),
+        )
+        expect(await verifyUnchecked(surface)).toContain(
+          "was written from no raw file",
+        )
+      })
+    },
+  )
 })

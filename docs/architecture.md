@@ -56,8 +56,8 @@ The work happens in five layers inside `src/`, and they only ever flow one way:
   `src/sources/css-tokenizer.mjs`, so a brace, a `var(` or a `--name` inside a
   comment, a string or a `url()` is never mistaken for CSS.
   `src/sources/rendered/` reads styles from a page instead: `probe.mjs` runs
-  inside it and finds which custom properties move each style, `browser.mjs`
-  opens it, and `snapshot.mjs` holds the saved shape
+  inside it and finds which custom properties move each style, `controls.mjs`
+  holds an element checked or disabled there meanwhile, `browser.mjs` opens it, and `snapshot.mjs` holds the saved shape
   ([ADR-007](adr/ADR-007-rendered-styles.md)).
 - `src/providers/` — the design side, by the same trick. A design tool is a
   **provider**: a module behind a five-member interface that censuses that
@@ -110,7 +110,9 @@ The rest of the top level supports that core:
   guards CI runs over the published package, `action.yml` and the schemas (the
   first two install the packed tarball through `pack-install.sh`), and
   `check-ruleset.mjs`, run by hand, which compares the required-check record
-  against the live branch rulesets ([`docs/ci.md`](ci.md)).
+  against the live branch rulesets ([`docs/ci.md`](ci.md)); and
+  `scripts/public-systems/`, run by hand, which measures how much of five real
+  design systems the engine reads ([`docs/testing.md`](testing.md)).
 - `skills/` — the tool's own Claude Code instructions, versioned with the engine
   and shipped in the package so a consuming agent reads the behaviour the
   installed version actually has.

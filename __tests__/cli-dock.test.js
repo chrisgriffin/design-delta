@@ -22,6 +22,8 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import base from "@chrisgriffin/config/eslint"
+import { ESLint } from "eslint"
 import yaml from "js-yaml"
 
 import {
@@ -244,6 +246,27 @@ describe("generated template validity", () => {
     expect(check.status).toBe(0)
   })
 
+  // A consumer may lint its whole tree with the shared base, generated hook
+  // included, and cannot edit that file: every form of it lints clean.
+  it.each([
+    [undefined],
+    ["agent-config"],
+    ["/abs/agent-config"],
+    ["../outside"],
+  ])(
+    "the hook written into %s lints clean on the shared ESLint base",
+    async dir => {
+      const eslint = new ESLint({
+        overrideConfigFile: true,
+        overrideConfig: base,
+      })
+      const [result] = await eslint.lintText(renderHookTemplate(dir), {
+        filePath: "design-delta-verify.mjs",
+      })
+      expect(result.messages).toEqual([])
+    },
+  )
+
   it("the hook shells out to the design-delta CLI itself, not a project-specific path", () => {
     const hook = renderHookTemplate()
     expect(hook).toContain('"design-delta", "verify", "--json"')
@@ -251,7 +274,7 @@ describe("generated template validity", () => {
 
   it("the hook's wiring comment points at the dir the hook was written into", () => {
     expect(renderHookTemplate()).toContain(
-      '"command": "node .claude/hooks/design-delta-verify.mjs"',
+      '"command": "node \\"$CLAUDE_PROJECT_DIR\\"/.claude/hooks/design-delta-verify.mjs"',
     )
 
     runDock(["--dir", "agent-config"], ctx())
@@ -260,7 +283,7 @@ describe("generated template validity", () => {
       "utf8",
     )
     expect(hook).toContain(
-      '"command": "node agent-config/hooks/design-delta-verify.mjs"',
+      '"command": "node \\"$CLAUDE_PROJECT_DIR\\"/agent-config/hooks/design-delta-verify.mjs"',
     )
     expect(hook).not.toContain(".claude/hooks/design-delta-verify.mjs")
   })

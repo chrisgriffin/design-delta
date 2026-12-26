@@ -33,7 +33,7 @@ import { fileURLToPath } from "node:url"
 
 import Ajv from "ajv/dist/2020.js"
 
-import { subjectKey } from "./exemptions.mjs"
+import { hasExpired, subjectKey } from "./exemptions.mjs"
 import { PILES, pileOf } from "./piles.mjs"
 import {
   ACTION_ANSWERS,
@@ -240,6 +240,8 @@ function exemptionSubject(entry) {
  * @param {object[]} input.decisions from `buildDecisions`
  * @param {{answers: object[]}} input.answers what the page saved
  * @param {{entries: object[]}} [input.done] entries to drop as done
+ * @param {string} [input.today] `YYYY-MM-DD`: an exemption that ended before
+ *   it covers nothing, so a new one for the same finding replaces it
  * @returns {{config: object, decisionsFile: object, written: object[]}}
  * @throws {Error} with `errors: string[]` when any answer is invalid
  */
@@ -249,6 +251,7 @@ export function applyAnswers({
   decisions,
   answers,
   done = [],
+  today,
 }) {
   const errors = validateAnswers(answers)
   if (errors.length > 0) throw answersError(errors)
@@ -306,7 +309,8 @@ export function applyAnswers({
       // One entry per entity and subject (issue #137): an accepted prop
       // mismatch covers that prop, so the next prop to drift is reported.
       // An entry already there that covers it (the same subject, or the
-      // whole entity) is not written again.
+      // whole entity) is not written again. One that has ended covers
+      // nothing: the new entry takes its place.
       const targets = new Map()
       for (const item of items) {
         const subject = subjectKey(item.subject)
@@ -317,22 +321,23 @@ export function applyAnswers({
       }
       for (const { entity, subject } of targets.values()) {
         const key = subjectKey(subject)
-        if (
-          list.some(
-            entry =>
-              exemptionEntity(entry) === entity &&
-              (exemptionSubject(entry) === "" ||
-                exemptionSubject(entry) === key),
-          )
+        const covering = list.filter(
+          entry =>
+            exemptionEntity(entry) === entity &&
+            (exemptionSubject(entry) === "" || exemptionSubject(entry) === key),
         )
-          continue
-        list.push({
+        if (covering.some(entry => !hasExpired(entry, today))) continue
+        const ended = list.findIndex(
+          entry => covering.includes(entry) && exemptionSubject(entry) === key,
+        )
+        const at = ended < 0 ? list.length : ended
+        list[at] = {
           entity,
           ...(subject ? { subject } : {}),
           decision: EXEMPTION_ANSWERS[answer.answer],
           ...(answer.reason?.trim() ? { reason: answer.reason.trim() } : {}),
           ...(answer.issue?.trim() ? { issue: answer.issue.trim() } : {}),
-        })
+        }
       }
       written.push({
         id: decision.id,
