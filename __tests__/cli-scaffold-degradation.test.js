@@ -179,7 +179,7 @@ describe("design-delta scaffold — props that cannot be read, with no stated re
       })
       expect(code).toBe(0)
       expect(stderr).toBe(
-        `design-delta scaffold: skipping "${SYNTHETIC_PATHS.componentsDir}/weird/weird.tsx" — its props could not be read (extraction failed)\n`,
+        `design-delta scaffold: skipping "Weird" in "${SYNTHETIC_PATHS.componentsDir}/weird/weird.tsx" — its props could not be read (extraction failed)\n`,
       )
       expect(stdout).toMatch(/wrote .*button\.spec\.json/)
       expect(existsSync(contractPath(project, "button"))).toBe(true)

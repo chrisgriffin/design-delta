@@ -203,6 +203,7 @@ describe("design-delta audit — components surface, end to end", () => {
       expect(payload.counts).toEqual({
         contracts: 2,
         components: 2,
+        exportedComponents: 2,
         findings: 1,
         // Always present, never conditional — see `counts.exempted` in audit.mjs.
         exempted: 0,
@@ -428,6 +429,7 @@ describe("design-delta audit — no scope flag runs every surface", () => {
       expect(payload.counts).toEqual({
         contracts: 2,
         components: 2,
+        exportedComponents: 2,
         tokens: 3,
         cssVars: 2,
         styleFiles: 2,

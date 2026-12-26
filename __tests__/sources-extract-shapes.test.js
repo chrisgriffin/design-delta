@@ -410,7 +410,7 @@ describe("issue #131 — a component is chosen and named only by what the module
       why: "a local name exported under another name is not the title",
       file: "local-renamed.tsx",
       title: "Select",
-      miss: /\(it exports Root, Item\)$/,
+      miss: /\(it exports LocalRenamedRoot, LocalRenamedItem\)$/,
     },
     {
       why: "the renamed export is found by its exported name",
@@ -422,10 +422,10 @@ describe("issue #131 — a component is chosen and named only by what the module
       props: { label: { type: "string", required: true } },
     },
     {
-      why: "with no title, the first export is reported by its exported name",
+      why: "with no title, the first export of a namespace file is named for the file too",
       file: "local-renamed.tsx",
       title: undefined,
-      name: "Root",
+      name: "LocalRenamedRoot",
       namedExport: true,
       tag: "select",
       props: { label: { type: "string", required: true } },

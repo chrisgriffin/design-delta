@@ -137,7 +137,7 @@
         },
         "nonComponentFileSuffixes": {
           "$ref": "#/$defs/stringArray",
-          "description": "File suffixes inside a component dir that are not the component itself (e.g. \".stories.tsx\", \".test.tsx\")."
+          "description": "File suffixes inside a component dir that are not the component itself. A list here replaces the default: `.stories.tsx`, `.story.tsx`, `.test.tsx`, `.spec.tsx`."
         },
         "iconFilePrefix": {
           "$ref": "#/$defs/stringValue",
