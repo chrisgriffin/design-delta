@@ -822,7 +822,8 @@ without asking (CI scaffolding, not a way to skip the decisions silently); an
 existing `design.provider` is kept as-is rather than being overwritten.
 Re-running against an existing config reads it first and merges in only the
 fields above — everything else a prior run or hand-edit added (e.g. `lint`,
-`rules`, `report`) survives untouched. An existing config `init` cannot parse
+`rules`, `report`) survives untouched, and a config with nothing to add keeps
+its bytes. An existing config `init` cannot parse
 (a trailing comma, a comment) is never replaced: `init` names it, leaves it
 byte for byte, and exits 1. With no terminal (stdin or stdout not a TTY),
 `init` without `--yes` exits 1 having written nothing.
@@ -1070,8 +1071,9 @@ design-delta impact <entity> [--json]
 ```
 
 A read-only query — never writes anything — answering "what references this,
-before I change it": every file that imports/uses a component, or every place
-a token is referenced. Both branches reuse an existing census rather than
+before I change it": every file that imports/uses a component (relatively,
+through a `tsconfig.json` or `jsconfig.json` path alias, or as the `.js` the
+build emits), or every place a token is referenced. Both branches reuse an existing census rather than
 recomputing "what references this" a second way: the component branch is
 `sources/code.mjs`'s `censusComponentUsage`; the token branch is
 the token census plus the same candidate-custom-property-name hypothesis

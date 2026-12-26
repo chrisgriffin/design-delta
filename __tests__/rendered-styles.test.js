@@ -787,6 +787,18 @@ describe("judging what a page showed", () => {
     expect(findings).toEqual([])
   })
 
+  it("shows a pill's radius as a stylesheet writes it (issue #243)", () => {
+    const radius = ["top-left", "top-right"].map(corner =>
+      style(`border-${corner}-radius`, "3.35544e+07px"),
+    )
+    expect(judge(undefined, { root: radius })).toEqual([
+      [
+        'undeclared-value: "root" shows a hardcoded calc(infinity * 1px) for "borderRadius", which the contract does not declare',
+      ],
+      0,
+    ])
+  })
+
   it("reports an undeclared value only when it is a decision", () => {
     const quiet = [
       ["width", "100%"],
