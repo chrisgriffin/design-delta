@@ -617,7 +617,7 @@ function typedVariableValue(raw, resolvedType) {
   // plain `<n>s` duration and never learns the word TIMING.
   if (resolvedType === "TIMING" && typeof raw === "number")
     return finite4(raw) === undefined ? undefined : `${finite4(raw)}s`
-  if (resolvedType === "EASING") return cubicBezierOf(raw)
+  if (resolvedType === "EASING") return easingOf(raw).value
   if (typeof raw === "number") return finite4(raw)
   // `null` is no value: the schema's mode map has no spelling for it.
   return raw === null ? undefined : raw
@@ -625,26 +625,20 @@ function typedVariableValue(raw, resolvedType) {
 
 // The tool's EASING type (issue #278): a `CUSTOM_CUBIC_BEZIER` is rendered as
 // the `cubic-bezier(…)` a code `cubicBezier` token renders as, so the engine
-// never learns the word EASING. Any other easing has no such spelling:
-// `undefined`, and `otherEasingReason` names its type.
-function cubicBezierOf(raw) {
-  if (!isRecord(raw) || raw.type !== "CUSTOM_CUBIC_BEZIER") return undefined
+// never learns the word EASING. Any other easing has no such spelling, and
+// `reason` says why, in a skip's words.
+function easingOf(raw) {
+  const type =
+    isRecord(raw) && typeof raw.type === "string" ? raw.type : "of no type"
+  if (type !== "CUSTOM_CUBIC_BEZIER")
+    return { reason: `${type}, not a cubic bezier` }
   const curve = raw.easingFunctionCubicBezier
   const points = isRecord(curve)
     ? [curve.x1, curve.y1, curve.x2, curve.y2].map(finite4)
     : []
   return points.length === 4 && points.every(n => n !== undefined)
-    ? `cubic-bezier(${points.join(", ")})`
-    : undefined
-}
-
-// Why an easing `cubicBezierOf` refused has no value, in a skip's words.
-function otherEasingReason(raw) {
-  const type =
-    isRecord(raw) && typeof raw.type === "string" ? raw.type : "of no type"
-  return type === "CUSTOM_CUBIC_BEZIER"
-    ? `${type} without four finite points`
-    : `${type}, not a cubic bezier`
+    ? { value: `cubic-bezier(${points.join(", ")})` }
+    : { reason: `${type} without four finite points` }
 }
 
 // The one string every reader can still compare (`value` is required and a
@@ -797,6 +791,7 @@ function censusVariables(payload, index) {
     const modeNames = modeNamesOf(collection)
     const values = {}
     let aliasOf
+    let namedSkip = false
     for (const [modeId, raw] of Object.entries(valuesByModeOf(variable))) {
       const modeName = modeNames.get(modeId) || modeId
       // A color-plus-opacity pair (issue #517) is resolved here, through the
@@ -816,16 +811,18 @@ function censusVariables(payload, index) {
           aliasOf = nameLookup(pair.color.id) || aliasOf || pair.color.id
         continue
       }
-      const typed = typedVariableValue(raw, variable.resolvedType)
       if (variable.resolvedType === "EASING") {
         const target = resolveHalf(raw, valueLookup, modeName)
-        if (target !== null && cubicBezierOf(target) === undefined) {
+        const { reason } = target === null ? {} : easingOf(target)
+        if (reason) {
           const list = otherEasings.get(variable.name) ?? []
-          list.push(`in mode "${modeName}" is ${otherEasingReason(target)}`)
+          list.push(`in mode "${modeName}" is ${reason}`)
           otherEasings.set(variable.name, list)
+          namedSkip = true
           continue
         }
       }
+      const typed = typedVariableValue(raw, variable.resolvedType)
       if (typed && typeof typed === "object" && typed.alias) {
         aliasOf = nameLookup(typed.alias) || typed.alias
         // Resolved here, in this mode, from the gathered files (#255). The
@@ -853,7 +850,7 @@ function censusVariables(payload, index) {
       modeNames.get(collection?.defaultModeId) || Object.keys(values)[0]
     const value = renderVariableValue(values[defaultMode])
     if (value === null) {
-      if (!otherEasings.has(variable.name)) skipped++
+      if (!namedSkip) skipped++
       continue
     }
     const token = {

@@ -9,6 +9,8 @@
  * spike used the same tool) — not guessed at.
  */
 
+import { writeFileSync } from "node:fs"
+
 import {
   censusComponentsFromRaw,
   censusTokensFromRaw,
@@ -22,7 +24,6 @@ import {
   validateDesignTokens,
 } from "../src/providers/figma/normalize.mjs"
 import { hashJson } from "../src/core/state.mjs"
-import { writeFileSync } from "node:fs"
 import { runMain, withSyntheticProject } from "./helpers/cli-capture.mjs"
 
 describe("normalizeNodeId", () => {
@@ -1275,6 +1276,49 @@ describe("censusTokensFromRaw — a native easing variable (#278)", () => {
         ),
       },
     ])
+  })
+
+  it("a native easing variable with no four finite points, or no type, is named for what it lacks", () => {
+    const { tokens, skipped, unresolved } = census([
+      easing("VariableID:1:1", "easing/no-curve", {
+        "1:0": { type: "CUSTOM_CUBIC_BEZIER" },
+      }),
+      easing("VariableID:1:2", "easing/bad-point", {
+        "1:0": bezier(0.4, Number.NaN, 0.2, 1),
+      }),
+      easing("VariableID:1:3", "easing/untyped", { "1:0": 0.5 }),
+    ])
+    expect(tokens).toEqual([])
+    expect(skipped).toBe(0)
+    expect(unresolved.map(({ name, reason }) => [name, reason])).toEqual([
+      [
+        "easing/bad-point",
+        expect.stringContaining(
+          '"Value" is CUSTOM_CUBIC_BEZIER without four finite points',
+        ),
+      ],
+      [
+        "easing/no-curve",
+        expect.stringContaining(
+          '"Value" is CUSTOM_CUBIC_BEZIER without four finite points',
+        ),
+      ],
+      [
+        "easing/untyped",
+        expect.stringContaining('"Value" is of no type, not a cubic bezier'),
+      ],
+    ])
+  })
+
+  it("a native easing variable aliasing one no gathered file carries is counted, not named — its type is unknown", () => {
+    const { tokens, skipped, unresolved } = census([
+      easing("VariableID:1:1", "easing/library", {
+        "1:0": { type: "VARIABLE_ALIAS", id: "VariableID:lib/9:9" },
+      }),
+    ])
+    expect(tokens).toEqual([])
+    expect(skipped).toBe(1)
+    expect(unresolved).toBeUndefined()
   })
 
   // The issue's case, from the code's `tokens.json` through the report.
