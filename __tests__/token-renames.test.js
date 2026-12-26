@@ -3,10 +3,11 @@
  * token it is now, from what the last `snapshot` recorded. Nothing is edited.
  */
 
-import { readFileSync } from "node:fs"
+import { readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 
 import { findRenames, recordTokens } from "../src/core/token-renames.mjs"
+import { runTokensCheck } from "../src/modules/tokens.mjs"
 import { runMain } from "./helpers/cli-capture.mjs"
 import {
   makeTempRoot,
@@ -86,6 +87,100 @@ describe("a token that left, beside one that came in with its value", () => {
   })
 })
 
+describe("a token the census excluded this run", () => {
+  it("is neither gone nor an arrival, and keeps what was recorded", () => {
+    const first = recordTokens({}, [
+      token("color.focus", "blue"),
+      token("color.ring", "blue"),
+    ])
+    const second = recordTokens(first, [token("color.ring", "blue")], {
+      excluded: ["color.focus"],
+    })
+    expect(second.tokens).toEqual(first.tokens)
+    expect(second.renamedTokens).toEqual({})
+    // Its alias fixed and color.ring deleted: color.focus never left, so it
+    // is no successor.
+    expect(
+      Object.fromEntries(findRenames(second, [token("color.focus", "blue")])),
+    ).toEqual({ "color.ring": [] })
+    expect(
+      findRenames(first, [token("color.ring", "blue")], ["color.focus"]),
+    ).toEqual(new Map())
+  })
+})
+
+describe("the note on a var nothing declares", () => {
+  const unresolved = (names, renames, tokens = [], parts) =>
+    runTokensCheck(
+      { tokens },
+      {
+        vars: names.map(name => ({
+          name,
+          declarations: [],
+          usages: [{ fallback: null }],
+        })),
+      },
+      {},
+      undefined,
+      {},
+      new Map(Object.entries(renames)),
+      parts,
+    )
+      .filter(({ ruleId }) => ruleId === "tokens/var-unresolved")
+      .map(({ message, data }) => ({ message, ...data }))
+
+  it("answers for every mode of one gone token, and names every new one", () => {
+    const [found] = unresolved(
+      ["--system-color-brand"],
+      {
+        "system/dark.color.brand": [],
+        "system/light.color.brand": ["system/light.color.accent"],
+      },
+      [token("system/light.color.accent", "blue")],
+    )
+    expect(found).toMatchObject({
+      formerTokens: ["system/dark.color.brand", "system/light.color.brand"],
+      renamedTo: ["system/light.color.accent"],
+      useInstead: ["--system-color-accent"],
+    })
+    expect(found.message).toMatch(
+      /the tokens "system\/dark\.color\.brand" and "system\/light\.color\.brand" it named are gone since the last `design-delta snapshot`, and "system\/light\.color\.accent" came in with their value: use "--system-color-accent"$/,
+    )
+
+    const [several] = unresolved(
+      ["--set-old"],
+      {
+        "set/dark.old": ["set/dark.a", "set/dark.b"],
+        "set/light.old": ["set/light.a"],
+      },
+      ["set/dark.a", "set/light.a", "set/dark.b"].map(id => token(id, "x")),
+    )
+    expect(several.useInstead).toEqual(["--set-a", "--set-b"])
+    expect(several.message).toMatch(
+      /"set\/dark\.a", "set\/dark\.b" and "set\/light\.a" came in with their value: use "--set-a" or "--set-b"$/,
+    )
+  })
+
+  it("names a part of a gone composite as gone, and only a part it had", () => {
+    const found = unresolved(
+      ["--body", "--body-font-size", "--body-gap"],
+      { body: [] },
+      [],
+      { body: ["font-family", "font-size"] },
+    )
+    expect(
+      found.map(({ var: name, formerTokens }) => [name, formerTokens]),
+    ).toEqual([
+      ["--body", ["body"]],
+      ["--body-font-size", ["body"]],
+      ["--body-gap", undefined],
+    ])
+    expect(found[1].message).toMatch(
+      /the token "body" it named is gone since the last `design-delta snapshot`, and no new token has its value$/,
+    )
+  })
+})
+
 describe("the commands", () => {
   let root
   afterEach(() => removeTempRoot(root))
@@ -133,7 +228,7 @@ describe("the commands", () => {
     })
     const expected = {
       var: "--color-brand",
-      formerToken: "color.brand",
+      formerTokens: ["color.brand"],
       renamedTo: ["color.accent"],
       useInstead: ["--color-accent"],
       message:
@@ -148,7 +243,7 @@ describe("the commands", () => {
       }),
       {
         var: "--color-gone",
-        formerToken: "color.gone",
+        formerTokens: ["color.gone"],
         message: expect.stringMatching(
           /the fallback always renders — the token "color\.gone" it named is gone since the last `design-delta snapshot`, and no new token has its value$/,
         ),
@@ -175,14 +270,45 @@ describe("the commands", () => {
     const [either, part, unknown] = await unresolved()
     expect(either.useInstead).toEqual(["--a-z", "--y-b"])
     expect(either.message).toMatch(
-      /2 tokens came in with its value: use "--a-z" or "--y-b"$/,
+      /"a\.z" and "y\.b" came in with its value: use "--a-z" or "--y-b"$/,
     )
     expect(part.useInstead).toEqual(["--text-font-size"])
-    expect(unknown.formerToken).toBeUndefined()
+    expect(unknown.formerTokens).toBeUndefined()
   })
 
   it("records none for a project with no tokens file", async () => {
     root = makeTempRoot("dd-renames-", { "design-delta.json": {} })
+    const { stdout, stderr } = await run("snapshot")
+    expect(stdout).toBe(`wrote ${STATE} (0 entities, 0 skipped, 0 token(s))\n`)
+    expect(stderr).toBe("")
+    expect(state().tokens).toBeUndefined()
+  })
+
+  it("records a composite's parts, and names one as gone with no successor", async () => {
+    project({ body: type("14px") }, ".a { font-size: var(--body-font-size) }")
+    await run("snapshot")
+    expect(state().tokenParts).toEqual({
+      body: [
+        "font-family",
+        "font-size",
+        "font-weight",
+        "letter-spacing",
+        "line-height",
+      ],
+    })
+    writeJsonUnder(root, "tokens.json", { other: color("#0000ff") })
+    const [part] = await unresolved()
+    expect(part).toMatchObject({
+      var: "--body-font-size",
+      formerTokens: ["body"],
+    })
+  })
+
+  it("records none once the tokens file is gone", async () => {
+    project({ color: { brand: color("#0000ff") } }, "")
+    await run("snapshot")
+    expect(Object.keys(state().tokens)).toEqual(["color.brand"])
+    rmSync(join(root, "tokens.json"))
     const { stdout, stderr } = await run("snapshot")
     expect(stdout).toBe(`wrote ${STATE} (0 entities, 0 skipped, 0 token(s))\n`)
     expect(stderr).toBe("")

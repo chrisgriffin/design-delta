@@ -26,6 +26,7 @@ file they compare against; nothing here ever calls the writer.
 {
   entities: { "<kind>:<id>": EntityState, ... },
   tokens?: { "<token id>": string, ... },  // a hash of each token's type and value
+  tokenParts?: { "<token id>": string[], ... },  // a composite's sub-property names
   renamedTokens?: { "<gone id>": string[], ... },  // the current token(s) with its value
   lastRun: string,             // ISO 8601 timestamp of this snapshot
   lastRunByScope?: {
@@ -71,6 +72,10 @@ ones, and `snapshot` writes each pair it finds to `renamedTokens`, following a
 second rename to the token that is there now. Two arrivals with one value are
 told apart by how much of the old id they keep, and both are named when that
 does not settle it. A token whose value changed with its name is not paired.
+`tokenParts` keeps each composite's sub-property names, so a part of one that
+left with no successor (`--body-font-size`) is still named as gone. A token the
+census excluded this run (an unresolvable alias) is still there: it keeps its
+recorded hash and parts, and is never read as gone or as an arrival.
 
 ## Hashing
 

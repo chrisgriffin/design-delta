@@ -215,7 +215,7 @@ import { createRegistry, resolveRuleConfig } from "../core/rules.mjs"
 import { resolveConfig, resolveTokenMapping } from "../core/config.mjs"
 import { componentTierIndex, tierIndexOf } from "../core/tiers.mjs"
 import { matchesEntity } from "../core/exemptions.mjs"
-import { formatList } from "../core/text.mjs"
+import { compareStrings, formatList } from "../core/text.mjs"
 import { foldDesignName } from "./token-folding.mjs"
 import { parseColor } from "@terrazzo/token-tools"
 import { transformCSSValue } from "@terrazzo/token-tools/css"
@@ -517,7 +517,17 @@ const COMPOSITE_TYPES = new Set([
 export function candidateVarNames(token, cssVarPrefix) {
   const parent = candidateVarName(token?.id, cssVarPrefix)
   if (parent === null) return []
+  return [parent, ...tokenPartNames(token).map(part => `${parent}-${part}`)]
+}
 
+/**
+ * The kebab-case sub-property names of a DTCG composite (`font-size`), the
+ * suffixes `candidateVarNames` puts after its name; none for any other token.
+ *
+ * @param {{$type?: string, value?: unknown}} token a census entry
+ * @returns {string[]}
+ */
+export function tokenPartNames(token) {
   const { $type, value } = token || {}
   // An ARRAY value (a multi-layer shadow, a gradient's stops) has no
   // sub-property NAMES to derive — the hypothesis simply does not apply, and
@@ -527,15 +537,10 @@ export function candidateVarNames(token, cssVarPrefix) {
     value !== null &&
     typeof value === "object" &&
     !Array.isArray(value)
-  if (!expandable) return [parent]
-
-  return [
-    parent,
-    ...Object.keys(value).map(
-      field =>
-        `${parent}-${field.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase()}`,
-    ),
-  ]
+  if (!expandable) return []
+  return Object.keys(value).map(field =>
+    field.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase(),
+  )
 }
 
 /**
@@ -546,52 +551,51 @@ export function candidateVarNames(token, cssVarPrefix) {
  * @param {Map<string, string[]>} renames
  * @param {object[]} tokens the current census's
  * @param {string} cssVarPrefix
+ * @param {Record<string, string[]>} recordedParts `state.json`'s `tokenParts`
  * @returns {(name: string) => {note: string, data: object}} an empty note and
  *   no data for a property no recorded token accounts for
  */
-function formerTokenLookup(renames, tokens, cssVarPrefix) {
+function formerTokenLookup(renames, tokens, cssVarPrefix, recordedParts) {
   const byId = new Map(tokens.map(token => [token.id, token]))
-  // Longest name first: `--type-body-size` is a part of `type.body` only when
-  // no gone token has the whole name.
-  const gone = [...renames.keys()]
-    .map(id => ({ id, parent: candidateVarName(id, cssVarPrefix) }))
-    .filter(({ parent }) => parent !== null)
+  const quoted = ids => ids.map(id => `"${id}"`)
+  // The modes of one token share a property, so every gone id behind one
+  // property is one answer. Longest name first: `--type-body-size` is a part
+  // of `type.body` only when no gone token has the whole name.
+  const gone = [
+    ...Map.groupBy(
+      [...renames.keys()].filter(
+        id => candidateVarName(id, cssVarPrefix) !== null,
+      ),
+      id => candidateVarName(id, cssVarPrefix),
+    ),
+  ]
+    .map(([parent, ids]) => ({ parent, ids: ids.sort(compareStrings) }))
     .sort((a, b) => b.parent.length - a.parent.length)
 
   return name => {
-    for (const { id, parent } of gone) {
+    for (const { ids, parent } of gone) {
       if (name !== parent && !name.startsWith(`${parent}-`)) continue
       const part = name.slice(parent.length)
-      // A part of a composite (`-font-size`) counts only when the new token
-      // has the same one.
-      const now = renames.get(id).filter(to => {
-        const names = candidateVarNames(byId.get(to), cssVarPrefix)
-        return names.length > 0 && names.includes(`${names[0]}${part}`)
-      })
-      if (now.length === 0 && part !== "") continue
-      // The modes of one token share a property, so they are one answer.
+      // A part of a composite (`-font-size`) counts when a new token with
+      // its value has the same one, or `snapshot` recorded the token had it.
+      const hasPart = parts => part === "" || parts.includes(part.slice(1))
+      const now = [...new Set(ids.flatMap(id => renames.get(id)))]
+        .filter(to => byId.has(to) && hasPart(tokenPartNames(byId.get(to))))
+        .sort(compareStrings)
+      if (now.length === 0 && !ids.some(id => hasPart(recordedParts[id] ?? [])))
+        continue
       const vars = [
         ...new Set(now.map(to => candidateVarName(to, cssVarPrefix) + part)),
       ]
-      const left = ` — the token "${id}" it named is gone since the last \`design-delta snapshot\``
+      const left = ` — the ${ids.length === 1 ? "token" : "tokens"} ${formatList(quoted(ids))} it named ${ids.length === 1 ? "is" : "are"} gone since the last \`design-delta snapshot\``
       if (vars.length === 0)
         return {
-          note: `${left}, and no new token has its value`,
-          data: { formerToken: id },
+          note: `${left}, and no new token has ${ids.length === 1 ? "its" : "their"} value`,
+          data: { formerTokens: ids },
         }
       return {
-        note:
-          vars.length === 1
-            ? `${left}, and "${now[0]}" came in with its value: use "${vars[0]}"`
-            : `${left}, and ${vars.length} tokens came in with its value: use ${formatList(
-                vars.map(value => `"${value}"`),
-                "or",
-              )}`,
-        data: {
-          formerToken: id,
-          renamedTo: now,
-          useInstead: vars,
-        },
+        note: `${left}, and ${formatList(quoted(now))} came in with ${ids.length === 1 ? "its" : "their"} value: use ${formatList(quoted(vars), "or")}`,
+        data: { formerTokens: ids, renamedTo: now, useInstead: vars },
       }
     }
     return { note: "", data: {} }
@@ -1374,6 +1378,8 @@ function fontFamilies(value) {
  * @param {Map<string, string[]>} [renames] `core/token-renames.mjs`'s
  *   `findRenames` result: each token gone since the last `snapshot`, with
  *   what it may be now
+ * @param {Record<string, string[]>} [recordedParts] `state.json`'s
+ *   `tokenParts`: the sub-property names each recorded composite had
  * @returns {object[]} findings, in `core/findings.mjs`'s deterministic order
  */
 export function runTokensCheck(
@@ -1383,6 +1389,7 @@ export function runTokensCheck(
   designTokenCensus,
   report = {},
   renames = new Map(),
+  recordedParts = {},
 ) {
   const {
     rules: rulesConfig,
@@ -1742,7 +1749,12 @@ export function runTokensCheck(
   // ---------------------------------------------------------------------
   // Var-centric rules: token-untracked, var-unresolved, var-fallback-only.
   // ---------------------------------------------------------------------
-  const formerToken = formerTokenLookup(renames, tokens, cssVarPrefix)
+  const formerToken = formerTokenLookup(
+    renames,
+    tokens,
+    cssVarPrefix,
+    recordedParts,
+  )
   for (const varEntry of vars) {
     if (tokenIdsByCandidate.has(varEntry.name)) continue // some token accounts for it
 

@@ -28,6 +28,17 @@
         "type": "string"
       }
     },
+    "tokenParts": {
+      "type": "object",
+      "description": "Each composite token's sub-property names, kebab-case (`font-size`): how `audit` tells a part of a gone token, `--body-font-size`, from a property that never was one. Absent when no token has parts.",
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "string"
+        }
+      }
+    },
     "renamedTokens": {
       "type": "object",
       "description": "Each token an earlier run recorded that is gone, with the current token that has its value: more than one when the ids do not settle which.",

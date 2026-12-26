@@ -34,14 +34,17 @@ function sharedSegments(a, b) {
  * @param {{tokens?: Record<string, string>, renamedTokens?: Record<string, string[]>}} recorded
  *   `state.json`, as `recordTokens` wrote it
  * @param {object[]} tokens the current census's tokens
+ * @param {string[]} [excluded] the census's `excluded` ids: still there, only
+ *   unreadable this run, so never gone and never an arrival
  * @returns {Map<string, string[]>} gone id → current ids with its value; an
  *   empty list for one with no successor
  */
 export function findRenames(
   { tokens: known = {}, renamedTokens = {} },
   tokens,
+  excluded = [],
 ) {
-  const current = new Set(tokens.map(({ id }) => id))
+  const current = new Set([...tokens.map(({ id }) => id), ...excluded])
   const arrivals = Map.groupBy(
     tokens.filter(({ id }) => !Object.hasOwn(known, id)),
     tokenHash,
@@ -77,19 +80,51 @@ export function findRenames(
 
 /**
  * What `snapshot` keeps about the tokens: every current id with its value's
- * hash, and each rename seen so far that still leads somewhere.
+ * hash, the parts of each one that has parts, and each rename seen so far
+ * that still leads somewhere. An excluded id keeps what the last run knew.
  *
  * @param {object} recorded the last `state.json`, or `{}`
  * @param {object[]} tokens the current census's tokens
- * @returns {{tokens: Record<string, string>, renamedTokens: Record<string, string[]>}}
+ * @param {{excluded?: string[], partsOf?: (token: object) => string[]}} [options]
+ *   `excluded`, the census's; `partsOf`, a token's sub-property names
+ * @returns {{tokens: Record<string, string>, tokenParts?: Record<string, string[]>, renamedTokens: Record<string, string[]>}}
  */
-export function recordTokens(recorded, tokens) {
+export function recordTokens(
+  recorded,
+  tokens,
+  { excluded = [], partsOf = () => [] } = {},
+) {
   const sorted = entries =>
     Object.fromEntries(entries.sort(([a], [b]) => compareStrings(a, b)))
+  const kept = (field, fresh) => [
+    ...fresh,
+    ...excluded.flatMap(id =>
+      Object.hasOwn(recorded[field] ?? {}, id)
+        ? [[id, recorded[field][id]]]
+        : [],
+    ),
+  ]
+  const tokenParts = sorted(
+    kept(
+      "tokenParts",
+      tokens.flatMap(token => {
+        const parts = partsOf(token)
+        return parts.length > 0 ? [[token.id, parts]] : []
+      }),
+    ),
+  )
   return {
-    tokens: sorted(tokens.map(token => [token.id, tokenHash(token)])),
+    tokens: sorted(
+      kept(
+        "tokens",
+        tokens.map(token => [token.id, tokenHash(token)]),
+      ),
+    ),
+    ...(Object.keys(tokenParts).length > 0 ? { tokenParts } : {}),
     renamedTokens: sorted(
-      [...findRenames(recorded, tokens)].filter(([, to]) => to.length > 0),
+      [...findRenames(recorded, tokens, excluded)].filter(
+        ([, to]) => to.length > 0,
+      ),
     ),
   }
 }

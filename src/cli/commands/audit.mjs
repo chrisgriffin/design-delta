@@ -902,7 +902,12 @@ export async function runAudit(cmdArgv, ctx) {
           tokensConfig,
           designTokenCensus,
           tokensReport,
-          findRenames(stateResult.state ?? {}, tokenCensus.tokens),
+          findRenames(
+            stateResult.state ?? {},
+            tokenCensus.tokens,
+            tokenCensus.excluded,
+          ),
+          stateResult.state?.tokenParts,
         )
       : []
 

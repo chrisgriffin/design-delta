@@ -25,6 +25,7 @@ import { resolvePaths, resolveRunConfig } from "../../core/config.mjs"
 import { hashJson, readState } from "../../core/state.mjs"
 import { recordTokens } from "../../core/token-renames.mjs"
 import { loadProvider } from "../../providers/index.mjs"
+import { tokenPartNames } from "../../modules/tokens.mjs"
 import { loadContracts, stripCommentKeys } from "../../spec/contracts.mjs"
 import { censusTokens } from "../../sources/code.mjs"
 import { resolveFramework } from "../../sources/frameworks.mjs"
@@ -210,13 +211,23 @@ export async function runSnapshot(cmdArgv, ctx) {
   const [tokenProblem] = census.ok ? [] : census.diagnostics
   // A project with no tokens file has none to record. One that cannot be read
   // keeps what the last run knew, or its next rename would look like a typo.
-  if (tokenProblem && tokenProblem.code !== "missing-tokens-file")
+  const noTokensFile = tokenProblem?.code === "missing-tokens-file"
+  if (tokenProblem && !noTokensFile)
     io.stderr.write(
       `design-delta snapshot: tokens not recorded — ${tokenProblem.message}\n`,
     )
   const recorded = census.ok
-    ? recordTokens(prior, census.tokens)
-    : { tokens: prior.tokens, renamedTokens: prior.renamedTokens }
+    ? recordTokens(prior, census.tokens, {
+        excluded: census.excluded,
+        partsOf: tokenPartNames,
+      })
+    : noTokensFile
+      ? {}
+      : {
+          tokens: prior.tokens,
+          tokenParts: prior.tokenParts,
+          renamedTokens: prior.renamedTokens,
+        }
 
   const state = {
     $schema: "https://chrisgriffin.io/schemas/design-delta/state.schema.json",
