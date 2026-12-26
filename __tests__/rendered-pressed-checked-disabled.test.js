@@ -506,6 +506,11 @@ describe("holding an element in a state", () => {
     ])
     expect(chosen).toBe(null)
     expect(box.checked).toBe(false)
+
+    // A pass the page could not read is the answer.
+    const lost = { error: "gone" }
+    expect(on({ small, large }, "checked", () => lost)).toBe(lost)
+    expect(on({ plain: new Fake("DIV") }, "checked", () => lost)).toBe(lost)
   })
 
   it("puts it back when reading fails", () => {
