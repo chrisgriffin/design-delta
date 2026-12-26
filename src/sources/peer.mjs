@@ -3,7 +3,7 @@
  */
 
 import { existsSync } from "node:fs"
-import { createRequire } from "node:module"
+import nodeModule, { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
 
 const requireFromHere = createRequire(import.meta.url)
@@ -23,9 +23,14 @@ export function loadPeer(name, { root } = {}) {
 
 // Node's resolution from `root` ends in NODE_PATH and the global folders,
 // which are not the project's: a name counts only when a `node_modules`
-// between `root` and the filesystem root holds it.
-function fromProject(root) {
-  const require = createRequire(join(root, "package.json"))
+// between `root` and the filesystem root holds it. A Plug'n'Play project has
+// no such folder; its own resolver answers there, and refuses a name the
+// project does not declare. Node has `findPnpApi` only while one is running.
+function fromProject(root, findPnpApi = nodeModule.findPnpApi) {
+  const manifest = join(resolve(root), "package.json")
+  const require = createRequire(manifest)
+  const pnp = findPnpApi?.(manifest)
+  if (pnp) return name => require(pnp.resolveRequest(name, manifest))
   const dirs = []
   for (let dir = resolve(root); ; dir = dirname(dir)) {
     dirs.push(join(dir, "node_modules"))
@@ -51,11 +56,15 @@ const attempt = (load, name) => {
  * different one that only the engine can see.
  *
  * @param {string[]} names
- * @param {{root?: string}} options
+ * @param {{root?: string, findPnpApi?: (path: string) => object|null}} options
+ *   `findPnpApi` stands in for Node's own in a test.
  * @returns {object|null}
  */
-export function loadFirstPeer(names, { root }) {
-  const loaders = [...(root ? [fromProject(root)] : []), requireFromHere]
+export function loadFirstPeer(names, { root, findPnpApi }) {
+  const loaders = [
+    ...(root ? [fromProject(root, findPnpApi)] : []),
+    requireFromHere,
+  ]
   for (const load of loaders)
     for (const name of names) {
       const found = attempt(load, name)
