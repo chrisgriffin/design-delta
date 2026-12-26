@@ -161,6 +161,17 @@ describe("the note on a var nothing declares", () => {
     )
   })
 
+  it("says when no new token has the value of any of its modes", () => {
+    const [found] = unresolved(["--set-gone"], {
+      "set/dark.gone": [],
+      "set/light.gone": [],
+    })
+    expect(found.formerTokens).toEqual(["set/dark.gone", "set/light.gone"])
+    expect(found.message).toMatch(
+      /the tokens "set\/dark\.gone" and "set\/light\.gone" it named are gone since the last `design-delta snapshot`, and no new token has their value$/,
+    )
+  })
+
   it("names a part of a gone composite as gone, and only a part it had", () => {
     const found = unresolved(
       ["--body", "--body-font-size", "--body-gap"],
