@@ -87,6 +87,10 @@
             "type": ["string", "number", "boolean", "object"]
           }
         },
+        "defaultMode": {
+          "type": "string",
+          "description": "The mode name in `values` that `value` is read from. `tokens/design-token-mismatch` compares `value` with a code token's base value when the token does not carry this mode itself. Absent on a snapshot written before this field existed: the mode is then found by its value."
+        },
         "collection": {
           "type": "string",
           "description": "The variable collection's name."

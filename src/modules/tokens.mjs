@@ -182,7 +182,17 @@
  * nothing, so the folded comparison runs unchanged and no mode finding is
  * raised. Measured on the consuming project's committed snapshot before this
  * was written — 171 variables, zero carrying `values` — that is the live
- * shape, not a hypothetical.
+ * shape, not a hypothetical. The gate is for modes read out of an id; a token
+ * that carries its own modes is the exception below.
+ *
+ * A TOKEN THAT CARRIES ITS OWN MODES (issue #255) holds one value per mode in
+ * `$extensions.mode`, which the census resolves in `modeCssValues`. They pair
+ * and compare the same way, with no `tokenMap` entry, whenever neither the id
+ * nor a per-mode entry names a mode. The modes are stated on the token itself,
+ * so no shared name is needed to trust them: with none, every mode is still
+ * reported as one-sided. The token's `$value` belongs to no named mode. It is
+ * what the token holds in a mode it lacks, so it stands in for the variable's
+ * default mode when that is a mode the token lacks.
  *
  * A per-mode `tokenMap` entry (issue #646) is the other way a variable gets
  * modes on the code side: `{"sm": "acme.layout.sm.gutter", "lg": […]}` names
@@ -215,7 +225,7 @@ import { createRegistry, resolveRuleConfig } from "../core/rules.mjs"
 import { resolveConfig, resolveTokenMapping } from "../core/config.mjs"
 import { componentTierIndex, tierIndexOf } from "../core/tiers.mjs"
 import { matchesEntity } from "../core/exemptions.mjs"
-import { formatList } from "../core/text.mjs"
+import { foldSegment, formatList } from "../core/text.mjs"
 import { foldDesignName } from "./token-folding.mjs"
 import { parseColor } from "@terrazzo/token-tools"
 import { transformCSSValue } from "@terrazzo/token-tools/css"
@@ -345,7 +355,7 @@ export const RULES = [
     surface: "tokens",
     defaultSeverity: "error",
     description:
-      "A design variable maps to exactly one code token by name (design-delta's ADR-003 Amendment 4's candidate rule, or an explicit `design.options.tokenMap` entry), and their resolved values differ — per mode, naming the mode, when both sides are mode-scoped and share a mode name; otherwise on the one folded value. This specific token is wrong on one side.",
+      "A design variable maps to exactly one code token by name (design-delta's ADR-003 Amendment 4's candidate rule, or an explicit `design.options.tokenMap` entry), and their resolved values differ — per mode, naming the mode, when both sides carry modes (a code token by its id or in its own `$extensions.mode`) and share a mode name; otherwise on the one folded value. This specific token is wrong on one side.",
   },
   {
     id: "tokens/design-token-ambiguous",
@@ -370,11 +380,12 @@ export const RULES = [
     // `warn`, not `error`: a missing mode is real, confident drift, but it is
     // not on its own a contradiction — a theme may be mid-rollout on one side.
     // Only ever raised once the two sides are known to SHARE a mode
-    // vocabulary (see the module docblock's per-mode section), which is what
-    // keeps it off every unthemed token in a project.
+    // vocabulary, or the token states its own modes (see the module docblock's
+    // per-mode sections), which is what keeps it off every unthemed token in a
+    // project.
     defaultSeverity: "warn",
     description:
-      "A design variable and the code token it maps to share a mode vocabulary, but one side declares a mode the other has no counterpart for — a theme that exists in code with nothing in design, or the reverse.",
+      "A design variable and the code token it maps to both carry modes, but one side declares a mode the other has no counterpart for — a theme that exists in code with nothing in design, or the reverse. Modes read out of token ids need one mode name in common first; a token's own `$extensions.mode` does not.",
   },
   {
     id: "tokens/design-value-untracked",
@@ -586,10 +597,6 @@ function expandHexShorthand(digits) {
 // ---------------------------------------------------------------------------
 // Design-name -> token-id candidates (ADR-003 Amendment 4, issue #280).
 // ---------------------------------------------------------------------------
-
-function foldSegment(segment) {
-  return segment.replace(/[-_\s]/g, "").toLowerCase()
-}
 
 // A token id's segments, with a `set/mode` head collapsed to the set: the
 // same fact `candidateVarName` documents — modes are alternate VALUES of one
@@ -995,6 +1002,18 @@ function tokenModeName(id) {
   return match ? match[1] : null
 }
 
+// The modes a token carries itself, in `$extensions.mode`, each as the token
+// with that mode's CSS value: `undefined` for one the census could not render,
+// which is still a mode the token has.
+function ownModes(token) {
+  return (token.modes || [])
+    .filter(name => name !== ".")
+    .map(name => ({
+      name,
+      token: { ...token, cssValue: token.modeCssValues?.[name] },
+    }))
+}
+
 // One mode's design value reduced to the string form `comparableForm` reads,
 // or `null` when the mode carries nothing comparable: an unresolved `{alias}`
 // object, or no value at all. Same discipline as `hasComparableValue` applies
@@ -1028,12 +1047,26 @@ function designModeValue(raw) {
  * Once a name IS shared, the vocabularies do line up, and a mode present on
  * only one side is a real gap worth reporting.
  *
- * @param {{values?: object}} entry a design token census entry
- * @param {Array<{id: string, cssValue?: string}>} matched the code tokens
- *   sharing the collapsed id the entry's identity resolved to
+ * Modes a token carries itself (issue #255) are read only when no id and no
+ * `tokenMap` entry named one, and need no shared name. A variable whose single
+ * mode the token does not carry is then an unmoded one: that mode is the
+ * token's base value, whatever it is called, so only the token's modes are
+ * missing.
+ *
+ * `compareBase` says whether the folded comparison still has to run. For ids
+ * and `tokenMap` entries, when nothing was comparable per mode. For a token's
+ * own modes, when the variable's default mode is one the token does not carry,
+ * so its base value is what has to agree; never when it does carry it, since
+ * the base value then says nothing about that mode.
+ *
+ * @param {{value: string, values?: object, defaultMode?: string}} entry a
+ *   design token census entry
+ * @param {Array<{id: string, cssValue?: string, modes?: string[],
+ *   modeCssValues?: object}>} matched the code tokens sharing the collapsed id
+ *   the entry's identity resolved to
  * @param {{unit?: string, type?: string}} options the declared unit for the entry's name, and its token's `$type`
  * @returns {{compared: number, mismatches: object[], missingInDesign:
- *   object[], missingInCode: object[]}|null}
+ *   object[], missingInCode: object[], compareBase: boolean}|null}
  */
 function compareModes(entry, matched, { unit, type }) {
   const designModes = new Map()
@@ -1057,11 +1090,20 @@ function compareModes(entry, matched, { unit, type }) {
     if (!known) codeModes.set(key, { name: mode, token, tokens: [token] })
     else if (token.mode !== undefined) known.tokens.push(token)
   }
+  const own = codeModes.size === 0
+  if (own)
+    for (const { name, token } of matched.flatMap(ownModes)) {
+      const key = foldSegment(name)
+      const known = codeModes.get(key)
+      if (known) known.tokens.push(token)
+      else codeModes.set(key, { name, token, tokens: [token] })
+    }
 
   const shared = [...codeModes.keys()]
     .filter(key => designModes.has(key))
     .sort(compareEntities)
-  if (shared.length === 0) return null
+  if (codeModes.size === 0 || designModes.size === 0) return null
+  if (shared.length === 0 && !own) return null
 
   const mismatches = []
   let compared = 0
@@ -1100,11 +1142,25 @@ function compareModes(entry, matched, { unit, type }) {
       .sort(([a], [b]) => compareEntities(a, b))
       .map(([, entry]) => entry)
 
+  const missingInCode =
+    shared.length === 0 && designModes.size === 1
+      ? []
+      : missing(designModes, codeModes)
+  // A snapshot that does not name its default mode shows it only by value.
+  const defaultModes =
+    typeof entry.defaultMode === "string"
+      ? [foldSegment(entry.defaultMode)]
+      : [...designModes.keys()].filter(
+          key => designModes.get(key).value === entry.value,
+        )
   return {
     compared,
     mismatches,
     missingInDesign: missing(codeModes, designModes),
-    missingInCode: missing(designModes, codeModes),
+    missingInCode,
+    compareBase: own
+      ? shared.length === 0 || defaultModes.some(key => !codeModes.has(key))
+      : compared === 0,
   }
 }
 
@@ -2104,7 +2160,8 @@ export function runTokensCheck(
         // which is exactly how a dark-mode value drifting alone stayed
         // invisible. `null` — no shared mode vocabulary — falls through
         // unchanged, and so does a shared vocabulary in which nothing turned
-        // out to be comparable.
+        // out to be comparable, or one that leaves out the variable's default
+        // mode.
         const type = matched[0]?.$type
         const modes = compareModes(entry, matched, {
           unit: declaredUnit(entry.name, options.units),
@@ -2112,7 +2169,9 @@ export function runTokensCheck(
         })
         if (modes) {
           emitModeFindings(entry, modes, () => candidates[0])
-          if (modes.compared > 0) continue
+          // Modes that stand in for the base value settle it, compared or not:
+          // a name-matched variable is never value coverage.
+          if (!modes.compareBase) continue
         }
 
         const design = comparableForm(entry.value, {
@@ -2131,7 +2190,8 @@ export function runTokensCheck(
         // contradict, so the comparison falls through to value coverage
         // below, exactly as before Amendment 4, rather than manufacturing
         // an error out of a unit the engine cannot convert.
-        if (design !== null && forms.length > 0) {
+        const compareBase = modes === null || modes.compareBase
+        if (compareBase && design !== null && forms.length > 0) {
           if (forms.some(form => sameForm(form, design))) continue
           emitDisagreement("tokens/design-token-mismatch", {
             side: "design",

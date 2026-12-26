@@ -571,13 +571,17 @@ function firstLine(message) {
 // project — exact-match-only is this rule's own documented design, so this
 // is a narrowing of the SAME gap, not a new one.
 //
+// `mode` names the mode the value is read in: an alias resolves to its target's
+// value in that same mode, at every hop, and to the target's base value when
+// the target has no such mode (#255). "." is the base value.
+//
 // Returns the CSS (a string, or an object for a multi-property composite),
 // `undefined` when the transform threw, or `UNREADABLE` when it produced a
 // value nobody wrote (issue #53, `leaksUndefined`).
-function resolveTokenCssValue(token, tokensSet) {
+function resolveTokenCssValue(token, tokensSet, opacity, mode = ".") {
   let css
   try {
-    css = transformToCss(token, tokensSet)
+    css = transformToCss(token, tokensSet, opacity, mode)
   } catch {
     return undefined // malformed/unconvertible value — never a matchable string
   }
@@ -586,13 +590,34 @@ function resolveTokenCssValue(token, tokensSet) {
 
 // The raw transform, recursing through alias targets. The leak check runs once,
 // on the outermost token, so an alias of an unreadable value and a composite
-// with an unreadable aliased member are caught too.
-function transformToCss(token, tokensSet) {
+// with an unreadable aliased member are caught too. A target that carries the
+// opacity extension is a color at that alpha, for its aliases as for itself.
+function transformToCss(token, tokensSet, opacity, mode) {
   return transformCSSValue(token, {
     tokensSet,
     color: { legacyHex: true },
-    transformAlias: aliasTarget => transformToCss(aliasTarget, tokensSet),
+    transformAlias: aliasTarget =>
+      transformToCss(
+        readToken(aliasTarget, tokensSet, opacity, mode).token,
+        tokensSet,
+        opacity,
+        mode,
+      ),
   })
+}
+
+// A Terrazzo token as it is in one of its modes, or the token itself when it
+// has no such mode. Mode names match exactly, as the parser matches them.
+function tokenInMode(token, name) {
+  if (name === "." || !Object.hasOwn(token.mode, name)) return token
+  const mode = token.mode[name]
+  return {
+    ...token,
+    $value: mode.$value,
+    aliasOf: mode.aliasOf,
+    aliasChain: mode.aliasChain,
+    partialAliasOf: mode.partialAliasOf,
+  }
 }
 
 const UNREADABLE = Symbol("unreadable")
@@ -650,8 +675,8 @@ function unreadableValueDiagnostic(token, labels) {
 }
 
 // A color token's opacity extension (issue #517) resolved to a multiplier in
-// 0–1, or a stated reason it could not be. DTCG cannot alias a color and
-// change its alpha, so a project that needs translucency carries the opacity
+// 0–1 in `mode`, or a stated reason it could not be. DTCG cannot alias a color
+// and change its alpha, so a project that needs translucency carries the opacity
 // as a reference on the color leaf under its own `$extensions` key — the same
 // pairing a design tool stores as `{color, opacity}`. Reading it is entirely
 // config-driven (`conventions.opacityExtension` / `opacityScale`): with no
@@ -662,7 +687,7 @@ function unreadableValueDiagnostic(token, labels) {
 // scaled value outside 0–1 — applies NOTHING and says why: a color silently
 // censused at the wrong alpha would be compared against the design side as if
 // it were the authored value.
-function resolveOpacityExtension(token, tokensSet, { key, scale }) {
+function resolveOpacityExtension(token, tokensSet, { key, scale }, mode) {
   const raw = token.$extensions?.[key]
   if (raw === undefined) return null
 
@@ -674,7 +699,7 @@ function resolveOpacityExtension(token, tokensSet, { key, scale }) {
     ref = match[1]
     const target = tokensSet[ref]
     if (!target) return { error: `points at no token in this document`, raw }
-    value = target.$value
+    value = tokenInMode(target, mode).$value
   }
 
   if (typeof value !== "number" || !Number.isFinite(value))
@@ -704,6 +729,49 @@ function withOpacity(token, alpha) {
     aliasOf: undefined,
     aliasChain: undefined,
   }
+}
+
+/**
+ * A token as it is in `mode`, its opacity extension applied in that mode:
+ * `{token, ref?, problem?}`. No opacity is applied when there is no extension,
+ * or when `problem` (the rest of a message naming the token) says why it could
+ * not be.
+ */
+function readToken(authored, tokensSet, opacity, mode) {
+  const token = tokenInMode(authored, mode)
+  const resolved =
+    opacity && resolveOpacityExtension(token, tokensSet, opacity, mode)
+  if (!resolved) return { token }
+  if (resolved.error) {
+    const where = mode === "." ? "" : `in mode "${mode}" `
+    return {
+      token,
+      problem: `'s "${opacity.key}" extension ${where}${resolved.error} — its value is censused with no opacity applied`,
+    }
+  }
+  const applied = withOpacity(
+    { ...token, $value: censusedValue(token, tokensSet, opacity, mode) },
+    resolved.alpha,
+  )
+  return applied
+    ? { token: applied, ref: resolved.ref }
+    : {
+        token,
+        problem: ` carries a "${opacity.key}" extension but its own value is not a color — no opacity applied`,
+      }
+}
+
+// A token's value in `mode` with every opacity extension along its alias chain
+// applied: an alias's own `$value` is its final target's RAW value, so each
+// link is read as it is censused and the alphas multiply.
+function censusedValue(token, tokensSet, opacity, mode) {
+  const target = token.aliasChain?.[0] && tokensSet[token.aliasChain[0]]
+  if (!target) return token.$value
+  const read = readToken(target, tokensSet, opacity, mode).token
+  // An applied opacity drops the alias links; a link without one keeps them.
+  return read.aliasChain?.length
+    ? censusedValue(read, tokensSet, opacity, mode)
+    : read.$value
 }
 
 function isPlainObject(value) {
@@ -756,41 +824,19 @@ function normalizeToken(token, tokensSet, opacity) {
   // value, so a multi-property composite has nothing in it that could equal
   // one. That is a structural mismatch, not a missing feature; see the issue
   // for why full multi-property matching is out of scope.
-  // Applied BEFORE `cssValue` is resolved, so the census carries one value
-  // and one CSS string that agree (issue #517).
-  let cssSource = token
-  // The alpha the extension resolved to, applied to every mode below as well
-  // as to the default value: one extension, one alpha (issue #649).
-  let alpha
-  if (opacity) {
-    const resolved = resolveOpacityExtension(token, tokensSet, opacity)
-    if (resolved?.error) {
-      entry.opacityDiagnostic = {
-        code: "opacity-extension-unresolved",
-        tokenId: token.id,
-        message: `"${token.id}"'s "${opacity.key}" extension ${resolved.error} — its value is censused with no opacity applied`,
-      }
-    } else if (resolved) {
-      const applied = withOpacity(token, resolved.alpha)
-      if (applied) {
-        cssSource = applied
-        alpha = resolved.alpha
-        entry.value = JSON.parse(JSON.stringify(applied.$value))
-        // The opacity token is REFERENCED by this one, the same way an alias
-        // target is — `tokens/token-unreferenced` reads this so a token
-        // consumed only through the extension is not called dead.
-        if (resolved.ref) entry.opacityOf = resolved.ref
-      } else {
-        entry.opacityDiagnostic = {
-          code: "opacity-extension-unresolved",
-          tokenId: token.id,
-          message: `"${token.id}" carries a "${opacity.key}" extension but its own value is not a color — no opacity applied`,
-        }
-      }
-    }
-  }
+  //
+  // The opacity extension is applied BEFORE `cssValue` is resolved, so the
+  // census carries one value and one CSS string that agree (issue #517).
+  const base = readToken(token, tokensSet, opacity, ".")
+  if (base.token !== token)
+    entry.value = JSON.parse(JSON.stringify(base.token.$value))
+  // The opacity token is REFERENCED by this one, the same way an alias target
+  // is — `tokens/token-unreferenced` reads this so a token consumed only
+  // through the extension is not called dead.
+  if (base.ref) entry.opacityOf = base.ref
+  let { problem } = base
 
-  const cssValue = resolveTokenCssValue(cssSource, tokensSet)
+  const cssValue = resolveTokenCssValue(base.token, tokensSet, opacity)
   if (typeof cssValue === "string") entry.cssValue = cssValue
   // A value the transform could only turn into garbage is reported, never
   // silent (#53).
@@ -800,26 +846,23 @@ function normalizeToken(token, tokensSet, opacity) {
   // #642), beside `cssValue` and never replacing it: `cssValue` stays the
   // default mode's, which every other reader expects. Resolved through
   // `tokensSet` the same way, so an aliased mode value lands as its target's
-  // color rather than a reference. The opacity extension's alpha, when the
-  // default value took one, is applied to each mode's value the same way.
+  // color in that mode rather than a reference, at the opacity extension's
+  // alpha in that mode.
   const modeCssValues = {}
   for (const name of entry.modes) {
     if (name === ".") continue
-    const mode = token.mode[name]
-    const modeToken = {
-      ...token,
-      $value: mode.$value,
-      aliasOf: mode.aliasOf,
-      aliasChain: mode.aliasChain,
-      partialAliasOf: mode.partialAliasOf,
-    }
-    const css = resolveTokenCssValue(
-      (alpha !== undefined && withOpacity(modeToken, alpha)) || modeToken,
-      tokensSet,
-    )
+    const inMode = readToken(token, tokensSet, opacity, name)
+    problem ??= inMode.problem
+    const css = resolveTokenCssValue(inMode.token, tokensSet, opacity, name)
     if (typeof css === "string") modeCssValues[name] = css
     else if (css === UNREADABLE) unreadable.push(name)
   }
+  if (problem)
+    entry.opacityDiagnostic = {
+      code: "opacity-extension-unresolved",
+      tokenId: token.id,
+      message: `"${token.id}"${problem}`,
+    }
   if (Object.keys(modeCssValues).length) entry.modeCssValues = modeCssValues
   if (unreadable.length)
     entry.valueDiagnostic = unreadableValueDiagnostic(token, unreadable)

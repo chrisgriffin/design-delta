@@ -41,7 +41,7 @@
  * first (ADR-003 Amendment 4) and by value as coverage.
  */
 
-import { compareStrings } from "../../core/text.mjs"
+import { compareStrings, foldSegment } from "../../core/text.mjs"
 import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -529,14 +529,15 @@ function colorOpacityPair(raw) {
 // aliases a library primitive (measured: `opacity/scrim` → `opacity/90`).
 // `null` means it could not be resolved (an alias into a file this gather
 // never covered), which is reported, never guessed at. The hop limit ends a
-// cycle; an alias chain this long is already unreadable.
-function resolveHalf(half, lookup) {
+// cycle; an alias chain this long is already unreadable. `mode` is the mode
+// name the value is read in, carried through every hop (`modeValues`).
+function resolveHalf(half, lookup, mode) {
   let value = half
   for (let hop = 0; hop < 10; hop++) {
     if (value === null || value === undefined) return null
     if (typeof value !== "object" || value.type !== "VARIABLE_ALIAS")
       return value
-    value = lookup?.(value.id) ?? null
+    value = lookup?.(value.id, mode) ?? null
   }
   return null
 }
@@ -552,13 +553,57 @@ function opacityToAlpha(value) {
 
 // `{color, opacity}` → the same `#RRGGBBAA` string a plain color mode value
 // renders as, or `null` when either half is unresolvable.
-function resolveColorOpacityPair(pair, lookup) {
-  const color = resolveHalf(pair.color, lookup)
-  const alpha = opacityToAlpha(resolveHalf(pair.opacity, lookup))
+function resolveColorOpacityPair(pair, lookup, mode) {
+  const color = resolveHalf(pair.color, lookup, mode)
+  const alpha = opacityToAlpha(resolveHalf(pair.opacity, lookup, mode))
   if (alpha === null) return null
   if (color === null || typeof color !== "object" || !("r" in color))
     return null
   return rgbaToHex({ ...color, a: (color.a ?? 1) * alpha }) ?? null
+}
+
+// A collection's mode names by mode id, a name that is not text left out.
+const modeNamesOf = collection =>
+  new Map(
+    recordsOf(collection?.modes)
+      .filter(mode => typeof mode.name === "string")
+      .map(mode => [mode.modeId, mode.name]),
+  )
+
+const valuesByModeOf = variable =>
+  isRecord(variable.valuesByMode) ? variable.valuesByMode : {}
+
+/**
+ * One variable's raw values as an alias reads them: `(mode) => raw`, the value
+ * in the mode of that NAME, else in the variable's default mode (#255). By
+ * name, not id, because a mode id belongs to one collection and an alias
+ * commonly points into another; folded, as `tokens/design-token-mismatch`
+ * pairs modes. `undefined` when the variable carries no value at all.
+ */
+function modeValues(variable, collection) {
+  const byMode = valuesByModeOf(variable)
+  const fallback = byMode[collection?.defaultModeId] ?? Object.values(byMode)[0]
+  if (fallback === undefined) return undefined
+  const names = modeNamesOf(collection)
+  const byName = new Map(
+    Object.entries(byMode).map(([id, raw]) => [
+      foldSegment(names.get(id) || id),
+      raw,
+    ]),
+  )
+  return mode =>
+    (mode === undefined ? undefined : byName.get(foldSegment(mode))) ?? fallback
+}
+
+// An alias → its concrete typed value in `mode`, or `undefined` when a hop
+// points at a variable no gathered file carries.
+function resolveAlias(raw, resolvedType, lookup, mode) {
+  const value = resolveHalf(raw, lookup, mode)
+  if (value === null) return undefined
+  const pair = resolvedType === "COLOR" ? colorOpacityPair(value) : null
+  return pair
+    ? (resolveColorOpacityPair(pair, lookup, mode) ?? undefined)
+    : typedVariableValue(value, resolvedType)
 }
 
 // A raw per-mode value → the JSON-stable typed form the snapshot carries.
@@ -616,9 +661,8 @@ function censusLegacyTokens(payload) {
  * Every variable in these payloads, by the two ids another file's alias can
  * name it with: its own `id`, and `<key>/<id-ish>` — the form a SUBSCRIBED
  * library variable's alias carries (measured: `bg/scrim/default`'s opacity
- * alias is `VariableID:<opacity/90's key>/3263:143`). Values are the raw
- * per-mode ones, reduced to the variable's default mode, since a pair's two
- * halves are single values, not mode maps.
+ * alias is `VariableID:<opacity/90's key>/3263:143`). `valueById.get(id, mode)`
+ * is the raw value in that mode, or in the default one (`modeValues`).
  *
  * Opaque to the engine: `cli/commands/ingest.mjs` builds it from every raw
  * token payload and hands it back to `censusTokens` unread (D12).
@@ -639,12 +683,10 @@ export function indexTokens(payloads) {
     )
     for (const variable of variables) {
       if (typeof variable.id !== "string") continue
-      const collection = collections.get(variable.variableCollectionId)
-      const byMode = isRecord(variable.valuesByMode)
-        ? variable.valuesByMode
-        : {}
-      const defaultValue =
-        byMode[collection?.defaultModeId] ?? Object.values(byMode)[0]
+      const values = modeValues(
+        variable,
+        collections.get(variable.variableCollectionId),
+      )
       // An alias resolves one more hop through the index itself at read time
       // — recorded as the alias so a chain across files still resolves.
       // ONLY the key form. A bare `VariableID:1:2` is unique inside its own
@@ -655,8 +697,7 @@ export function indexTokens(payloads) {
       // payload and only falls back to this index.
       if (typeof variable.key !== "string" || variable.key === "") continue
       const id = `key:${variable.key}`
-      if (defaultValue !== undefined && !valueById.has(id))
-        valueById.set(id, defaultValue)
+      if (values !== undefined && !valueById.has(id)) valueById.set(id, values)
       if (typeof variable.name === "string" && !nameById.has(id))
         nameById.set(id, variable.name)
     }
@@ -673,7 +714,11 @@ export function indexTokens(payloads) {
       return map.get(`key:${id.slice("VariableID:".length, slash)}`)
     },
   })
-  return { valueById: lookup(valueById), nameById: lookup(nameById) }
+  const values = lookup(valueById)
+  return {
+    valueById: { get: (id, mode) => values.get(id)?.(mode) },
+    nameById: lookup(nameById),
+  }
 }
 
 function censusVariables(payload, index) {
@@ -701,16 +746,17 @@ function censusVariables(payload, index) {
   // the file it was gathered from — then the cross-file index, which only
   // answers the `<key>/…` form a subscribed library variable's alias carries.
   const valueById = new Map()
-  const valuesByModeOf = variable =>
-    isRecord(variable.valuesByMode) ? variable.valuesByMode : {}
   for (const variable of variables) {
-    const collection = collections.get(variable.variableCollectionId)
-    const byMode = valuesByModeOf(variable)
-    const value = byMode[collection?.defaultModeId] ?? Object.values(byMode)[0]
-    if (value !== undefined) valueById.set(variable.id, value)
+    const values = modeValues(
+      variable,
+      collections.get(variable.variableCollectionId),
+    )
+    if (values !== undefined) valueById.set(variable.id, values)
   }
-  const valueLookup = id =>
-    valueById.has(id) ? valueById.get(id) : index?.valueById?.get(id)
+  const valueLookup = (id, mode) =>
+    valueById.has(id)
+      ? valueById.get(id)(mode)
+      : index?.valueById?.get(id, mode)
   const nameLookup = id => nameById.get(id) ?? index?.nameById?.get(id)
   const tokens = []
   const unresolvedPairs = new Set()
@@ -721,9 +767,7 @@ function censusVariables(payload, index) {
       continue
     }
     const collection = collections.get(variable.variableCollectionId)
-    const modeNames = new Map(
-      recordsOf(collection?.modes).map(mode => [mode.modeId, mode.name]),
-    )
+    const modeNames = modeNamesOf(collection)
     const values = {}
     let aliasOf
     for (const [modeId, raw] of Object.entries(valuesByModeOf(variable))) {
@@ -735,7 +779,7 @@ function censusVariables(payload, index) {
       const pair =
         variable.resolvedType === "COLOR" ? colorOpacityPair(raw) : null
       if (pair) {
-        const resolved = resolveColorOpacityPair(pair, valueLookup)
+        const resolved = resolveColorOpacityPair(pair, valueLookup, modeName)
         if (resolved === null) {
           unresolvedPairs.add(variable.name)
           continue
@@ -748,20 +792,21 @@ function censusVariables(payload, index) {
       const typed = typedVariableValue(raw, variable.resolvedType)
       if (typed && typeof typed === "object" && typed.alias) {
         aliasOf = nameLookup(typed.alias) || typed.alias
-        // Prefer the tool's own resolution of the alias for this mode. It
-        // cannot follow one into another library file (measured: an alias to
-        // a subscribed variable resolves to `null`), so the cross-file index
-        // answers those — before #517 the whole variable was dropped for want
-        // of a value.
-        const resolved = variable.resolvedValuesByMode?.[modeName]?.value
-        const viaIndex =
-          resolved === undefined || resolved === null
-            ? resolveHalf(raw, valueLookup)
-            : resolved
-        values[modeName] =
-          viaIndex !== null && viaIndex !== undefined
-            ? (typedVariableValue(viaIndex, variable.resolvedType) ?? typed)
-            : typed
+        // Resolved here, in this mode, from the gathered files (#255). The
+        // tool's own `resolvedValuesByMode` reads every alias target in the
+        // target's DEFAULT mode, so it answers only for a target no gathered
+        // file carries: when the default-mode walk succeeds here, its answer
+        // is that walk's, and this mode's value is unknown.
+        const inMode = mode =>
+          resolveAlias(raw, variable.resolvedType, valueLookup, mode)
+        const byTool = () =>
+          inMode(undefined) === undefined
+            ? typedVariableValue(
+                variable.resolvedValuesByMode?.[modeName]?.value,
+                variable.resolvedType,
+              )
+            : undefined
+        values[modeName] = inMode(modeName) ?? byTool() ?? typed
       } else if (typed !== undefined) {
         // A mode with no value of its own is omitted (issue #138), never
         // written as the `null` the snapshot schema refuses.
@@ -781,6 +826,7 @@ function censusVariables(payload, index) {
       value,
       resolvedType: variable.resolvedType,
       values,
+      defaultMode,
     }
     if (collection?.name) token.collection = collection.name
     if (aliasOf) token.aliasOf = aliasOf

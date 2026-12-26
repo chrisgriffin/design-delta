@@ -3056,3 +3056,266 @@ describe("runTokensCheck — tokenMap unknown id names its cause", () => {
     expect(missing[0].message).not.toContain("declares")
   })
 })
+
+// ---------------------------------------------------------------------------
+// Issue #255 — a code token that holds a value per mode in its own
+// `$extensions.mode`, censused as `modes` and `modeCssValues`. No `tokenMap`
+// entry and no mode in the id: the token states its modes itself.
+// ---------------------------------------------------------------------------
+
+describe("runTokensCheck — modes a code token carries itself (#255)", () => {
+  const RULES = ["tokens/design-token-mismatch", "tokens/design-mode-missing"]
+  const gutter = (modeCssValues, extra = {}) => ({
+    id: "acme.layout.gutter",
+    $type: "dimension",
+    cssValue: "16px",
+    modes: [".", ...Object.keys(modeCssValues)],
+    modeCssValues,
+    ...extra,
+  })
+  const variable = (values, value = "48") => ({
+    name: "layout/gutter",
+    kind: "variable",
+    resolvedType: "FLOAT",
+    value,
+    values,
+  })
+  const check = (tokens, entry, overrides) =>
+    runTokensCheck(
+      tokenCensus([tokens].flat()),
+      varCensus([]),
+      config(overrides),
+      designTokenCensus([entry]),
+    ).filter(f => RULES.includes(f.ruleId))
+  // `[rule, mode, missingOn]` per finding.
+  const summary = findings =>
+    findings.map(f => [
+      f.ruleId.replace("tokens/design-", ""),
+      f.data.mode,
+      f.data.missingOn,
+    ])
+
+  it("a variable that agrees in every mode raises nothing, whatever the base value", () => {
+    expect(
+      check(gutter({ xs: "16px", xl: "48px" }), variable({ xs: 16, xl: 48 })),
+    ).toEqual([])
+  })
+
+  it("a wrong value in one mode names the token and that mode, and no other", () => {
+    const findings = check(
+      gutter({ xs: "16px", xl: "16px" }),
+      variable({ xs: 16, xl: 48 }),
+    )
+    expect(findings).toHaveLength(1)
+    expect(findings[0].ruleId).toBe("tokens/design-token-mismatch")
+    expect(findings[0].message).toBe(
+      'design variable "layout/gutter" maps to token "acme.layout.gutter", but in mode "xl" its value "48" does not match the token\'s value "16px"',
+    )
+    expect(findings[0].data).toEqual({
+      name: "layout/gutter",
+      value: "48",
+      token: "acme.layout.gutter",
+      mode: "xl",
+      expected: ["16px"],
+      subject: { mode: "xl", token: "acme.layout.gutter" },
+    })
+  })
+
+  it("folds mode names, and compares each of five modes", () => {
+    const code = { xs: "4px", sm: "8px", md: "12px", lg: "16px", XL: "20px" }
+    const design = { XS: 4, SM: 9, MD: 12, LG: 17, xl: 20 }
+    expect(summary(check(gutter(code), variable(design, "4")))).toEqual([
+      ["token-mismatch", "LG", undefined],
+      ["token-mismatch", "SM", undefined],
+    ])
+  })
+
+  it("a mode the token spells twice is compared under both spellings", () => {
+    const code = { XS: "16px", xs: "4px", xl: "48px" }
+    const findings = check(gutter(code), variable({ xs: 16, xl: 48 }))
+    expect(findings.map(f => f.data.expected)).toEqual([["4px"]])
+  })
+
+  it("a mode only one side has is reported, in both directions", () => {
+    const findings = check(
+      gutter({ xs: "16px", lg: "32px", xl: "48px" }),
+      variable({ xs: 16, md: 24, xl: 48 }),
+    )
+    expect(summary(findings)).toEqual([
+      ["mode-missing", "lg", "design"],
+      ["mode-missing", "md", "code"],
+    ])
+    expect(findings.every(f => f.data.token === "acme.layout.gutter")).toBe(
+      true,
+    )
+  })
+
+  it("two mode sets with no name in common are all reported, and the base value still compared", () => {
+    expect(
+      summary(
+        check(
+          gutter({ xs: "16px", xl: "48px" }),
+          variable({ Compact: 16, Wide: 48 }),
+        ),
+      ),
+    ).toEqual([
+      ["token-mismatch", undefined, undefined],
+      ["mode-missing", "xl", "design"],
+      ["mode-missing", "xs", "design"],
+      ["mode-missing", "Compact", "code"],
+      ["mode-missing", "Wide", "code"],
+    ])
+  })
+
+  it("a variable with one mode is unmoded: the token's modes are missing, its own is the base value", () => {
+    expect(
+      summary(
+        check(
+          gutter({ xs: "16px", xl: "48px" }),
+          variable({ "Mode 1": 16 }, "16"),
+        ),
+      ),
+    ).toEqual([
+      ["mode-missing", "xl", "design"],
+      ["mode-missing", "xs", "design"],
+    ])
+  })
+
+  it("a default mode the token leaves to its base value is still compared with it", () => {
+    const token = gutter({ xl: "48px" })
+    expect(summary(check(token, variable({ xs: 16, xl: 48 }, "16")))).toEqual([
+      ["mode-missing", "xs", "code"],
+    ])
+    expect(summary(check(token, variable({ xs: 20, xl: 48 }, "20")))).toEqual([
+      ["token-mismatch", undefined, undefined],
+      ["mode-missing", "xs", "code"],
+    ])
+  })
+
+  it("modes with nothing comparable are never value coverage, nor base-compared", () => {
+    const token = { ...gutter({}), modes: [".", "xl", "xs"] }
+    delete token.modeCssValues
+    const run = (value, extra) =>
+      runTokensCheck(
+        tokenCensus([token]),
+        varCensus([]),
+        config(),
+        designTokenCensus([
+          { ...variable({ xs: 16, xl: 48 }, value), ...extra },
+        ]),
+      ).filter(f => f.side === "design")
+    expect(run("48", { defaultMode: "xl" })).toEqual([])
+    expect(run("48")).toEqual([])
+    expect(run("16", { defaultMode: "xs" })).toEqual([])
+  })
+
+  it("a default mode is told apart from another mode holding the same value", () => {
+    const token = {
+      ...gutter({ md: "16px" }),
+      cssValue: "20px",
+    }
+    const entry = variable({ xs: 16, md: 16 }, "16")
+    const both = [
+      ["token-mismatch", undefined, undefined],
+      ["mode-missing", "xs", "code"],
+    ]
+    expect(summary(check(token, { ...entry, defaultMode: "XS" }))).toEqual(both)
+    // The token carries the default mode and agrees with it.
+    expect(summary(check(token, { ...entry, defaultMode: "md" }))).toEqual([
+      ["mode-missing", "xs", "code"],
+    ])
+    // A snapshot that does not name it keeps the finding.
+    expect(summary(check(token, entry))).toEqual(both)
+  })
+
+  it("a single mode the token also carries is compared as that mode", () => {
+    expect(
+      summary(
+        check(gutter({ xs: "4px", xl: "48px" }), variable({ xs: 16 }, "16")),
+      ),
+    ).toEqual([
+      ["token-mismatch", "xs", undefined],
+      ["mode-missing", "xl", "design"],
+    ])
+  })
+
+  it("a mode whose value the census could not render is not missing, nor compared with the base value", () => {
+    const token = gutter({ xs: "16px" }, { modes: [".", "xl", "xs"] })
+    expect(check(token, variable({ xs: 16, xl: 48 }))).toEqual([])
+    const none = gutter({}, { modes: [".", "xl", "xs"] })
+    expect(check(none, variable({ xs: 16, xl: 48 }))).toEqual([])
+  })
+
+  it("a token with no modes, or a snapshot with no values, compares as before", () => {
+    const unmoded = gutter({})
+    expect(summary(check(unmoded, variable({ xs: 16, xl: 48 })))).toEqual([
+      ["token-mismatch", undefined, undefined],
+    ])
+    expect(check(unmoded, variable({ xs: 16, xl: 48 }, "16"))).toEqual([])
+    expect(
+      summary(
+        check(gutter({ xs: "16px", xl: "48px" }), {
+          name: "layout/gutter",
+          value: "48",
+        }),
+      ),
+    ).toEqual([["token-mismatch", undefined, undefined]])
+  })
+
+  it("a per-mode tokenMap entry and a mode in the id win over the token's own modes", () => {
+    const own = { modes: [".", "xs"], modeCssValues: { xs: "1px" } }
+    const tiers = [
+      { ...tokenWithCssValue("acme.layout.xs.gutter", "16px"), ...own },
+      { ...tokenWithCssValue("acme.layout.xl.gutter", "48px"), ...own },
+    ]
+    const entry = variable({ xs: 16, xl: 48 })
+    expect(
+      check(tiers, entry, {
+        design: {
+          provider: "figma",
+          options: {
+            tokenMap: {
+              "layout/gutter": {
+                xs: "acme.layout.xs.gutter",
+                xl: "acme.layout.xl.gutter",
+              },
+            },
+          },
+        },
+      }),
+    ).toEqual([])
+    expect(
+      check(
+        [
+          { ...tokenWithCssValue("acme/xs.layout.gutter", "16px"), ...own },
+          { ...tokenWithCssValue("acme/xl.layout.gutter", "48px"), ...own },
+        ],
+        entry,
+      ),
+    ).toEqual([])
+  })
+
+  it("an exemption covers one mode's finding, and one by name covers them all", () => {
+    const findings = check(
+      gutter({ xs: "1px", xl: "2px" }),
+      variable({ xs: 16, xl: 48 }),
+    )
+    const accept = entry =>
+      applyExemptions(findings, { "tokens/design-token-mismatch": [entry] })
+        .findings
+    expect(
+      summary(
+        accept({ entity: "layout/gutter", subject: findings[0].data.subject }),
+      ),
+    ).toEqual([["token-mismatch", "xs", undefined]])
+    expect(accept("layout/gutter")).toEqual([])
+  })
+
+  it("reports the same findings in the same order whatever order the modes arrive in", () => {
+    const run = (code, design) =>
+      JSON.stringify(check(gutter(code), variable(design)))
+    expect(run({ xl: "2px", xs: "1px" }, { xl: 48, xs: 16 })).toBe(
+      run({ xs: "1px", xl: "2px" }, { xs: 16, xl: 48 }),
+    )
+  })
+})
