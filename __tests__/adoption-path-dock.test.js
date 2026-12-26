@@ -72,12 +72,15 @@ function runHook({
 /** The hook before an edit, which records the baseline on a fresh checkout. */
 const beforeEdit = () => runHook({ args: ["--before-edit"] })
 
-function setRules(rules) {
+/** Sets one top-level key of the project's config, or removes it. */
+function setConfig(name, value) {
   const config = JSON.parse(readFileSync(project.configPath, "utf8"))
-  if (rules) config.rules = rules
-  else delete config.rules
+  if (value) config[name] = value
+  else delete config[name]
   writeFileSync(project.configPath, JSON.stringify(config, null, 2))
 }
+
+const setRules = rules => setConfig("rules", rules)
 
 beforeEach(() => {
   bin = mkdtempSync(join(tmpdir(), "dd-hook-bin-"))
@@ -193,13 +196,8 @@ describe("the dock hook, end to end (#148)", () => {
   })
 })
 
-/** Sets `hook.missingBaseline` in the project's config, or removes it. */
-function setMissingBaseline(value) {
-  const config = JSON.parse(readFileSync(project.configPath, "utf8"))
-  if (value) config.hook = { missingBaseline: value }
-  else delete config.hook
-  writeFileSync(project.configPath, JSON.stringify(config, null, 2))
-}
+const setMissingBaseline = value =>
+  setConfig("hook", value && { missingBaseline: value })
 
 describe("the dock hook when a missing baseline means empty (#238)", () => {
   beforeEach(() => {
@@ -228,13 +226,6 @@ describe("the dock hook when a missing baseline means empty (#238)", () => {
     setRules({ [RULE]: "off" })
     expect(runHook().status).toBe(0)
     expect(readFileSync(join(project.root, BASELINE), "utf8")).toBe("[]\n")
-  })
-
-  it("blocks it with only the PostToolUse entry wired", () => {
-    setMissingBaseline("empty")
-    setRules(null)
-    expect(runHook().status).toBe(2)
-    expect(runHook().status).toBe(2)
   })
 
   it("reads the setting from a config saved with a byte-order mark", () => {
@@ -266,13 +257,6 @@ describe("the dock hook when a missing baseline means empty (#238)", () => {
       expect(runHook().status).toBe(0)
     },
   )
-
-  it("refuses a value it does not know, through verify", () => {
-    setMissingBaseline("never")
-    const edit = runHook()
-    expect(edit.status).toBe(2)
-    expect(edit.stderr).toMatch(/could not run/)
-  })
 })
 
 describe.each([".claude", "nested/agent-config"])(

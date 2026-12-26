@@ -222,9 +222,7 @@ function yamlQuoted(value) {
  * cannot tell that edit's drift from older drift, so it reports all of it
  * once and records it, rather than passing the edit's own drift (#229).
  * Before an edit it never blocks: what stops it there, the next run reports.
- * A project holding `verify` at zero sets `hook.missingBaseline` to
- * `"empty"` in `design-delta.json` (#238): a missing baseline is then an
- * empty one, so drift made before the hook's first run still blocks.
+ * With `hook.missingBaseline: "empty"` a missing baseline is an empty one (#238).
  *
  * It never passes silently: `npx` failing to start, output too large or not
  * JSON, a `verify` too old to list `findings.gating`, or an unreadable
@@ -298,7 +296,7 @@ process.chdir(resolve(dirname(process.argv[1]), ${toRoot}))
 //
 // in design-delta.json: then no baseline file means an empty one, so drift
 // made where this hook never runs (a shell command, an edit before
-// npm install) still blocks, with no baseline to commit. Leave it unset when
+// npm install) still blocks, with no baseline file to commit. Leave it unset when
 // adopting design-delta with drift already there.
 //
 // Re-run \`design-delta dock\` after upgrading the engine to pick up template
@@ -316,15 +314,15 @@ const BASELINE = "${BASELINE_PATH}"
 // after an edit, run by hand too.
 const beforeEdit = process.argv.includes("--before-edit")
 
-// The same design-delta.json verify loads, read as verify reads it, past a
-// byte-order mark. Unreadable, it leaves the default: verify then fails on
-// it, and this hook says so.
+// With no baseline, the project's setting (#238), from the design-delta.json
+// verify loads, past a byte-order mark as verify reads it. Unreadable, it
+// leaves the default: verify then fails on it, and this hook says so.
 let emptyWhenMissing = false
-try {
-  const config = readFileSync("design-delta.json", "utf8").replace(/^\\uFEFF/, "")
-  emptyWhenMissing = JSON.parse(config)?.hook?.missingBaseline === "empty"
-} catch {
-  // verify reports it.
+if (!existsSync(BASELINE)) {
+  try {
+    const config = readFileSync("design-delta.json", "utf8").replace(/^\\uFEFF/, "")
+    emptyWhenMissing = JSON.parse(config)?.hook?.missingBaseline === "empty"
+  } catch {}
 }
 
 // Before an edit the hook only records a missing baseline, and never blocks
@@ -421,7 +419,7 @@ function save(keys) {
 // unless the project says a missing one is empty (#238).
 // One that is there but unreadable is never re-recorded: that would take in
 // whatever drift this edit just added.
-let baseline = null
+let baseline = emptyWhenMissing ? new Set() : null
 let text = null
 try {
   text = readFileSync(BASELINE, "utf8")
@@ -443,8 +441,6 @@ if (text !== null) {
     )
   }
   baseline = new Set(keys)
-} else if (emptyWhenMissing) {
-  baseline = new Set()
 }
 
 if (baseline === null) {

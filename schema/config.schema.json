@@ -430,7 +430,7 @@
           "type": "string",
           "enum": ["record", "empty"],
           "default": "record",
-          "description": "What the hook takes a missing `.design-delta/hook-baseline.json` to mean. `\"record\"` (the default) records whatever `verify` finds on the hook's first run as the drift it does not block on, which suits a project adopting design-delta with drift already there. `\"empty\"` takes it as an empty baseline: the hook records nothing before an edit and blocks on every gating finding after one, until it is fixed, which suits a project that holds `verify` at zero gating findings, so drift made where the hook never runs (a shell command, an edit before `npm install`) is still caught, with no baseline file to write or commit."
+          "description": "What the hook takes a missing `.design-delta/hook-baseline.json` to mean. `\"record\"` (the default) records whatever `verify` finds on the hook's first run as the drift it does not block on, which suits a project adopting design-delta with drift already there. `\"empty\"` takes it as an empty baseline: the hook records nothing before an edit and blocks on every gating finding after one, until it is fixed, which suits a project that holds `verify` at zero gating findings, so drift made where the hook never runs (a shell command, an edit before `npm install`) is still caught, with no baseline file to commit."
         }
       }
     }

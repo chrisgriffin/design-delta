@@ -4,4 +4,4 @@
 - [x] T002 schema: `hook.missingBaseline` in `schema/config.schema.json`; regenerate `docs/config-reference.md`
 - [x] T003 hook template in `src/cli/commands/dock.mjs` reads the setting; header names it
 - [x] T004 `docs/cli.md` § dock says when to use it; CHANGELOG is generated at release
-- [ ] T005 gate: `npm run verify`, knip, runnable
+- [x] T005 gate: `npm run verify`, knip, runnable

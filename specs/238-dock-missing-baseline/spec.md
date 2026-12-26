@@ -26,4 +26,4 @@ baseline means an empty one.
 - [x] 2. With it set and no baseline file, the case above exits 2 on the edit and names the finding, and keeps doing so until it is fixed.
 - [x] 3. Without it, the hook behaves as it does in 0.32.1.
 - [x] 4. `docs/cli.md` and the hook's header say when to use it.
-- [ ] 5. **Runnable:** `NODE_OPTIONS=--experimental-vm-modules npx jest __tests__/adoption-path-dock.test.js -t "missing baseline means empty" 2>&1 | grep -qE "Tests:.* [1-9][0-9]* passed"` exits 0. It exits 1 today: the work adds that test.
+- [x] 5. **Runnable:** `NODE_OPTIONS=--experimental-vm-modules npx jest __tests__/adoption-path-dock.test.js -t "missing baseline means empty" 2>&1 | grep -qE "Tests:.* [1-9][0-9]* passed"` exits 0. It exits 1 today: the work adds that test.
