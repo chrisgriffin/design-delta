@@ -155,7 +155,6 @@ function isFactory(ts, fn) {
   const inner = innerFunctionNames(ts, fn)
   const makesOne = node => {
     const expr = stripExpression(ts, node)
-    if (!expr) return false
     if (ts.isIdentifier(expr)) return inner.has(expr.text)
     if (ts.isObjectLiteralExpression(expr))
       return expr.properties.some(property =>
@@ -443,9 +442,7 @@ function findExportedComponents(ts, sourceFile) {
     // rules it out.
     if (
       !isPascalCase(name ?? "Anonymous") &&
-      (!entry.isDefault ||
-        HOOK_NAME.test(name ?? "") ||
-        isFactory(ts, resolved.fn))
+      (!entry.isDefault || HOOK_NAME.test(name) || isFactory(ts, resolved.fn))
     )
       continue
     const viaExport = {

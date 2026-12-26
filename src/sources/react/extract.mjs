@@ -1389,15 +1389,8 @@ export function listComponents(files, { tsModuleName, root, titles }) {
 }
 
 // A file's syntax, or undefined when it is missing or cannot be read.
-function readSyntax(ts, file, options, root) {
-  try {
-    return defaultFs.existsSync(file)
-      ? parseFile(ts, file, options, root)
-      : undefined
-  } catch {
-    return undefined
-  }
-}
+const readSyntax = (ts, file, options, root) =>
+  defaultFs.existsSync(file) ? parseFile(ts, file, options, root) : undefined
 
 /**
  * Every `.tsx` file under the configured `paths.componentsDir` that is not

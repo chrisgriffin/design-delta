@@ -275,6 +275,7 @@ describe("a default export with a lowercase name", () => {
       "its children",
       "card(p: P & { children?: unknown }) { return p.children }",
     ],
+    ["a spread object", "card(p: P) { return { ...p } as unknown as null }"],
   ])("is one when it renders through %s", (_how, body) => {
     const census = read({
       "card.tsx": `declare const render: (p: unknown) => null\ntype P = { a?: string }\nexport default function ${body}`,
@@ -295,6 +296,10 @@ describe("a default export with a lowercase name", () => {
     [
       "a list of them",
       "makeChip() { const Chip = () => <b />; return [Chip] }",
+    ],
+    [
+      "an object of them, as methods",
+      "makeChip() { return { Chip() { return <b /> } } }",
     ],
   ])("is not one when it returns %s", (_what, body) => {
     expect(
