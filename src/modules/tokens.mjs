@@ -880,10 +880,21 @@ function comparableForm(value, { unit, type, code = false }) {
       value: String(round4(Number(duration[1]) * scale)),
     }
   }
+  // A curve's four points, rounded as every other number here is: a design
+  // tool stores a rounded copy, a code token the points as written (#278).
+  const curve = /^cubic-bezier\(([^()]*)\)$/.exec(text)
+  const points = curve?.[1].split(",").map(point => point.trim())
+  if (points?.length === 4 && points.every(point => NUMBER.test(point)))
+    return {
+      kind: "cubicBezier",
+      value: points.map(point => String(round4(Number(point)))).join(", "),
+    }
   if (/^(font|effect)\(/.test(text)) return null
   if (/^-?\d*\.?\d+(%|deg|vw|vh|ch|ex)$/.test(text)) return null
   return { kind: "text", value: normalizeValueForCompare(value) }
 }
+
+const NUMBER = /^-?\d*\.?\d+$/
 
 // The token `$type`s whose value is a unitless number, compared as one.
 const NUMBER_TYPES = new Set(["fontWeight", "number"])

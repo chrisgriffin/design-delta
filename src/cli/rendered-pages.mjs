@@ -11,6 +11,7 @@ import { resolvePaths } from "../core/config.mjs"
 import { collectFilesSorted, toPosixRelative } from "../core/paths.mjs"
 import { hashJson } from "../core/state.mjs"
 import { compareStrings, formatList } from "../core/text.mjs"
+import { STYLE_EXTENSIONS } from "../sources/css-tokenizer.mjs"
 import { createImportResolver, importsIn } from "../sources/imports.mjs"
 import {
   RENDERED_FILE,
@@ -19,10 +20,6 @@ import {
 import { readDesignSnapshot } from "./design-snapshot.mjs"
 
 const OBSERVE = "run `design-delta observe`"
-
-// Every language a stylesheet is written in: this only asks whether the file
-// changed, so nothing here has to parse it.
-const STYLESHEETS = [".css", ".scss", ".sass", ".less", ".styl"]
 
 // `_` keys are comments, as everywhere in the config.
 const named = block =>
@@ -186,7 +183,7 @@ export function sharedStyleHashes(
     ]
       .filter(([dir]) => Boolean(dir))
       .flatMap(([dir, key]) =>
-        under(dir, STYLESHEETS, key)
+        under(dir, STYLE_EXTENSIONS, key)
           .filter(file => !isOwn(file))
           .map(file => [file, key]),
       ),
@@ -303,6 +300,14 @@ function olderSnapshot(snapshot, file) {
               "before it read pages pressed, checked and disabled, so those are not checked",
             ),
           ]),
+    ...(components.some(({ elements, narrow }) => elements && !narrow)
+      ? [
+          older(
+            "rendered-snapshot-no-narrow",
+            "without the page at a phone's width, so a style a breakpoint changes can read as another token's",
+          ),
+        ]
+      : []),
   ]
 }
 
@@ -311,7 +316,7 @@ function olderSnapshot(snapshot, file) {
  *
  * @param {object} config
  * @param {{root: string, snapshotDir: string, contracts: object[]}} options
- * @returns {{skipped: string|null, outOfDate: string|null, diagnostics: object[], observations: Array<{id: string, reason?: string, variables?: string[], used?: string[], elements?: object[], states?: object[], interactions?: string[]}>}}
+ * @returns {{skipped: string|null, outOfDate: string|null, diagnostics: object[], observations: Array<{id: string, reason?: string, variables?: string[], used?: string[], elements?: object[], narrow?: object, states?: object[], interactions?: string[]}>}}
  *   `skipped` says what was not read, for `audit`'s `skipped`: no usable
  *   snapshot, or the pages that could not be read. A component whose code or
  *   styles were edited since is in `outOfDate` instead: the page itself was
@@ -391,12 +396,13 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
       stale.push({ id, reason })
       return { id, reason }
     }
-    const { variables, used, usedHash, elements, states } = entry
+    const { variables, used, usedHash, elements, narrow, states } = entry
     return {
       id,
       variables,
       ...(used && usedHash === pages && edited.length === 0 ? { used } : {}),
       elements,
+      narrow,
       states,
       interactions,
     }

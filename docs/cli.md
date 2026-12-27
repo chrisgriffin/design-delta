@@ -1519,6 +1519,11 @@ so a value with no JSON spelling (a non-finite number becomes `null`) fails
 here rather than at `audit`. A value the tool gives no finite number for, such
 as a text style's `lineHeight: {unit: "AUTO"}`, is omitted; a malformed raw
 entry (`null` in a list) is skipped with its reason, and the rest ingests.
+An easing variable holding a cubic bezier is stored as
+`cubic-bezier(x1, y1, x2, y2)`, the spelling a code `cubicBezier` token
+renders as, and both sides' points are compared rounded to four places; any
+other easing type (a spring, a named preset) is skipped by name, with its
+type as the reason.
 
 ### A partial gather never drops another pass's fields
 
@@ -1631,7 +1636,13 @@ is how utility classes, CSS-in-JS and preprocessor output are checked.
 
 Each token has to reach the page as a custom property. A page without the
 declared token's property reads as `styles/rendered-unchecked`, never as a
-hardcoded value. Pages are read at 1280 by 800.
+hardcoded value. A page whose own stylesheet does not load counts as not read,
+since it would show the component unstyled.
+
+**Pages are read at 1280 by 800, and once at rest at 390 wide.** A contract
+states the value a stylesheet starts from, so a declared style that a breakpoint
+moves to another token on the wide page is no finding when the narrow one
+follows the declared token. A value typed into a media query still is.
 
 **Each page is read at rest, on hover, on keyboard focus, pressed, checked and
 disabled.** Each state is judged against the variants a contract declares for it

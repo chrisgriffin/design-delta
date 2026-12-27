@@ -30,6 +30,12 @@ export function servePages(respond) {
   return served
 }
 
+/** Answers with the HTML `pages` holds for each path. */
+export const respondWith = pages => (url, response) => {
+  response.setHeader("content-type", "text/html")
+  response.end(pages[url])
+}
+
 /** A command run quietly against the project `rootOf()` names when it runs. */
 export const runAgainst =
   rootOf =>

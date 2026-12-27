@@ -43,10 +43,10 @@ through `release-pr.yml`. Merging it runs steps 4 and 5 above.
 ## What this repo ships
 
 - The `design-delta` npm package, published to the public npm registry
-  (`https://registry.npmjs.org`, unscoped) with the `NPM_TOKEN` secret by
-  step 4's own job —
+  (`https://registry.npmjs.org`, unscoped) by step 4's own job —
   not a separate workflow reacting to `release: published`, for the same
-  `GITHUB_TOKEN` reason the fixed text gives above.
+  `GITHUB_TOKEN` reason the fixed text gives above. How that job signs in to
+  npm: [Signing in to npm](#signing-in-to-npm).
 - The package carries `src/`, `schema/`, `docs/` and `skills/`
   (`package.json`'s `files`), and exposes the single `design-delta` bin.
 - `server.json`, at the repo root, describes the `design-delta mcp` server
@@ -59,10 +59,19 @@ through `release-pr.yml`. Merging it runs steps 4 and 5 above.
 - The tag is also what a consumer pins `action.yml`, this repo's composite
   GitHub Action, to — see [the GitHub Action reference](./github-action.md).
 
+## Signing in to npm
+
+The publish signs in as the workflow run itself, through npm's trusted
+publishing, and falls back to the `NPM_TOKEN` secret. The shared workflow's
+[README](https://github.com/chrisgriffin/workflows#_reusable-create-github-releaseyml--the-github-release)
+says how to turn it on, how to tell that a release used it, and when the
+secret can go. The values to enter for this package on npmjs.com:
+owner `chrisgriffin`, repository `design-delta`, workflow filename `create-github-release.yml`, no environment, and `npm publish` allowed.
+
 ## Manual steps
 
-- None in the normal path: merging `release/next` tags, releases and
-  publishes in one job.
+- None in the normal path, once npm knows this repo (above): merging
+  `release/next` tags, releases and publishes in one job.
 - To retry step 4's publish without re-cutting the release, run Create
   GitHub Release from `main` in the Actions tab. The called workflow
   publishes `main`'s version, and skips one the registry already has.

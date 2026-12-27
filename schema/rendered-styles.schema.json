@@ -121,6 +121,33 @@
             "$ref": "#/$defs/element"
           }
         },
+        "narrow": {
+          "type": "object",
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "required": ["reason"]
+            },
+            {
+              "required": ["elements"]
+            }
+          ],
+          "properties": {
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Why the page was not read at that width."
+            },
+            "elements": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/element"
+              },
+              "description": "Each element with only the styles that differ from the page at rest."
+            }
+          },
+          "description": "The page at rest at a phone's width, 390 pixels, below the breakpoints a stylesheet starts from. Absent on a snapshot an earlier version saved."
+        },
         "states": {
           "type": "array",
           "items": {

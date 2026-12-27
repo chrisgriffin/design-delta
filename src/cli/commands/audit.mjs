@@ -215,6 +215,7 @@ import { todayFor } from "../today.mjs"
 import {
   RULES as styleRules,
   registry as styleRegistry,
+  runShadowTokenTypeCheck,
   runStylesCheck,
   runUnreadStylingCheck,
   runDesignBindingsCheck,
@@ -1034,6 +1035,11 @@ export async function runAudit(cmdArgv, ctx) {
         finding => finding.ruleId === "styles/rendered-unchecked",
       )
       styledOnPage = new Set([...judged.keys()].filter(id => judged.get(id)))
+      // The page shows what the stylesheet's text could not.
+      styleFindings = styleFindings.filter(
+        ({ ruleId, entity }) =>
+          ruleId !== "styles/styling-unread" || !styledOnPage.has(entity),
+      )
       renderedCounts = {
         renderedComponents: judged.size,
         renderedBindings: [...judged.values()].reduce((sum, n) => sum + n, 0),
@@ -1069,8 +1075,20 @@ export async function runAudit(cmdArgv, ctx) {
           renames,
           stateResult.state?.tokenParts,
         ),
+        // The code half reads the staged stylesheets; the spec half, under
+        // --staged, only the staged contracts.
+        runShadowTokenTypeCheck(
+          contractsResult.contracts,
+          styleCensus,
+          tokenCensus,
+          config,
+          { contractInScope: ({ file }) => inScope(file) },
+        ),
       )
-    else notRun.add("styles/token-gone")
+    else {
+      notRun.add("styles/token-gone")
+      notRun.add("styles/shadow-token-type")
+    }
 
     // Design-side bindings (issue #401): needs the design component census
     // (for `usedVars`), the token census (as the candidate match set), and

@@ -202,7 +202,7 @@ export const RULES = [
     surface: "styles",
     defaultSeverity: "review",
     description:
-      "The component's styling was not checked. Either its contract names no stylesheet in `sources.code.styles` while the code sets class names, inline styles or styles written in script, or imports a stylesheet; or the contract names a stylesheet and declares no `styles` to compare with it. Only a `.css` or `.scss` file the contract names is read. A component that sets no styling of its own, or only passes on what its caller gives it, is not reported.",
+      "The component's styling was not checked. Either its contract names no stylesheet in `sources.code.styles` while the code sets class names, inline styles or styles written in script, or imports a stylesheet; or the contract names a stylesheet and declares no `styles` to compare with it; or that stylesheet sets some of the declared styles through a variable or a mixin of its own language, or is written in an indented syntax, and its text does not say what they come to. A component whose page `design-delta observe` read is not reported. A component that sets no styling of its own, or only passes on what its caller gives it, is not reported.",
   },
   {
     id: "styles/token-gone",
@@ -210,6 +210,13 @@ export const RULES = [
     defaultSeverity: "warn",
     description:
       "The contract binds a token that the last `design-delta snapshot` recorded and the tokens file no longer has. The message names the token it was renamed to, or says that no new token has its value. A token no snapshot ever recorded is not reported. Needs the token census, so `audit --styles` on its own does not run it.",
+  },
+  {
+    id: "styles/shadow-token-type",
+    surface: "styles",
+    defaultSeverity: "error",
+    description:
+      "A `box-shadow` names a color token, in the stylesheet or in the contract's `boxShadow` binding. A browser drops that declaration, so no shadow is drawn: a shadow binds a token holding a whole shadow (design-delta's ADR-007). Every rule of the stylesheet is read, whether or not it maps to an anatomy element; a stylesheet several contracts name is read once, each selector reported against the contract whose root selector it is under, else against the stylesheet. A color inside a longer shadow value (`0 1px 2px var(--c)`) is not reported. Needs the token census, so `audit --styles` on its own does not run it.",
   },
   {
     id: "styles/design-binding-missing",
@@ -273,7 +280,8 @@ export function buildFileIndex(fileCensus) {
   const topLevelSelectors = fileCensus.selectors
     .filter(entry => entry.parent === null)
     .map(entry => entry.selector)
-  return { bySelector, byParent, topLevelSelectors }
+  const { indented } = fileCensus
+  return { bySelector, byParent, topLevelSelectors, indented }
 }
 
 // ---------------------------------------------------------------------------
@@ -923,6 +931,7 @@ export function resolveCssFinest(
           const decl = declarations.get(short)
           found =
             decl.kind === "literal" ||
+            decl.kind === "unresolved" ||
             (decl.kind === "var" && !SHARED_SHORTHANDS.has(short))
               ? decl
               : {
@@ -942,7 +951,7 @@ export function resolveCssFinest(
 /**
  * Compare ONE property (base or a mapped variant's own subset) for one
  * element. Returns a list of `{rule, slots}` outcomes — `rule` one of
- * "missing" | "mismatch" | "raw" | "unexpected"; more than one may co-occur
+ * "missing" | "mismatch" | "raw" | "unexpected" | "unread"; more than one may co-occur
  * when different finest slots land in different buckets (e.g. `blockStart`
  * missing while `blockEnd` mismatches) — each still a real, distinct fact,
  * not noise.
@@ -951,6 +960,8 @@ export function resolveCssFinest(
  * @param {*} contractRawValue whatever `readPropPath` found (may be `undefined`)
  * @param {Map<string, object>} declarations the mapped selector's declarations
  * @param {string} cssVarPrefix `conventions.cssVarPrefix`
+ * @param {{mixes?: boolean}} [options] whether the selector takes styles its
+ *   text does not show, so one it lacks is "unread", not "missing"
  * @returns {Array<{rule: string, slots: string[], detail?: object[]}>}
  */
 export function compareProperty(
@@ -958,6 +969,7 @@ export function compareProperty(
   contractRawValue,
   declarations,
   cssVarPrefix,
+  { mixes = false } = {},
 ) {
   const contractFinest = resolveContractFinest(
     contractRawValue,
@@ -999,6 +1011,7 @@ export function compareProperty(
   const missing = []
   const mismatch = []
   const raw = []
+  const unread = []
 
   for (const slot of def.finestSlots) {
     const contractSlot = contractFinest[slot]
@@ -1011,7 +1024,11 @@ export function compareProperty(
 
     const cssSlot = cssFinest[slot]
     if (cssSlot === undefined) {
-      missing.push(slot)
+      ;(mixes ? unread : missing).push(slot)
+      continue
+    }
+    if (cssSlot.kind === "unresolved") {
+      unread.push(slot)
       continue
     }
     // A COMPOUND value (`border: 1px solid var(--c)`, `padding: var(--a)
@@ -1034,6 +1051,7 @@ export function compareProperty(
   }
 
   const outcomes = []
+  if (unread.length) outcomes.push({ rule: "unread", slots: unread })
   if (missing.length) outcomes.push({ rule: "missing", slots: missing })
   if (mismatch.length)
     outcomes.push({
@@ -1054,11 +1072,18 @@ export function compareProperty(
 // The checker.
 // ---------------------------------------------------------------------------
 
+const isUnread = ({ rule }) => rule === "unread"
+
 function slotNote(def, slots) {
   return def.finestSlots.length > 1 ? ` [${slots.join(", ")}]` : ""
 }
 
-function emitOutcome(outcome, def, { emit, id, elementName, variantNote }) {
+function emitOutcome(outcome, def, ctx) {
+  const { emit, id, elementName, variantNote } = ctx
+  if (outcome.rule === "unread") {
+    ctx.unread.add(`${elementName}.${def.key}`)
+    return
+  }
   const entity = `${id}.${elementName}`
   const note = slotNote(def, outcome.slots)
 
@@ -1110,7 +1135,8 @@ function emitOutcome(outcome, def, { emit, id, elementName, variantNote }) {
   })
 }
 
-function processPropertySet(base, declarations, cssVarPrefix, ctx) {
+function processPropertySet(base, selectorEntry, cssVarPrefix, ctx) {
+  const { declarations, mixes } = selectorEntry
   // Two contract spellings can name ONE CSS property: `border.width` and
   // `borderWidth` both read `border-width`. A stylesheet longhand that
   // satisfies the spelling the contract used must not also be "unexpected"
@@ -1131,8 +1157,15 @@ function processPropertySet(base, declarations, cssVarPrefix, ctx) {
       // undeclared spelling claims it, so `border-width` with neither
       // spelling declared is not reported twice.
       for (const name of cssNames) addressedCssNames.add(name)
-    } else ctx.onCompared()
-    const outcomes = compareProperty(def, rawValue, declarations, cssVarPrefix)
+    }
+    const outcomes = compareProperty(
+      def,
+      rawValue,
+      declarations,
+      cssVarPrefix,
+      { mixes },
+    )
+    if (rawValue !== undefined && !outcomes.some(isUnread)) ctx.onCompared()
     for (const outcome of outcomes) emitOutcome(outcome, def, ctx)
   }
 }
@@ -1212,6 +1245,21 @@ export function runUnreadStylingCheck(contracts, stylingCensus, config = {}) {
   return findings
 }
 
+// What an indented stylesheet, which is not read as text, says of a selector.
+const NOTHING_SHOWN = { declarations: new Map(), mixes: true }
+
+// One finding for all of a component's styles that its stylesheet declares in
+// a way its text does not show (issue #161).
+function reportUnread(emit, id, stylesPath, styles) {
+  if (styles.size === 0) return
+  const unread = [...styles].sort(compareEntities)
+  emit("styles/styling-unread", {
+    entity: id,
+    message: `part of the styling of "${id}" was not checked: "${stylesPath}" works out ${formatList(unread)} when it is compiled. Name the component's page under \`rendered\` and run \`design-delta observe\` to check it`,
+    data: { stylesheet: stylesPath, unread },
+  })
+}
+
 /**
  * Compare every loaded contract's `styles` against its own censused
  * stylesheet and emit D5 findings. Pure — never reads fs/network, never
@@ -1264,6 +1312,13 @@ export function runStylesCheck(
       ? contract.styles
       : {}
 
+    // The styles this text declares through a variable or a mixin, which it
+    // does not say the value of.
+    const unread = new Set()
+    const { indented } = fileIndex
+    const entryOf = selector =>
+      indented ? NOTHING_SHOWN : fileIndex.bySelector.get(selector)
+
     // The root resolves FIRST — a child's descendant form (`.button .icon`)
     // and a child's variant under the root's modifier both need it.
     const rootSelector = isPlainObject(anatomy.root)
@@ -1277,12 +1332,9 @@ export function runStylesCheck(
       const node = nodesByName.get(elementName)
       if (!isPlainObject(node) || node.type === "instance") continue // delegated elsewhere
 
-      const elementSelector = locateElementSelector(
-        node,
-        elementName,
-        fileIndex,
-        { rootSelector },
-      )
+      const elementSelector = indented
+        ? ""
+        : locateElementSelector(node, elementName, fileIndex, { rootSelector })
       if (elementSelector === null) {
         emit("styles/element-unmapped", {
           entity: `${id}.${elementName}`,
@@ -1295,13 +1347,11 @@ export function runStylesCheck(
       const elementStyles = isPlainObject(stylesByElement[elementName])
         ? stylesByElement[elementName]
         : {}
-      const baseSelectorEntry = fileIndex.bySelector.get(elementSelector)
-
       processPropertySet(
         isPlainObject(elementStyles.base) ? elementStyles.base : {},
-        baseSelectorEntry.declarations,
+        entryOf(elementSelector),
         cssVarPrefix,
-        { emit, onCompared, id, elementName, variantNote: "" },
+        { emit, onCompared, unread, id, elementName, variantNote: "" },
       )
 
       const variants = Array.isArray(elementStyles.variants)
@@ -1311,16 +1361,13 @@ export function runStylesCheck(
       variants.forEach(variant => {
         if (!isPlainObject(variant) || !isPlainObject(variant.when)) return
 
-        const variantSelector = locateVariantSelector(
-          elementSelector,
-          variant.when,
-          fileIndex,
-          {
-            props: contract.props,
-            isRoot: elementName === "root",
-            rootSelector,
-          },
-        )
+        const variantSelector = indented
+          ? ""
+          : locateVariantSelector(elementSelector, variant.when, fileIndex, {
+              props: contract.props,
+              isRoot: elementName === "root",
+              rootSelector,
+            })
         if (variantSelector === null) {
           emit("styles/variant-unmapped", {
             entity: `${id}.${elementName}`,
@@ -1330,7 +1377,6 @@ export function runStylesCheck(
           return
         }
 
-        const variantEntry = fileIndex.bySelector.get(variantSelector)
         const variantProps = {}
         for (const key of Object.keys(variant)) {
           if (key === "when") continue
@@ -1339,11 +1385,12 @@ export function runStylesCheck(
 
         processPropertySet(
           variantProps,
-          variantEntry.declarations,
+          entryOf(variantSelector),
           cssVarPrefix,
           {
             emit,
             onCompared,
+            unread,
             id,
             elementName,
             variantNote: ` (variant ${describeWhen(variant.when)})`,
@@ -1351,6 +1398,7 @@ export function runStylesCheck(
         )
       })
     }
+    reportUnread(emit, id, stylesPath, unread)
   }
 
   return sortFindings(findings)
@@ -1467,6 +1515,149 @@ export function runGoneTokensCheck(
         data: { token, elements: names, ...data },
       })
     }
+  return sortFindings(findings)
+}
+
+// A whole `box-shadow` value that is one color token's var, or a contract
+// `boxShadow` binding to one (issue #287): the browser drops it, and
+// `compareProperty` compares names only. Read over EVERY rule of the
+// stylesheet, since a selector no anatomy element maps to is otherwise unread.
+function colorTokensByVar(tokens, cssVarPrefix) {
+  // Reversed, so the first id by sort order is the one a shared var keeps.
+  const colors = sortById(tokens.filter(t => t.$type === "color")).reverse()
+  return new Map(
+    colors.map(token => [
+      candidateVarName(token.id, cssVarPrefix),
+      collapseModeId(token.id),
+    ]),
+  )
+}
+
+const NOT_DRAWN =
+  "is a color, not a shadow: a browser drops the declaration, so no shadow is drawn"
+
+// A selector is a contract's when it is that contract's root selector, or
+// starts with it and goes on past the class name (`.badge img`,
+// `.badge:hover`), never into a longer one (`.badge-row`).
+function underSelector(selector, rootSelector) {
+  if (!selector.startsWith(rootSelector)) return false
+  const next = selector.charAt(rootSelector.length)
+  return next === "" || !/[\w-]/.test(next)
+}
+
+// Which contract a selector of a stylesheet several contracts name belongs
+// to: the one contract whose root selector it falls under, or null.
+function selectorOwner(selector, sharers, index) {
+  const owners = sharers.filter(({ contract }) => {
+    const rootSelector = locateElementSelector(
+      contract.anatomy?.root,
+      "root",
+      index,
+    )
+    return rootSelector !== null && underSelector(selector, rootSelector)
+  })
+  return owners.length === 1 ? owners[0].id : null
+}
+
+/**
+ * Report each `box-shadow` that names a color token: once per stylesheet a
+ * contract names, at any selector, and in a contract's `boxShadow` binding.
+ * A selector of a stylesheet several contracts name is reported against the
+ * one whose root it is under, else against the stylesheet itself.
+ *
+ * @param {Array<{id: string, file?: string, contract: object}>} contracts
+ * @param {{files: Array<{file: string, selectors: object[]}>}} styleCensus
+ * @param {{tokens: object[]}} tokenCensus
+ * @param {object} [config] the project's (unresolved) config
+ * @param {{contractInScope?: (entry: object) => boolean}} [options] which
+ *   contracts' own bindings to read (`--staged` reads the staged ones)
+ * @returns {object[]} findings
+ */
+export function runShadowTokenTypeCheck(
+  contracts,
+  styleCensus,
+  { tokens },
+  config = {},
+  { contractInScope = () => true } = {},
+) {
+  const {
+    rules: rulesConfig,
+    conventions: { cssVarPrefix },
+  } = resolveConfig(config)
+  const findings = []
+  const options = { rulesConfig, registry }
+  const emitCode = createEmitter(findings, {
+    ...options,
+    side: "code",
+    subjectKeys: ["selector", "property"],
+  })
+  const emitSpec = createEmitter(findings, {
+    ...options,
+    side: "spec",
+    subjectKeys: ["element", "property", "token"],
+  })
+  const colorByVar = colorTokensByVar(tokens, cssVarPrefix)
+  const sorted = sortById(contracts)
+  const files = new Map(styleCensus.files.map(f => [f.file, f]))
+  const byStylesheet = Map.groupBy(
+    sorted,
+    ({ contract }) => contract.sources?.code?.styles,
+  )
+
+  for (const [path, sharers] of byStylesheet) {
+    const file = files.get(path)
+    if (!file) continue
+    const index = sharers.length > 1 ? buildFileIndex(file) : null
+    for (const { selector, declarations } of file.selectors) {
+      const shadow = declarations.find(d => d.property === "box-shadow")
+      const token = shadow?.kind === "var" && colorByVar.get(shadow.varName)
+      if (!token) continue
+      const entity = index
+        ? (selectorOwner(selector, sharers, index) ?? file.file)
+        : sharers[0].id
+      const whose =
+        entity === file.file
+          ? `the stylesheet "${file.file}", which ${formatList(sharers.map(({ id }) => `"${id}"`))} name,`
+          : `"${entity}"'s stylesheet`
+      emitCode("styles/shadow-token-type", {
+        entity,
+        message: `${whose} sets "box-shadow" on "${selector}" to "${shadow.varName}", the token "${token}", which ${NOT_DRAWN}`,
+        data: {
+          file: file.file,
+          selector,
+          property: "boxShadow",
+          var: shadow.varName,
+          token,
+          $type: "color",
+        },
+      })
+    }
+  }
+
+  for (const entry of sorted) {
+    if (!contractInScope(entry)) continue
+    const { id, contract } = entry
+    const styles = contract.styles ?? {}
+    for (const element of Object.keys(styles).sort(compareEntities)) {
+      const { base, variants = [] } = styles[element]
+      const bound = new Set(
+        [base, ...variants].map(set => set?.boxShadow?.token).filter(Boolean),
+      )
+      for (const tokenId of [...bound].sort(compareEntities)) {
+        if (!colorByVar.has(candidateVarName(tokenId, cssVarPrefix))) continue
+        emitSpec("styles/shadow-token-type", {
+          entity: id,
+          message: `contract "${id}" binds "${element}"'s "boxShadow" to the token "${tokenId}", which ${NOT_DRAWN}`,
+          data: {
+            element,
+            property: "boxShadow",
+            token: tokenId,
+            $type: "color",
+          },
+        })
+      }
+    }
+  }
   return sortFindings(findings)
 }
 

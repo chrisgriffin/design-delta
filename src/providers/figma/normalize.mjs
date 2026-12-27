@@ -617,9 +617,28 @@ function typedVariableValue(raw, resolvedType) {
   // plain `<n>s` duration and never learns the word TIMING.
   if (resolvedType === "TIMING" && typeof raw === "number")
     return finite4(raw) === undefined ? undefined : `${finite4(raw)}s`
+  if (resolvedType === "EASING") return easingOf(raw).value
   if (typeof raw === "number") return finite4(raw)
   // `null` is no value: the schema's mode map has no spelling for it.
   return raw === null ? undefined : raw
+}
+
+// The tool's EASING type (issue #278): a `CUSTOM_CUBIC_BEZIER` is rendered as
+// the `cubic-bezier(…)` a code `cubicBezier` token renders as, so the engine
+// never learns the word EASING. Any other easing has no such spelling, and
+// `reason` says why, in a skip's words.
+function easingOf(raw) {
+  const type =
+    isRecord(raw) && typeof raw.type === "string" ? raw.type : "of no type"
+  if (type !== "CUSTOM_CUBIC_BEZIER")
+    return { reason: `${type}, not a custom cubic bezier` }
+  const curve = raw.easingFunctionCubicBezier
+  const points = isRecord(curve)
+    ? [curve.x1, curve.y1, curve.x2, curve.y2].map(finite4)
+    : []
+  return points.length === 4 && points.every(n => n !== undefined)
+    ? { value: `cubic-bezier(${points.join(", ")})` }
+    : { reason: `${type} without four finite points` }
 }
 
 // The one string every reader can still compare (`value` is required and a
@@ -760,6 +779,8 @@ function censusVariables(payload, index) {
   const nameLookup = id => nameById.get(id) ?? index?.nameById?.get(id)
   const tokens = []
   const unresolvedPairs = new Set()
+  // name → the easings it holds that are not a cubic bezier (issue #278)
+  const otherEasings = new Map()
   let skipped = 0
   for (const variable of variables) {
     if (typeof variable.name !== "string" || variable.name === "") {
@@ -770,6 +791,7 @@ function censusVariables(payload, index) {
     const modeNames = modeNamesOf(collection)
     const values = {}
     let aliasOf
+    const namedModes = new Set()
     for (const [modeId, raw] of Object.entries(valuesByModeOf(variable))) {
       const modeName = modeNames.get(modeId) || modeId
       // A color-plus-opacity pair (issue #517) is resolved here, through the
@@ -788,6 +810,17 @@ function censusVariables(payload, index) {
         if (pair.color?.type === "VARIABLE_ALIAS")
           aliasOf = nameLookup(pair.color.id) || aliasOf || pair.color.id
         continue
+      }
+      if (variable.resolvedType === "EASING") {
+        const target = resolveHalf(raw, valueLookup, modeName)
+        const { reason } = target === null ? {} : easingOf(target)
+        if (reason) {
+          const list = otherEasings.get(variable.name) ?? []
+          list.push(`in mode "${modeName}" is ${reason}`)
+          otherEasings.set(variable.name, list)
+          namedModes.add(modeName)
+          continue
+        }
       }
       const typed = typedVariableValue(raw, variable.resolvedType)
       if (typed && typeof typed === "object" && typed.alias) {
@@ -817,7 +850,8 @@ function censusVariables(payload, index) {
       modeNames.get(collection?.defaultModeId) || Object.keys(values)[0]
     const value = renderVariableValue(values[defaultMode])
     if (value === null) {
-      skipped++
+      // Counted unless the default mode's own easing is named above.
+      if (!namedModes.has(defaultMode)) skipped++
       continue
     }
     const token = {
@@ -832,20 +866,23 @@ function censusVariables(payload, index) {
     if (aliasOf) token.aliasOf = aliasOf
     tokens.push(token)
   }
+  const unresolved = [
+    ...[...unresolvedPairs].map(name => ({
+      name,
+      reason:
+        "its value is a color alias with a bound opacity, and one of the two points at a variable no gathered file carries — gather every file this one subscribes to, or the pair cannot be resolved",
+    })),
+    ...[...otherEasings].map(([name, easings]) => ({
+      name,
+      reason: `its easing ${easings.join("; ")}, so that has no value to compare and is left out`,
+    })),
+  ].sort((a, b) => compareStrings(a.name, b.name))
   return {
     tokens,
     skipped,
     payloadValid: true,
     ...(malformed.length > 0 ? { malformed } : {}),
-    ...(unresolvedPairs.size > 0
-      ? {
-          unresolved: [...unresolvedPairs].sort(compareStrings).map(name => ({
-            name,
-            reason:
-              "its value is a color alias with a bound opacity, and one of the two points at a variable no gathered file carries — gather every file this one subscribes to, or the pair cannot be resolved",
-          })),
-        }
-      : {}),
+    ...(unresolved.length > 0 ? { unresolved } : {}),
   }
 }
 

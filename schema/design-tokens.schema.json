@@ -78,7 +78,7 @@
         },
         "resolvedType": {
           "type": "string",
-          "description": "A variable's provider type (`COLOR`, `FLOAT`, `STRING`, `BOOLEAN`)."
+          "description": "A variable's provider type (`COLOR`, `FLOAT`, `STRING`, `BOOLEAN`, `TIMING`, `EASING`). A `TIMING` value is rendered with its unit (`0.15s`), an `EASING` one as `cubic-bezier(x1, y1, x2, y2)`."
         },
         "values": {
           "type": "object",

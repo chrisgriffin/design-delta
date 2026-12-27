@@ -8,8 +8,10 @@ class Style {
   constructor(text) {
     this.held = new Map()
     if (text) this.cssText = text
+    this.changed = false
   }
   setProperty(name, value, priority = "") {
+    this.changed = true
     if (name === "all") this.held.clear()
     this.held.set(name, [value, priority])
   }
@@ -21,6 +23,9 @@ class Style {
   }
   getPropertyPriority(name) {
     return this.held.get(name)?.[1] ?? ""
+  }
+  [Symbol.iterator]() {
+    return this.held.keys()
   }
   get cssText() {
     return [...this.held]
@@ -50,24 +55,43 @@ class Style {
  *   its computed styles, as values or functions of the custom properties
  * @param {string} [options.style] its `style` attribute
  * @param {boolean} [options.focusable] whether the keyboard can reach it
+ * @param {string[]} [options.matching] the selectors that match it
  */
 export class FakeElement {
   constructor(
     parentElement,
-    { variables = {}, styles = {}, style, focusable = false } = {},
+    {
+      variables = {},
+      styles = {},
+      style,
+      focusable = false,
+      matching = [],
+    } = {},
   ) {
-    Object.assign(this, { parentElement, variables, styles, focusable })
+    const given = { variables, styles, focusable, matching }
+    Object.assign(this, { parentElement, ...given })
     this.style = new Style(style)
     this.attribute = style !== undefined
+    this.children = []
+    parentElement?.children.push(this)
   }
   hasAttribute() {
-    return this.attribute
+    this.style.changed = false
+    return this.attribute || this.style.held.size > 0
   }
+  // As Chrome does: one changed through `style` and not asked for since is
+  // emptied, not removed.
   removeAttribute() {
+    this.attribute = this.style.changed
     this.style = new Style()
   }
-  matches() {
-    return this.focusable
+  matches(selector) {
+    if (selector.includes("()")) throw new Error(`${selector} is not valid`)
+    return this.focusable || this.matching.includes(selector)
+  }
+  // How large it is laid out; a test that needs it to resize replaces this.
+  getBoundingClientRect() {
+    return { width: 0, height: 0 }
   }
   contains(other) {
     for (let up = other; up; up = up.parentElement) if (up === this) return true

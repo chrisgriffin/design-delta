@@ -13,6 +13,7 @@ import { runRenderedCheck } from "../src/modules/rendered.mjs"
 import {
   renderedLines as lines,
   renderedProject,
+  respondWith,
   servePages,
 } from "./helpers/rendered-pages.mjs"
 import {
@@ -61,10 +62,7 @@ const PAGES = {
     .button { padding-left: calc(var(--a) - var(--b) + 13px) }`),
 }
 
-const served = servePages((url, response) => {
-  response.setHeader("content-type", "text/html")
-  response.end(PAGES[url])
-})
+const served = servePages(respondWith(PAGES))
 
 let root
 const { run, audit, observed, saved, states } = renderedProject(() => root)
@@ -238,9 +236,9 @@ describe("read in a real browser, the cases a quick reading gets wrong", () => {
 describe("a page that breaks in one state", () => {
   // A driver whose probe answers in turn, and whose developer protocol fails
   // each call `fails` names: a method, or a forced pseudo-class ("none" when
-  // the element is let go).
-  const answers = (list, fails = []) => `
-    const answers = ${JSON.stringify(list)}
+  // the element is let go). The page at a phone's width shows what it did.
+  const answers = ([rest, ...later], fails = []) => `
+    const answers = ${JSON.stringify([rest, rest, ...later])}
     const fails = ${JSON.stringify(fails)}
     const send = async (method, params) => {
       const call = method === "CSS.forcePseudoState"
@@ -251,6 +249,7 @@ describe("a page that breaks in one state", () => {
     module.exports = { chromium: { launch: async () => ({
       close: async () => {},
       newContext: async () => ({ newCDPSession: async () => ({ send }), newPage: async () => ({
+        on() {}, setViewportSize: async () => {},
         goto: async () => null, waitForFunction: async () => {},
         close: async () => {}, emulateMedia: async () => {},
         evaluate: async script => script.includes("function probe(") ? answers.shift() : null,
