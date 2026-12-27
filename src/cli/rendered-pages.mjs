@@ -11,6 +11,7 @@ import { resolvePaths } from "../core/config.mjs"
 import { collectFilesSorted, toPosixRelative } from "../core/paths.mjs"
 import { hashJson } from "../core/state.mjs"
 import { compareStrings, formatList } from "../core/text.mjs"
+import { STYLE_EXTENSIONS } from "../sources/css-tokenizer.mjs"
 import { createImportResolver, importsIn } from "../sources/imports.mjs"
 import {
   RENDERED_FILE,
@@ -19,10 +20,6 @@ import {
 import { readDesignSnapshot } from "./design-snapshot.mjs"
 
 const OBSERVE = "run `design-delta observe`"
-
-// Every language a stylesheet is written in: this only asks whether the file
-// changed, so nothing here has to parse it.
-const STYLESHEETS = [".css", ".scss", ".sass", ".less", ".styl"]
 
 // `_` keys are comments, as everywhere in the config.
 const named = block =>
@@ -186,7 +183,7 @@ export function sharedStyleHashes(
     ]
       .filter(([dir]) => Boolean(dir))
       .flatMap(([dir, key]) =>
-        under(dir, STYLESHEETS, key)
+        under(dir, STYLE_EXTENSIONS, key)
           .filter(file => !isOwn(file))
           .map(file => [file, key]),
       ),

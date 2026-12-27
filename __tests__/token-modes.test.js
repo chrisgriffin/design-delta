@@ -15,7 +15,7 @@ import {
   indexTokens,
 } from "../src/providers/figma/normalize.mjs"
 import { runMain, withSyntheticProject } from "./helpers/cli-capture.mjs"
-import { shadowValue } from "./helpers/shadow-value.mjs"
+import { SHADOW_LENGTHS } from "./helpers/shadow-lengths.mjs"
 
 const RULES = ["tokens/design-token-mismatch", "tokens/design-mode-missing"]
 
@@ -211,7 +211,10 @@ describe("censusTokens — an alias resolves in its own mode (#255)", () => {
   })
 
   it("resolves a composite's aliased member in the mode too", async () => {
-    const shadow = shadowValue("{color.border.default}")
+    const shadow = {
+      color: "{color.border.default}",
+      ...SHADOW_LENGTHS,
+    }
     const modes = await censusModes({
       ...COLOR_TOKENS,
       shadow: {

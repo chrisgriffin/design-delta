@@ -45,6 +45,7 @@ import {
   ghostLayerDesignOverrides,
   ruleIds,
 } from "./helpers/cli-audit.mjs"
+import { vividMapping } from "./helpers/token-mapping.mjs"
 
 // Rewrites the project's config through `edit`.
 function editConfig(project, edit) {
@@ -1447,22 +1448,7 @@ describe("design-delta audit — design token value coverage (ADR-003 Phase 5.3)
             },
           },
         },
-        tokenMapping: {
-          collections: {
-            global: { collection: "base", prefix: "acme" },
-            icons: { collection: "icons", prefix: null },
-          },
-          aliasFoldingRules: {
-            groups: {
-              color: [
-                {
-                  when: { index: 0, endsWith: "-vivid" },
-                  template: "vivid{0^~}.{1+}",
-                },
-              ],
-            },
-          },
-        },
+        tokenMapping: vividMapping("acme"),
         designTokens: {
           tokens: [
             { name: "color/fg", value: "#111111", collection: "base" },

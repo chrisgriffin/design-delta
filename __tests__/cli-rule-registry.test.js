@@ -28,7 +28,7 @@ import {
   validateExemptionRuleIds,
 } from "../src/core/rules.mjs"
 import * as index from "../src/index.mjs"
-import { ruleArraysOf } from "./helpers/rule-arrays.mjs"
+import { NOT_REGISTRIES, ruleArraysOf } from "./helpers/rule-arrays.mjs"
 
 const rulesFromIndex = ruleArraysOf(index).flat()
 
@@ -92,12 +92,7 @@ describe("buildFullRuleRegistry", () => {
   // rules-reference.test.js's own — a scanner that matched everything (or
   // nothing) would make the completeness assertions above pass vacuously.
   it("the shape scan rejects a non-descriptor array and accepts a real registry", () => {
-    expect(ruleArraysOf({ notRules: ["tokens", "components"] })).toEqual([])
-    expect(
-      ruleArraysOf({
-        partial: [{ id: "a/b", surface: "tokens", defaultSeverity: "warn" }],
-      }),
-    ).toEqual([])
+    expect(NOT_REGISTRIES.map(ruleArraysOf)).toEqual([[], []])
     expect(ruleArraysOf({ rules: index.tokensRules })).toEqual([
       index.tokensRules,
     ])

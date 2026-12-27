@@ -37,6 +37,7 @@ import {
 } from "../src/cli/commands/dock.mjs"
 
 import { captureIo } from "./helpers/cli-capture.mjs"
+import { makeSkillPackage } from "./helpers/skill-package.mjs"
 
 let root
 
@@ -690,18 +691,6 @@ describe("#55 every generated stub's frontmatter is valid YAML", () => {
 describe("#73 a packaged skill's description, however it is written", () => {
   let pkg
 
-  const ONE_LINE = "---\nname: x\ndescription: One line.\n---\n\n# x\n"
-
-  /** A fixture package: every stub's skill one-line, `overrides` aside. */
-  function writePackage(overrides = {}) {
-    pkg = mkdtempSync(join(tmpdir(), "design-delta-dock-pkg-"))
-    for (const name of ["design-delta", ...LINKED_SKILLS]) {
-      const file = join(pkg, "skills", name, "SKILL.md")
-      mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, overrides[name] ?? ONE_LINE)
-    }
-  }
-
   afterEach(() => rmSync(pkg, { recursive: true, force: true }))
 
   function stubDescription(name) {
@@ -713,7 +702,7 @@ describe("#73 a packaged skill's description, however it is written", () => {
   }
 
   it("#73 a folded description reaches the stub as its text, not the indicator", () => {
-    writePackage({
+    pkg = makeSkillPackage({
       "design-delta-build":
         "---\nname: design-delta-build\ndescription: >-\n  Build a component\n  from its contract.\nmetadata: x\n---\n",
     })
@@ -725,7 +714,7 @@ describe("#73 a packaged skill's description, however it is written", () => {
   })
 
   it("#73 a block description with chomping and indentation indicators reaches the stub on one line", () => {
-    writePackage({
+    pkg = makeSkillPackage({
       "design-delta-token":
         "---\nname: design-delta-token\ndescription: |2+\n    Change a token.\n\n    Then rebuild.\n---\n",
     })
@@ -736,7 +725,7 @@ describe("#73 a packaged skill's description, however it is written", () => {
   })
 
   it("#73 a folded description holding `: `, ` #` or a leading indicator reaches the stub as valid YAML", () => {
-    writePackage({
+    pkg = makeSkillPackage({
       "design-delta-build":
         "---\nname: design-delta-build\ndescription: >-\n  Run an audit.\n  Triggers on: 'design drift'.\n---\n",
       "design-delta-docs":
@@ -755,7 +744,7 @@ describe("#73 a packaged skill's description, however it is written", () => {
   })
 
   it("#73 a block header with a trailing comment is read as a block, not copied through", () => {
-    writePackage({
+    pkg = makeSkillPackage({
       "design-delta-build":
         "---\nname: design-delta-build\ndescription: >- # folded\n  Build a component.\n---\n",
     })
@@ -764,7 +753,7 @@ describe("#73 a packaged skill's description, however it is written", () => {
   })
 
   it("#73 a plain description with indented continuation lines is read whole, not truncated", () => {
-    writePackage({
+    pkg = makeSkillPackage({
       "design-delta-build":
         "---\nname: design-delta-build\ndescription: Build a component\n  from its contract.\nmetadata: x\n---\n",
     })
@@ -775,7 +764,7 @@ describe("#73 a packaged skill's description, however it is written", () => {
   })
 
   it("#73 a plain description starting on the next line is read", () => {
-    writePackage({
+    pkg = makeSkillPackage({
       "design-delta-build":
         "---\nname: design-delta-build\ndescription:\n  Build a component.\n---\n",
     })
@@ -784,7 +773,7 @@ describe("#73 a packaged skill's description, however it is written", () => {
   })
 
   it("#73 a quoted description spanning lines reaches the stub joined and terminated", () => {
-    writePackage({
+    pkg = makeSkillPackage({
       "design-delta-build":
         '---\nname: design-delta-build\ndescription: "Build a: component\n  from its \\"contract\\"."\n---\n',
       "design-delta-docs":
@@ -801,7 +790,7 @@ describe("#73 a packaged skill's description, however it is written", () => {
   })
 
   it("#73 a SKILL.md with a BOM or trailing spaces on its fences is read as before", () => {
-    writePackage({
+    pkg = makeSkillPackage({
       "design-delta-build":
         "\uFEFF---\nname: design-delta-build\ndescription: Build it.\n---\n",
       "design-delta-docs":
@@ -813,7 +802,7 @@ describe("#73 a packaged skill's description, however it is written", () => {
   })
 
   it("#73 a one-line description is copied exactly as before", () => {
-    writePackage()
+    pkg = makeSkillPackage()
     expect(runDock([], ctx({ packageRoot: pkg }))).toBe(0)
     expect(stubDescription("design-delta-docs")).toBe("One line.")
     expect(
@@ -825,7 +814,7 @@ describe("#73 a packaged skill's description, however it is written", () => {
   })
 
   it("#73 a description: line in the body, past the frontmatter, is not read", () => {
-    writePackage({
+    pkg = makeSkillPackage({
       "design-delta-docs":
         "---\nname: design-delta-docs\n---\n\ndescription: not this\n",
     })
@@ -835,7 +824,7 @@ describe("#73 a packaged skill's description, however it is written", () => {
   })
 
   it("#73 a skill with no description fails dock naming the skill, not a TypeError", () => {
-    writePackage({
+    pkg = makeSkillPackage({
       "design-delta-adopt": "---\nname: design-delta-adopt\n---\n\n# adopt\n",
     })
     const { io, stderr: err } = captureIo()

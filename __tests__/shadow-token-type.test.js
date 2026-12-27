@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process"
 
 import { runShadowTokenTypeCheck } from "../src/modules/styles.mjs"
 import { runMain } from "./helpers/cli-capture.mjs"
-import { shadowValue } from "./helpers/shadow-value.mjs"
+import { SHADOW_LENGTHS } from "./helpers/shadow-lengths.mjs"
 import { makeTempRoot, removeTempRoot } from "./helpers/temp-dir.mjs"
 
 const RULE = "styles/shadow-token-type"
@@ -20,7 +20,7 @@ const TOKENS = {
     1: { $type: "color", $value: color },
     2: {
       $type: "shadow",
-      $value: shadowValue(color),
+      $value: { color, ...SHADOW_LENGTHS },
     },
     3: { $type: "string", $value: "0 1px 2px #e6e0d6" },
   },

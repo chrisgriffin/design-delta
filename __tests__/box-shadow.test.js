@@ -9,7 +9,7 @@ import { join } from "node:path"
 import { runRenderedCheck } from "../src/modules/rendered.mjs"
 
 import { runMain } from "./helpers/cli-capture.mjs"
-import { shadowValue } from "./helpers/shadow-value.mjs"
+import { SHADOW_LENGTHS } from "./helpers/shadow-lengths.mjs"
 import {
   makeTempRoot,
   removeTempRoot,
@@ -37,7 +37,10 @@ describe("in the stylesheet", () => {
       "tokens.json": {
         lift: {
           $type: "shadow",
-          $value: shadowValue({ colorSpace: "srgb", components: [0, 0, 0] }),
+          $value: {
+            color: { colorSpace: "srgb", components: [0, 0, 0] },
+            ...SHADOW_LENGTHS,
+          },
         },
       },
       "components/save.tsx":

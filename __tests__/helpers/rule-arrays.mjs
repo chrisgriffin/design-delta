@@ -25,3 +25,9 @@ export function ruleArraysOf(namespace) {
       Array.isArray(value) && value.length > 0 && value.every(isRuleDescriptor),
   )
 }
+
+/** Two namespaces that hold no registry: a list of words, and half a rule. */
+export const NOT_REGISTRIES = [
+  { notRules: ["tokens", "components"] },
+  { partial: [{ id: "a/b", surface: "tokens", defaultSeverity: "warn" }] },
+]
