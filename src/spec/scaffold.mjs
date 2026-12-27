@@ -626,6 +626,9 @@ export function draftStyleProps(propertyDefs, resolveDef, resolveTokenBinding) {
   const todos = []
   let tokenBindingCount = 0
   for (const def of propertyDefs) {
+    // A def only checked where a contract names it is never drafted: a reset's
+    // `outline: none` is not a focus ring (issue #294).
+    if (def.declaredOnly) continue
     const { value, todo, tokenBindings } = draftStyleProperty(
       def,
       resolveDef(def),

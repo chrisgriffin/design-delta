@@ -566,8 +566,17 @@ mechanics like flex direction or alignment, which are implementation, not
 design contract; including them would turn the contract into a second
 stylesheet to keep hand-synced with the real one. The full property list:
 `padding`, `margin`, `inset`, `borderWidth`, `borderRadius`, `gap`, `border`
-(an object: `width`/`color`/`style`), `boxShadow`, `background`, `color`, `maxWidth`,
-`font`, `fontFamily`, `fontSize`, `fontWeight`, `lineHeight`.
+(an object: `width`/`color`/`style`), `outline` (the same object, for a focus
+ring), `boxShadow`, `background`, `color`, `maxWidth`, `font`, `fontFamily`,
+`fontSize`, `fontWeight`, `lineHeight`.
+
+A focus ring is drawn only on focus, so its `outline` goes on the variant for
+that state, `when: { "state": "focus-visible" }` on a `code: "none"` prop. The
+stylesheet's `outline-width` and `outline-color` are compared with it; an
+`outline:` shorthand that holds a `var()` is left uncompared, as `border:` is.
+An element whose contract names no `outline` is not checked for one, and
+`scaffold` drafts none. On the rendered page an outline in `base` is read at
+rest, where a focus ring draws nothing, so it reads as unchecked there.
 
 Every value is either:
 

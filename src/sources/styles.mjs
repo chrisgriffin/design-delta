@@ -301,11 +301,13 @@ export function resolveHeaderSelectors(headerRaw, parentSelector) {
 // ---------------------------------------------------------------------------
 
 // Which longhands a later shorthand declaration overrides, so the census
-// keeps only the declaration that wins the cascade. Only `background` is
-// listed: it is the one shorthand whose single `var()` the style check
-// compares as a binding (issue #38). A shorthand left out keeps today's
+// keeps only the declaration that wins the cascade. `background` is the one
+// shorthand whose single `var()` the style check compares as a binding (issue
+// #38); `outline` is listed so a later hardcoded ring is not read as the bound
+// longhands before it (issue #294). A shorthand left out keeps today's
 // behaviour, where the longhand is reported whatever the order.
 const SHORTHAND_RESETS = {
+  outline: ["outline-color", "outline-style", "outline-width"],
   background: [
     "background-color",
     "background-image",
@@ -485,7 +487,10 @@ export function censusStylesheetText(rawText, { lineComments = true } = {}) {
               if (frame.conditional && entry.unconditional.has(longhand))
                 continue
               entry.declarations.delete(longhand)
-              entry.unconditional.delete(longhand)
+              // An unconditional shorthand sets its longhands, so a
+              // conditional longhand never fills one in (issue #294).
+              if (frame.conditional) entry.unconditional.delete(longhand)
+              else entry.unconditional.add(longhand)
             }
           }
         }
