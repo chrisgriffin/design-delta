@@ -28,7 +28,7 @@ and `styleVariant`; `modules/styles.mjs` gains two `PROPERTY_DEFS` rows, `outlin
 - Published surface: the contract schema (`schema/contract.schema.json`) and
   `docs/contract-authoring-guide.md` § Style properties. No rule added or reworded, so
   `docs/rules.md` is not regenerated. CHANGELOG is written by the release.
-- `scaffold` drafts from `PROPERTY_DEFS`, so it now drafts an outline binding it finds.
+- `scaffold` drafts from `PROPERTY_DEFS`; it skips the declared-only outline defs, so it drafts as before.
 
 ## Edge cases
 
