@@ -4,6 +4,42 @@ design-delta was cut from its earlier, privately developed source at 0.26.0.
 Entries start with the first release from this repo; `release-pr.yml` writes
 each one from the Conventional Commits since the previous tag.
 
+## [0.34.0](https://github.com/chrisgriffin/design-delta/compare/v0.33.0...v0.34.0) (2026-12-26)
+
+### Features
+
+* **figma:** read a native EASING variable as the cubic bezier it holds ([#278](https://github.com/chrisgriffin/design-delta/issues/278)) ([e4fd75e](https://github.com/chrisgriffin/design-delta/commit/e4fd75e2e29097abe4932d1c2153dc5a966866b3))
+
+### Bug Fixes
+
+* **observe:** keep the page whole when a container above resizes ([#281](https://github.com/chrisgriffin/design-delta/issues/281)) ([48a8eab](https://github.com/chrisgriffin/design-delta/commit/48a8eabd478c3243241c7e305e268e12a3049b5b))
+* **rendered:** judge themes by the cascade, widened slots by their carrier ([#282](https://github.com/chrisgriffin/design-delta/issues/282)) ([f872bf3](https://github.com/chrisgriffin/design-delta/commit/f872bf3ed64bf364eb58287e58246305c8f0ab98))
+* **rendered:** stop four wrong answers the page checks give on real projects ([#282](https://github.com/chrisgriffin/design-delta/issues/282)) ([832fe59](https://github.com/chrisgriffin/design-delta/commit/832fe5974fd8c68d14f21a7621ae89818a420235))
+* **scaffold:** leave a preprocessor's variable for a person to fill in ([#161](https://github.com/chrisgriffin/design-delta/issues/161)) ([c3b5888](https://github.com/chrisgriffin/design-delta/commit/c3b5888493d1cf13cfaf1d32d69e67bba60c2292))
+* **styles:** count a mixin called with a block as bringing styles in ([#161](https://github.com/chrisgriffin/design-delta/issues/161)) ([7aa8a0f](https://github.com/chrisgriffin/design-delta/commit/7aa8a0f44e27411d809836b400dc5582d3698077))
+* **styles:** group the shadow check by stylesheet, so no unreachable branch is left ([#287](https://github.com/chrisgriffin/design-delta/issues/287)) ([d78b336](https://github.com/chrisgriffin/design-delta/commit/d78b336af3915b6a6dc45d6f5dc1e403602676a3))
+* **styles:** read a shared stylesheet once, key each shadow finding apart, scope --staged ([#287](https://github.com/chrisgriffin/design-delta/issues/287)) ([b73448b](https://github.com/chrisgriffin/design-delta/commit/b73448b36419f9af5e696025d94af3c22e6d3248))
+* **styles:** report a box-shadow that names a color token ([#287](https://github.com/chrisgriffin/design-delta/issues/287)) ([5d7259b](https://github.com/chrisgriffin/design-delta/commit/5d7259b13a688425e53e573c7041fc4c184dc679))
+* **styles:** say what a mixin or a variable sets was not checked ([#161](https://github.com/chrisgriffin/design-delta/issues/161)) ([0c70922](https://github.com/chrisgriffin/design-delta/commit/0c70922372b087b2f85082f096f7e8a71a0a062b))
+* **tokens:** compare a cubic-bezier at four places on both sides; count an easing skip by its default mode ([#278](https://github.com/chrisgriffin/design-delta/issues/278)) ([9f7cdbf](https://github.com/chrisgriffin/design-delta/commit/9f7cdbfc6092845c82be6ffb7ed9b2c3de62f0d5))
+
+### Performance Improvements
+
+* **observe:** hide the rest of the page while the tokens change ([#281](https://github.com/chrisgriffin/design-delta/issues/281)) ([ea64bd0](https://github.com/chrisgriffin/design-delta/commit/ea64bd07e3a80775d096f607e6a129a7ee4ead38))
+
+### Documentation
+
+* **claude:** drop the copy of the shared test rule ([c3909c1](https://github.com/chrisgriffin/design-delta/commit/c3909c1cd3af434e1bf5eab99550fd786be3c9bb))
+* **releasing:** point at the shared workflow for how npm sign-in works ([#296](https://github.com/chrisgriffin/design-delta/issues/296)) ([8dea8e9](https://github.com/chrisgriffin/design-delta/commit/8dea8e912c64b80265a3ed406cac50ac57984ed7))
+* **spec:** Observe a heavy page in seconds, not two minutes ([#281](https://github.com/chrisgriffin/design-delta/issues/281)) ([10737e1](https://github.com/chrisgriffin/design-delta/commit/10737e1fcae86e2a16d8416474b872c2bd2bb08b))
+* **spec:** Publish design-delta to npm with trusted publishing ([0bc48ab](https://github.com/chrisgriffin/design-delta/commit/0bc48ab8135905f02d154c11c51f6a99b5247ffd))
+* **spec:** Remove every copied block of code jscpd finds ([#187](https://github.com/chrisgriffin/design-delta/issues/187)) ([a11a0a2](https://github.com/chrisgriffin/design-delta/commit/a11a0a21f9d9424d578f5c577ac3a8f85d1a2f55))
+* **spec:** Say a Sass or Less variable was not checked, instead of calling it hardcoded ([#161](https://github.com/chrisgriffin/design-delta/issues/161)) ([13b03cf](https://github.com/chrisgriffin/design-delta/commit/13b03cf83a7023387a0a15eb825972677a027a5b))
+
+### Code Refactoring
+
+* **figma:** one easingOf for an easing's value or its reason ([#278](https://github.com/chrisgriffin/design-delta/issues/278)) ([c9b13c2](https://github.com/chrisgriffin/design-delta/commit/c9b13c2ab3397641c1f8e695b0c8f751758aa839))
+
 ## [0.33.0](https://github.com/chrisgriffin/design-delta/compare/v0.32.1...v0.33.0) (2026-12-26)
 
 ### Features
