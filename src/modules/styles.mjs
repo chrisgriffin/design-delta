@@ -1557,12 +1557,15 @@ export function runShadowTokenTypeCheck(
   })
   const colorByVar = colorTokensByVar(tokens, cssVarPrefix)
   const sorted = sortById(contracts)
+  const files = new Map(styleCensus.files.map(f => [f.file, f]))
+  const byStylesheet = Map.groupBy(
+    sorted,
+    ({ contract }) => contract.sources?.code?.styles,
+  )
 
-  for (const file of styleCensus.files) {
-    const sharers = sorted.filter(
-      ({ contract }) => contract.sources?.code?.styles === file.file,
-    )
-    if (sharers.length === 0) continue
+  for (const [path, sharers] of byStylesheet) {
+    const file = files.get(path)
+    if (!file) continue
     const index = sharers.length > 1 ? buildFileIndex(file) : null
     for (const { selector, declarations } of file.selectors) {
       const shadow = declarations.find(d => d.property === "box-shadow")

@@ -1077,7 +1077,7 @@ export async function runAudit(cmdArgv, ctx) {
           styleCensus,
           tokenCensus,
           config,
-          { contractInScope: ({ file }) => inScope(file ?? "") },
+          { contractInScope: ({ file }) => inScope(file) },
         ),
       )
     else {
