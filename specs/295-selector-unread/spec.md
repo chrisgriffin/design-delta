@@ -21,10 +21,10 @@ A rule in a contracted component's stylesheet that no contract can name is never
 
 ## Success criteria
 
-- [ ] A state the contract cannot bind (such as `:focus-within`), styled in a contracted component's stylesheet, is reported as unread, naming its selector.
-- [ ] A class in that stylesheet that no contract element or variant maps to is reported as unread, naming the class.
-- [ ] The finding is a coverage note by default, and a project can raise its severity in `design-delta.json`.
-- [ ] **Runnable:** `NODE_OPTIONS=--experimental-vm-modules npx jest __tests__/styles-unread.test.js` exits 0.
+- [x] A state the contract cannot bind (such as `:focus-within`), styled in a contracted component's stylesheet, is reported as unread, naming its selector.
+- [x] A class in that stylesheet that no contract element or variant maps to is reported as unread, naming the class.
+- [x] The finding is a coverage note by default, and a project can raise its severity in `design-delta.json`.
+- [x] **Runnable:** `NODE_OPTIONS=--experimental-vm-modules npx jest __tests__/styles-unread.test.js` exits 0.
 
 ## Out of scope
 
