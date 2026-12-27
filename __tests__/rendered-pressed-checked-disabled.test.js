@@ -13,6 +13,7 @@ import { controls } from "../src/sources/rendered/controls.mjs"
 import {
   renderedLines as lines,
   renderedProject,
+  respondWith,
   servePages,
 } from "./helpers/rendered-pages.mjs"
 import { makeTempRoot, writeJsonUnder } from "./helpers/temp-dir.mjs"
@@ -59,8 +60,7 @@ const PAGES = {
 
 const served = servePages((url, response) => {
   if (url.startsWith("/heard")) heard.push(url)
-  response.setHeader("content-type", "text/html")
-  response.end(PAGES[url])
+  respondWith(PAGES)(url, response)
 })
 
 let root
@@ -231,10 +231,10 @@ describe("a state that breaks", () => {
     const { writeFileSync } = await import("node:fs")
     writeFileSync(
       join(root, "node_modules/playwright/index.cjs"),
-      `const answers = ${JSON.stringify([seen, null, { error: "it went away" }])}
+      `const answers = ${JSON.stringify([seen, seen, null, { error: "it went away" }])}
       module.exports = { chromium: { launch: async () => ({ close: async () => {},
         newContext: async () => ({ newPage: async () => ({
-          goto: async () => null, waitForFunction: async () => {}, close: async () => {},
+          on() {}, setViewportSize: async () => {}, goto: async () => null, waitForFunction: async () => {}, close: async () => {},
           evaluate: async script => {
             if (!script.includes("function probe(")) return null
             const answer = answers.shift()

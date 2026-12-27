@@ -202,7 +202,7 @@ export const RULES = [
     surface: "styles",
     defaultSeverity: "review",
     description:
-      "The component's styling was not checked. Either its contract names no stylesheet in `sources.code.styles` while the code sets class names, inline styles or styles written in script, or imports a stylesheet; or the contract names a stylesheet and declares no `styles` to compare with it. Only a `.css` or `.scss` file the contract names is read. A component that sets no styling of its own, or only passes on what its caller gives it, is not reported.",
+      "The component's styling was not checked. Either its contract names no stylesheet in `sources.code.styles` while the code sets class names, inline styles or styles written in script, or imports a stylesheet; or the contract names a stylesheet and declares no `styles` to compare with it; or that stylesheet sets some of the declared styles through a variable or a mixin of its own language, or is written in an indented syntax, and its text does not say what they come to. A component whose page `design-delta observe` read is not reported. A component that sets no styling of its own, or only passes on what its caller gives it, is not reported.",
   },
   {
     id: "styles/token-gone",
@@ -273,7 +273,8 @@ export function buildFileIndex(fileCensus) {
   const topLevelSelectors = fileCensus.selectors
     .filter(entry => entry.parent === null)
     .map(entry => entry.selector)
-  return { bySelector, byParent, topLevelSelectors }
+  const { indented } = fileCensus
+  return { bySelector, byParent, topLevelSelectors, indented }
 }
 
 // ---------------------------------------------------------------------------
@@ -923,6 +924,7 @@ export function resolveCssFinest(
           const decl = declarations.get(short)
           found =
             decl.kind === "literal" ||
+            decl.kind === "unresolved" ||
             (decl.kind === "var" && !SHARED_SHORTHANDS.has(short))
               ? decl
               : {
@@ -942,7 +944,7 @@ export function resolveCssFinest(
 /**
  * Compare ONE property (base or a mapped variant's own subset) for one
  * element. Returns a list of `{rule, slots}` outcomes — `rule` one of
- * "missing" | "mismatch" | "raw" | "unexpected"; more than one may co-occur
+ * "missing" | "mismatch" | "raw" | "unexpected" | "unread"; more than one may co-occur
  * when different finest slots land in different buckets (e.g. `blockStart`
  * missing while `blockEnd` mismatches) — each still a real, distinct fact,
  * not noise.
@@ -951,6 +953,8 @@ export function resolveCssFinest(
  * @param {*} contractRawValue whatever `readPropPath` found (may be `undefined`)
  * @param {Map<string, object>} declarations the mapped selector's declarations
  * @param {string} cssVarPrefix `conventions.cssVarPrefix`
+ * @param {{mixes?: boolean}} [options] whether the selector takes styles its
+ *   text does not show, so one it lacks is "unread", not "missing"
  * @returns {Array<{rule: string, slots: string[], detail?: object[]}>}
  */
 export function compareProperty(
@@ -958,6 +962,7 @@ export function compareProperty(
   contractRawValue,
   declarations,
   cssVarPrefix,
+  { mixes = false } = {},
 ) {
   const contractFinest = resolveContractFinest(
     contractRawValue,
@@ -999,6 +1004,7 @@ export function compareProperty(
   const missing = []
   const mismatch = []
   const raw = []
+  const unread = []
 
   for (const slot of def.finestSlots) {
     const contractSlot = contractFinest[slot]
@@ -1011,7 +1017,11 @@ export function compareProperty(
 
     const cssSlot = cssFinest[slot]
     if (cssSlot === undefined) {
-      missing.push(slot)
+      ;(mixes ? unread : missing).push(slot)
+      continue
+    }
+    if (cssSlot.kind === "unresolved") {
+      unread.push(slot)
       continue
     }
     // A COMPOUND value (`border: 1px solid var(--c)`, `padding: var(--a)
@@ -1034,6 +1044,7 @@ export function compareProperty(
   }
 
   const outcomes = []
+  if (unread.length) outcomes.push({ rule: "unread", slots: unread })
   if (missing.length) outcomes.push({ rule: "missing", slots: missing })
   if (mismatch.length)
     outcomes.push({
@@ -1054,11 +1065,18 @@ export function compareProperty(
 // The checker.
 // ---------------------------------------------------------------------------
 
+const isUnread = ({ rule }) => rule === "unread"
+
 function slotNote(def, slots) {
   return def.finestSlots.length > 1 ? ` [${slots.join(", ")}]` : ""
 }
 
-function emitOutcome(outcome, def, { emit, id, elementName, variantNote }) {
+function emitOutcome(outcome, def, ctx) {
+  const { emit, id, elementName, variantNote } = ctx
+  if (outcome.rule === "unread") {
+    ctx.unread.add(`${elementName}.${def.key}`)
+    return
+  }
   const entity = `${id}.${elementName}`
   const note = slotNote(def, outcome.slots)
 
@@ -1110,7 +1128,8 @@ function emitOutcome(outcome, def, { emit, id, elementName, variantNote }) {
   })
 }
 
-function processPropertySet(base, declarations, cssVarPrefix, ctx) {
+function processPropertySet(base, selectorEntry, cssVarPrefix, ctx) {
+  const { declarations, mixes } = selectorEntry
   // Two contract spellings can name ONE CSS property: `border.width` and
   // `borderWidth` both read `border-width`. A stylesheet longhand that
   // satisfies the spelling the contract used must not also be "unexpected"
@@ -1131,8 +1150,15 @@ function processPropertySet(base, declarations, cssVarPrefix, ctx) {
       // undeclared spelling claims it, so `border-width` with neither
       // spelling declared is not reported twice.
       for (const name of cssNames) addressedCssNames.add(name)
-    } else ctx.onCompared()
-    const outcomes = compareProperty(def, rawValue, declarations, cssVarPrefix)
+    }
+    const outcomes = compareProperty(
+      def,
+      rawValue,
+      declarations,
+      cssVarPrefix,
+      { mixes },
+    )
+    if (rawValue !== undefined && !outcomes.some(isUnread)) ctx.onCompared()
     for (const outcome of outcomes) emitOutcome(outcome, def, ctx)
   }
 }
@@ -1212,6 +1238,21 @@ export function runUnreadStylingCheck(contracts, stylingCensus, config = {}) {
   return findings
 }
 
+// What an indented stylesheet, which is not read as text, says of a selector.
+const NOTHING_SHOWN = { declarations: new Map(), mixes: true }
+
+// One finding for all of a component's styles that its stylesheet declares in
+// a way its text does not show (issue #161).
+function reportUnread(emit, id, stylesPath, styles) {
+  if (styles.size === 0) return
+  const unread = [...styles].sort(compareEntities)
+  emit("styles/styling-unread", {
+    entity: id,
+    message: `part of the styling of "${id}" was not checked: "${stylesPath}" works out ${formatList(unread)} when it is compiled. Name the component's page under \`rendered\` and run \`design-delta observe\` to check it`,
+    data: { stylesheet: stylesPath, unread },
+  })
+}
+
 /**
  * Compare every loaded contract's `styles` against its own censused
  * stylesheet and emit D5 findings. Pure — never reads fs/network, never
@@ -1264,6 +1305,13 @@ export function runStylesCheck(
       ? contract.styles
       : {}
 
+    // The styles this text declares through a variable or a mixin, which it
+    // does not say the value of.
+    const unread = new Set()
+    const { indented } = fileIndex
+    const entryOf = selector =>
+      indented ? NOTHING_SHOWN : fileIndex.bySelector.get(selector)
+
     // The root resolves FIRST — a child's descendant form (`.button .icon`)
     // and a child's variant under the root's modifier both need it.
     const rootSelector = isPlainObject(anatomy.root)
@@ -1277,12 +1325,9 @@ export function runStylesCheck(
       const node = nodesByName.get(elementName)
       if (!isPlainObject(node) || node.type === "instance") continue // delegated elsewhere
 
-      const elementSelector = locateElementSelector(
-        node,
-        elementName,
-        fileIndex,
-        { rootSelector },
-      )
+      const elementSelector = indented
+        ? ""
+        : locateElementSelector(node, elementName, fileIndex, { rootSelector })
       if (elementSelector === null) {
         emit("styles/element-unmapped", {
           entity: `${id}.${elementName}`,
@@ -1295,13 +1340,11 @@ export function runStylesCheck(
       const elementStyles = isPlainObject(stylesByElement[elementName])
         ? stylesByElement[elementName]
         : {}
-      const baseSelectorEntry = fileIndex.bySelector.get(elementSelector)
-
       processPropertySet(
         isPlainObject(elementStyles.base) ? elementStyles.base : {},
-        baseSelectorEntry.declarations,
+        entryOf(elementSelector),
         cssVarPrefix,
-        { emit, onCompared, id, elementName, variantNote: "" },
+        { emit, onCompared, unread, id, elementName, variantNote: "" },
       )
 
       const variants = Array.isArray(elementStyles.variants)
@@ -1311,16 +1354,13 @@ export function runStylesCheck(
       variants.forEach(variant => {
         if (!isPlainObject(variant) || !isPlainObject(variant.when)) return
 
-        const variantSelector = locateVariantSelector(
-          elementSelector,
-          variant.when,
-          fileIndex,
-          {
-            props: contract.props,
-            isRoot: elementName === "root",
-            rootSelector,
-          },
-        )
+        const variantSelector = indented
+          ? ""
+          : locateVariantSelector(elementSelector, variant.when, fileIndex, {
+              props: contract.props,
+              isRoot: elementName === "root",
+              rootSelector,
+            })
         if (variantSelector === null) {
           emit("styles/variant-unmapped", {
             entity: `${id}.${elementName}`,
@@ -1330,7 +1370,6 @@ export function runStylesCheck(
           return
         }
 
-        const variantEntry = fileIndex.bySelector.get(variantSelector)
         const variantProps = {}
         for (const key of Object.keys(variant)) {
           if (key === "when") continue
@@ -1339,11 +1378,12 @@ export function runStylesCheck(
 
         processPropertySet(
           variantProps,
-          variantEntry.declarations,
+          entryOf(variantSelector),
           cssVarPrefix,
           {
             emit,
             onCompared,
+            unread,
             id,
             elementName,
             variantNote: ` (variant ${describeWhen(variant.when)})`,
@@ -1351,6 +1391,7 @@ export function runStylesCheck(
         )
       })
     }
+    reportUnread(emit, id, stylesPath, unread)
   }
 
   return sortFindings(findings)

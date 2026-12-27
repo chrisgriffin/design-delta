@@ -1636,7 +1636,13 @@ is how utility classes, CSS-in-JS and preprocessor output are checked.
 
 Each token has to reach the page as a custom property. A page without the
 declared token's property reads as `styles/rendered-unchecked`, never as a
-hardcoded value. Pages are read at 1280 by 800.
+hardcoded value. A page whose own stylesheet does not load counts as not read,
+since it would show the component unstyled.
+
+**Pages are read at 1280 by 800, and once at rest at 390 wide.** A contract
+states the value a stylesheet starts from, so a declared style that a breakpoint
+moves to another token on the wide page is no finding when the narrow one
+follows the declared token. A value typed into a media query still is.
 
 **Each page is read at rest, on hover, on keyboard focus, pressed, checked and
 disabled.** Each state is judged against the variants a contract declares for it

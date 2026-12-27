@@ -71,6 +71,7 @@ import {
 import { toPosixRelative, collectFilesSorted } from "../core/paths.mjs"
 import {
   CUSTOM_PROPERTY_SOURCE,
+  STYLE_EXTENSIONS,
   continuesIdentifier,
   hasLineComments,
   maskCss,
@@ -1820,13 +1821,18 @@ export async function censusTokenLint(
 //    revision adding more roots only needs to grow `scanRoots` below).
 // ---------------------------------------------------------------------------
 
-// SCSS/CSS for declarations; TS/TSX/JS/JSX too, since a handful of
+// Stylesheets for declarations; TS/TSX/JS/JSX too, since a handful of
 // components compute a CSS custom-property reference in JS/inline style
 // rather than pure stylesheet (v1's documented case). This is CSS-ecosystem
 // knowledge, not consumer-specific naming (ADR-001's leak concern) — every
 // project using CSS custom properties uses some subset of these.
-const DEFAULT_SCAN_EXTENSIONS = [".css", ".scss", ".ts", ".tsx", ".js", ".jsx"]
-const STYLE_EXTENSIONS = [".css", ".scss"]
+const DEFAULT_SCAN_EXTENSIONS = [
+  ...STYLE_EXTENSIONS,
+  ".ts",
+  ".tsx",
+  ".js",
+  ".jsx",
+]
 
 // True when the character(s) at `index` begin a template interpolation — `${`
 // (JS/TS template literal) or `#{` (SCSS). Used to tell "this reference is
@@ -2124,7 +2130,7 @@ export function censusCssVars(
         lineComments: hasLineComments(fileAbs),
       }))
         for (const decl of declarations)
-          if (decl.property.startsWith("--"))
+          if (decl.property.startsWith("--") && decl.kind !== "unresolved")
             emitted.push({
               name: decl.property,
               value: decl.raw ?? decl.value,
