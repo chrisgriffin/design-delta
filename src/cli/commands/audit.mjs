@@ -1070,11 +1070,14 @@ export async function runAudit(cmdArgv, ctx) {
           renames,
           stateResult.state?.tokenParts,
         ),
+        // The code half reads the staged stylesheets; the spec half, under
+        // --staged, only the staged contracts.
         runShadowTokenTypeCheck(
           contractsResult.contracts,
           styleCensus,
           tokenCensus,
           config,
+          { contractInScope: ({ file }) => inScope(file ?? "") },
         ),
       )
     else {

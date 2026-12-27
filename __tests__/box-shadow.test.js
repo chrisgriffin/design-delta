@@ -9,6 +9,7 @@ import { join } from "node:path"
 import { runRenderedCheck } from "../src/modules/rendered.mjs"
 
 import { runMain } from "./helpers/cli-capture.mjs"
+import { shadowValue } from "./helpers/shadow-value.mjs"
 import {
   makeTempRoot,
   removeTempRoot,
@@ -36,13 +37,7 @@ describe("in the stylesheet", () => {
       "tokens.json": {
         lift: {
           $type: "shadow",
-          $value: {
-            color: { colorSpace: "srgb", components: [0, 0, 0] },
-            offsetX: { value: 0, unit: "px" },
-            offsetY: { value: 1, unit: "px" },
-            blur: { value: 2, unit: "px" },
-            spread: { value: 0, unit: "px" },
-          },
+          $value: shadowValue({ colorSpace: "srgb", components: [0, 0, 0] }),
         },
       },
       "components/save.tsx":

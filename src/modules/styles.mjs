@@ -216,7 +216,7 @@ export const RULES = [
     surface: "styles",
     defaultSeverity: "error",
     description:
-      "A `box-shadow` names a color token, in the stylesheet or in the contract's `boxShadow` binding. A browser drops that declaration, so no shadow is drawn: a shadow binds a token holding a whole shadow (design-delta's ADR-007). Every rule of the stylesheet is read, whether or not it maps to an anatomy element; a color inside a longer shadow value (`0 1px 2px var(--c)`) is not reported. Needs the token census, so `audit --styles` on its own does not run it.",
+      "A `box-shadow` names a color token, in the stylesheet or in the contract's `boxShadow` binding. A browser drops that declaration, so no shadow is drawn: a shadow binds a token holding a whole shadow (design-delta's ADR-007). Every rule of the stylesheet is read, whether or not it maps to an anatomy element; a stylesheet several contracts name is read once, each selector reported against the contract whose root selector it is under, else against the stylesheet. A color inside a longer shadow value (`0 1px 2px var(--c)`) is not reported. Needs the token census, so `audit --styles` on its own does not run it.",
   },
   {
     id: "styles/design-binding-missing",
@@ -1495,14 +1495,41 @@ function colorTokensByVar(tokens, cssVarPrefix) {
 const NOT_DRAWN =
   "is a color, not a shadow: a browser drops the declaration, so no shadow is drawn"
 
+// A selector is a contract's when it is that contract's root selector, or
+// starts with it and goes on past the class name (`.badge img`,
+// `.badge:hover`), never into a longer one (`.badge-row`).
+function underSelector(selector, rootSelector) {
+  if (!selector.startsWith(rootSelector)) return false
+  const next = selector.charAt(rootSelector.length)
+  return next === "" || !/[\w-]/.test(next)
+}
+
+// Which contract a selector of a stylesheet several contracts name belongs
+// to: the one contract whose root selector it falls under, or null.
+function selectorOwner(selector, sharers, index) {
+  const owners = sharers.filter(({ contract }) => {
+    const rootSelector = locateElementSelector(
+      contract.anatomy?.root,
+      "root",
+      index,
+    )
+    return rootSelector !== null && underSelector(selector, rootSelector)
+  })
+  return owners.length === 1 ? owners[0].id : null
+}
+
 /**
- * Report each `box-shadow` that names a color token: in a stylesheet a
+ * Report each `box-shadow` that names a color token: once per stylesheet a
  * contract names, at any selector, and in a contract's `boxShadow` binding.
+ * A selector of a stylesheet several contracts name is reported against the
+ * one whose root it is under, else against the stylesheet itself.
  *
- * @param {Array<{id: string, contract: object}>} contracts
+ * @param {Array<{id: string, file?: string, contract: object}>} contracts
  * @param {{files: Array<{file: string, selectors: object[]}>}} styleCensus
  * @param {{tokens: object[]}} tokenCensus
  * @param {object} [config] the project's (unresolved) config
+ * @param {{contractInScope?: (entry: object) => boolean}} [options] which
+ *   contracts' own bindings to read (`--staged` reads the staged ones)
  * @returns {object[]} findings
  */
 export function runShadowTokenTypeCheck(
@@ -1510,27 +1537,47 @@ export function runShadowTokenTypeCheck(
   styleCensus,
   { tokens },
   config = {},
+  { contractInScope = () => true } = {},
 ) {
   const {
     rules: rulesConfig,
     conventions: { cssVarPrefix },
   } = resolveConfig(config)
   const findings = []
-  const options = { rulesConfig, registry, subjectKeys: SUBJECT_KEYS }
-  const emitCode = createEmitter(findings, { ...options, side: "code" })
-  const emitSpec = createEmitter(findings, { ...options, side: "spec" })
+  const options = { rulesConfig, registry }
+  const emitCode = createEmitter(findings, {
+    ...options,
+    side: "code",
+    subjectKeys: ["selector", "property"],
+  })
+  const emitSpec = createEmitter(findings, {
+    ...options,
+    side: "spec",
+    subjectKeys: ["element", "property", "token"],
+  })
   const colorByVar = colorTokensByVar(tokens, cssVarPrefix)
-  const files = new Map(styleCensus.files.map(f => [f.file, f]))
+  const sorted = sortById(contracts)
 
-  for (const { id, contract } of sortById(contracts)) {
-    const file = files.get(contract.sources?.code?.styles)
-    for (const { selector, declarations } of file?.selectors ?? []) {
+  for (const file of styleCensus.files) {
+    const sharers = sorted.filter(
+      ({ contract }) => contract.sources?.code?.styles === file.file,
+    )
+    if (sharers.length === 0) continue
+    const index = sharers.length > 1 ? buildFileIndex(file) : null
+    for (const { selector, declarations } of file.selectors) {
       const shadow = declarations.find(d => d.property === "box-shadow")
       const token = shadow?.kind === "var" && colorByVar.get(shadow.varName)
       if (!token) continue
+      const entity = index
+        ? (selectorOwner(selector, sharers, index) ?? file.file)
+        : sharers[0].id
+      const whose =
+        entity === file.file
+          ? `the stylesheet "${file.file}", which ${formatList(sharers.map(({ id }) => `"${id}"`))} name,`
+          : `"${entity}"'s stylesheet`
       emitCode("styles/shadow-token-type", {
-        entity: id,
-        message: `"${id}"'s stylesheet sets "box-shadow" on "${selector}" to "${shadow.varName}", the token "${token}", which ${NOT_DRAWN}`,
+        entity,
+        message: `${whose} sets "box-shadow" on "${selector}" to "${shadow.varName}", the token "${token}", which ${NOT_DRAWN}`,
         data: {
           file: file.file,
           selector,
@@ -1541,7 +1588,11 @@ export function runShadowTokenTypeCheck(
         },
       })
     }
+  }
 
+  for (const entry of sorted) {
+    if (!contractInScope(entry)) continue
+    const { id, contract } = entry
     const styles = contract.styles ?? {}
     for (const element of Object.keys(styles).sort(compareEntities)) {
       const { base, variants = [] } = styles[element]
