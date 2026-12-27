@@ -6,8 +6,16 @@
 
 import { validateContract } from "../src/spec/contracts.mjs"
 import { runRenderedCheck } from "../src/modules/rendered.mjs"
-import { runStylesCheck } from "../src/modules/styles.mjs"
-import { censusStylesheetText } from "../src/sources/styles.mjs"
+import {
+  PROPERTY_DEFS,
+  resolveCssFinest,
+  runStylesCheck,
+} from "../src/modules/styles.mjs"
+import { draftStyleProps } from "../src/spec/scaffold.mjs"
+import {
+  censusStylesheetText,
+  classifyDeclarationValue,
+} from "../src/sources/styles.mjs"
 
 import {
   renderedLines,
@@ -122,6 +130,48 @@ describe("#294 the stylesheet", () => {
     ).toEqual([])
   })
 
+  it("#294 an element that names part of an outline is swept for the rest, as for `border`", () => {
+    const base = { ...INK, outline: { color: RING.color } }
+    const css = sheet().replace(
+      "{",
+      "{ outline-color: var(--acme-color-ring); outline-width: var(--acme-other);",
+    )
+    expect(audit({ base }, css)).toEqual([
+      "styles/binding-unexpected outline.width",
+    ])
+  })
+
+  it("#294 a later `outline:` resets the longhands it covers, as `background:` does", () => {
+    const css = sheet().replace(
+      "{",
+      "{ outline-color: var(--acme-color-ring); outline-width: var(--acme-ring); outline: 3px solid red;",
+    )
+    expect(audit({ base: { ...INK, outline: RING } }, css)).toEqual([
+      "styles/raw-value outline.color",
+      "styles/raw-value outline.width",
+    ])
+  })
+
+  it("#294 scaffold drafts no outline, so a reset's `outline: none` is not a binding", () => {
+    const declarations = ["outline: none", "color: red"].map(text => {
+      const [property, value] = text.split(": ")
+      return { property, ...classifyDeclarationValue(value) }
+    })
+    const { props } = draftStyleProps(
+      PROPERTY_DEFS,
+      def =>
+        resolveCssFinest(
+          declarations,
+          def.finestSlots,
+          def.fallbacks,
+          def.cssNames,
+          def.shorthands,
+        ),
+      () => [],
+    )
+    expect(props).toEqual({ color: "raw(red)" })
+  })
+
   it("#294 a contract with no outline reads as it did: an outline token is not unexpected", () => {
     expect(audit({}, RIGHT)).toEqual([])
     const css = `.button {
@@ -207,11 +257,16 @@ describe("#294 read in a real browser", () => {
     respondWith({
       "/bound": page("var(--acme-ring) var(--acme-color-ring)"),
       "/fixed": page("3px rgb(0, 0, 255)"),
+      "/wide": `<!doctype html><html><style>
+        :root { --acme-color-ring: rgb(0, 0, 9); --acme-ring: 3px }
+        .button { outline: var(--acme-ring) solid var(--acme-color-ring) }
+        @media (min-width: 700px) { .button { outline-width: 5px } }</style>
+        <main><button class="button">Save</button></main></html>`,
     }),
   )
   let root
   const { observed } = renderedProject(() => root)
-  const project = url => {
+  const project = (url, styles = { base: null, variants: [ON_FOCUS] }) => {
     root = makeTempRoot("dd-outline-", {
       "design-delta.json": {
         paths: { componentsDir: "components", contractsDir: "components" },
@@ -224,7 +279,7 @@ describe("#294 read in a real browser", () => {
       "components/save.tsx":
         "export function Save() { return <button className='button' /> }\n",
       "components/save.contract.json": {
-        ...button({ base: null, variants: [ON_FOCUS] }),
+        ...button(styles),
         id: "save",
         title: "Save",
         sources: { code: { path: "components/save.tsx" } },
@@ -239,6 +294,13 @@ describe("#294 read in a real browser", () => {
     expect(await observed()).toEqual([
       'raw-value: "root" declares the token "acme.color.ring" for "outline.color", but the page shows a hardcoded rgb(0, 0, 255) on keyboard focus: no custom property moves it',
       'raw-value: "root" declares the token "acme.ring" for "outline.width", but the page shows a hardcoded 3px on keyboard focus: no custom property moves it',
+    ])
+  }, 60000)
+
+  it("#294 reports an outline width a media query types in", async () => {
+    project("/wide", { base: { outline: RING } })
+    expect(await observed()).toEqual([
+      'undeclared-value: "root" shows a hardcoded 5px for "outline.width" on a wide page, though a narrow one follows the declared token',
     ])
   }, 60000)
 })
