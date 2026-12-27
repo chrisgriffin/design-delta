@@ -13,6 +13,7 @@ import { controls } from "../src/sources/rendered/controls.mjs"
 import {
   renderedLines as lines,
   renderedProject,
+  respondWith,
   servePages,
 } from "./helpers/rendered-pages.mjs"
 import { makeTempRoot, writeJsonUnder } from "./helpers/temp-dir.mjs"
@@ -59,8 +60,7 @@ const PAGES = {
 
 const served = servePages((url, response) => {
   if (url.startsWith("/heard")) heard.push(url)
-  response.setHeader("content-type", "text/html")
-  response.end(PAGES[url])
+  respondWith(PAGES)(url, response)
 })
 
 let root

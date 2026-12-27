@@ -9,6 +9,7 @@ import { join } from "node:path"
 import { runRenderedCheck } from "../src/modules/rendered.mjs"
 
 import { runMain } from "./helpers/cli-capture.mjs"
+import { SHADOW_LENGTHS } from "./helpers/shadow-lengths.mjs"
 import {
   makeTempRoot,
   removeTempRoot,
@@ -38,10 +39,7 @@ describe("in the stylesheet", () => {
           $type: "shadow",
           $value: {
             color: { colorSpace: "srgb", components: [0, 0, 0] },
-            offsetX: { value: 0, unit: "px" },
-            offsetY: { value: 1, unit: "px" },
-            blur: { value: 2, unit: "px" },
-            spread: { value: 0, unit: "px" },
+            ...SHADOW_LENGTHS,
           },
         },
       },
