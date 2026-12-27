@@ -234,3 +234,25 @@ describe("#293 a shorthand with any part that is not a whole var() stays silent"
     ).toEqual([])
   })
 })
+
+describe("#293 the census lists a value's whole var() parts in order", () => {
+  it.each([
+    ["var(--b) var(--a)", ["--b", "--a"]],
+    ["var( --a )   var(--b)", ["--a", "--b"]],
+    ["var(--a) var(--b) var(--c) var(--d)", ["--a", "--b", "--c", "--d"]],
+  ])("#293 %s", (value, parts) => {
+    expect(classifyDeclarationValue(value).parts).toEqual(parts)
+  })
+
+  it.each([
+    "var(--a) 4px",
+    "var(--a, 4px) var(--b)",
+    "var(--a)var(--b)",
+    "calc(var(--a) * 2) var(--b)",
+    "1px solid var(--a)",
+  ])("#293 %s has no parts", value => {
+    const decl = classifyDeclarationValue(value)
+    expect(decl.kind).toBe("compound")
+    expect(decl).not.toHaveProperty("parts")
+  })
+})

@@ -6,7 +6,7 @@
 
 ## Phase 2: Build
 
-- [x] T002 Add `sides` to the `padding`, `margin` and `gap` defs and expand a whole-var shorthand in `compareProperty`.
+- [x] T002 Add `parts` to the census's compound of whole `var()`s, `sides` to the `padding`, `margin` and `gap` defs, and read a side from them in `resolveCssFinest` when `compareProperty` asks.
 - [x] T003 Fix every comment and doc line that says such a shorthand is never compared.
 
 ## Phase 3: Green

@@ -532,6 +532,7 @@ describe("classifyDeclarationValue — compound values", () => {
       kind: "compound",
       varNames: ["--a", "--b"],
       raw: "var(--b) var(--a) var(--b)",
+      parts: ["--b", "--a", "--b"],
     })
   })
 
