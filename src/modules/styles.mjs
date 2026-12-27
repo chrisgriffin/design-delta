@@ -211,6 +211,13 @@ export const RULES = [
       "The component's styling was not checked. Either its contract names no stylesheet in `sources.code.styles` while the code sets class names, inline styles or styles written in script, or imports a stylesheet; or the contract names a stylesheet and declares no `styles` to compare with it; or that stylesheet sets some of the declared styles through a variable or a mixin of its own language, or is written in an indented syntax, and its text does not say what they come to. A component whose page `design-delta observe` read is not reported. A component that sets no styling of its own, or only passes on what its caller gives it, is not reported.",
   },
   {
+    id: "styles/selector-unread",
+    surface: "styles",
+    defaultSeverity: "review",
+    description:
+      "A rule in a stylesheet a contract names was not checked, because no contract can name it: a selector styling a state no contract state can be written as (`:focus-within`, `:invalid`; a contract state binds only `:hover`, `:active`, `:focus`, `:focus-visible`, `:disabled` and `:checked`), or a class that no contract naming the stylesheet maps to as its root, an anatomy element or a variant of one of its props. A class is reported once, with every selector it is in. A class only inside `:not()`, `:is()`, `:where()`, `:has()` or `:global()` is not read, one inside `:local()` is, and no class is reported while a contract's root cannot be located in the stylesheet. A coverage note: a project can raise its severity in `rules`.",
+  },
+  {
     id: "styles/token-gone",
     surface: "styles",
     defaultSeverity: "warn",
@@ -313,17 +320,21 @@ export function buildFileIndex(fileCensus) {
  * @param {{bySelector: Map, topLevelSelectors: string[]}} fileIndex
  * @returns {string|null} the resolved selector, or `null` when unmapped
  */
+// The class forms an element is looked for as: `codeClass` when declared,
+// else the element's own name and its kebab-case.
+function elementClassForms(node, elementName) {
+  return node?.codeClass
+    ? [`.${node.codeClass}`]
+    : [...new Set([`.${elementName}`, `.${kebabCase(elementName)}`])]
+}
+
 export function locateElementSelector(
   node,
   elementName,
   fileIndex,
   { rootSelector = null } = {},
 ) {
-  // The class forms to look for: `codeClass` when declared, else the
-  // element's own name and its kebab-case.
-  const classes = node?.codeClass
-    ? [`.${node.codeClass}`]
-    : [...new Set([`.${elementName}`, `.${kebabCase(elementName)}`])]
+  const classes = elementClassForms(node, elementName)
 
   if (!node?.codeClass && elementName === "root") {
     if (fileIndex.bySelector.has(".root")) return ".root"
@@ -1470,7 +1481,146 @@ export function runStylesCheck(
     reportUnread(emit, id, stylesPath, unread)
   }
 
+  runUnreadSelectors(
+    sortedContracts,
+    filesByPath,
+    createEmitter(findings, {
+      rulesConfig,
+      registry,
+      subjectKeys: ["class", "selector"],
+      side: "code",
+    }),
+  )
   return sortFindings(findings)
+}
+
+// ---------------------------------------------------------------------------
+// Selectors no contract can name (issue #295). Every check above starts from
+// a contract and looks for its selector, so a rule none of them looks for is
+// never read. This pass starts from the stylesheet instead.
+// ---------------------------------------------------------------------------
+
+// The states a stylesheet styles that a contract state is never written as.
+// Structural pseudo-classes (`:first-child`) are not states and stay quiet.
+const BINDABLE_STATES = new Set(Object.values(STATE_PSEUDO_CLASSES).flat())
+const STATE_NAMES = new Set([
+  ...BINDABLE_STATES,
+  ...["focus-within", "enabled", "indeterminate", "visited", "link"],
+  ...["target", "invalid", "valid", "user-invalid", "user-valid"],
+  ...["required", "optional", "read-only", "read-write", "default"],
+  ...["placeholder-shown", "autofill", "open", "popover-open", "modal"],
+  "focusring",
+])
+
+// A selector's own classes and pseudo-classes, each once, outside any
+// parentheses or brackets but `:local()`'s: `:not(.x)` and `:global(.x)` name
+// a class this rule is not about, and so does every class after a bare
+// `:global`, up to a `:local`. A state is matched lowercased, unprefixed.
+function selectorParts(selector) {
+  const stack = []
+  let global = false
+  let own = ""
+  let local = ""
+  for (let i = 0; i < selector.length; i += 1) {
+    const ch = selector[i]
+    const rest = selector.slice(i)
+    const read = stack.every(Boolean)
+    if (read && /^:global(?![(\w-])/.test(rest)) global = true
+    if (read && /^:local(?![(\w-])/.test(rest)) global = false
+    if (ch === ")" || ch === "]") stack.pop()
+    if (read && stack.every(Boolean)) {
+      own += ch
+      local += global && !stack.length ? " " : ch
+    } else local += " "
+    if (ch === "(" || ch === "[")
+      stack.push(ch === "(" && read && /:local$/.test(selector.slice(0, i)))
+  }
+  const classes = new Set(local.match(/\.-?[_a-zA-Z][\w-]*/g) ?? [])
+  const states = new Set(
+    [...own.matchAll(/(?<!:):([a-zA-Z-]+)/g)]
+      .map(m => m[1].toLowerCase())
+      .filter(name => STATE_NAMES.has(name.replace(/^-[a-z]+-/, ""))),
+  )
+  return { classes: [...classes], states: [...states] }
+}
+
+// A selector a preprocessor writes out (`.btn-#{$size}`), which the text does
+// not say the class of.
+const INTERPOLATED = /#\{|@\{/
+
+// Every class a contract could be mapped to in a stylesheet: its root's own
+// selector, each element's forms, and the variant forms of each value a prop
+// declares or a style variant's `when` names.
+function nameableClasses(contract, rootSelector, into) {
+  for (const cls of selectorParts(rootSelector).classes) into.add(cls)
+  for (const [name, node] of styledNodes(contract.anatomy ?? {}))
+    for (const cls of elementClassForms(node, name)) into.add(cls)
+  const props = contract.props ?? {}
+  const valuesOf = new Map(
+    Object.entries(props).map(([name, prop]) => [
+      name,
+      [...(prop.values ?? []), ...(prop.type === "boolean" ? [true] : [])],
+    ]),
+  )
+  for (const element of Object.values(contract.styles ?? {}))
+    for (const variant of element.variants ?? [])
+      for (const [name, value] of Object.entries(variant?.when ?? {})) {
+        if (!valuesOf.has(name)) valuesOf.set(name, [])
+        valuesOf.get(name).push(value)
+      }
+  for (const [propName, values] of valuesOf) {
+    if (props[propName]?.code === "none") continue
+    for (const value of values)
+      for (const tier of variantCandidateTiers("", propName, value))
+        for (const form of tier)
+          for (const cls of selectorParts(form).classes) into.add(cls)
+  }
+}
+
+function runUnreadSelectors(contracts, filesByPath, emit) {
+  const byStylesheet = Map.groupBy(
+    contracts.filter(({ contract }) => contract?.sources?.code?.styles),
+    ({ contract }) => contract.sources.code.styles,
+  )
+  for (const [path, sharers] of byStylesheet) {
+    const index = filesByPath.get(path)
+    if (!index || index.indented) continue
+    const roots = sharerRoots(sharers, index)
+    // No class is read while a root is not found: element-unmapped says so.
+    const named = roots.includes(null) ? null : new Set()
+    if (named)
+      sharers.forEach(({ contract }, i) =>
+        nameableClasses(contract, roots[i], named),
+      )
+    const ownerOf = selector => selectorOwner(selector, sharers, roots, path)
+
+    const unnamed = new Map()
+    for (const selector of index.bySelector.keys()) {
+      if (INTERPOLATED.test(selector)) continue
+      const { classes, states } = selectorParts(selector)
+      const stray = named ? classes.filter(c => !named.has(c)) : []
+      for (const cls of stray) {
+        if (!unnamed.has(cls)) unnamed.set(cls, [])
+        unnamed.get(cls).push(selector)
+      }
+      const unbound = states.filter(
+        state => !BINDABLE_STATES.has(state.replace(/^-[a-z]+-/, "")),
+      )
+      if (stray.length > 0 || unbound.length === 0) continue
+      emit("styles/selector-unread", {
+        entity: ownerOf(selector),
+        message: `"${path}" styles "${selector}" in the state ${formatList(unbound.map(s => `":${s}"`))}, which no contract state can be written as, so it was not checked`,
+        data: { file: path, selector, states: unbound },
+      })
+    }
+    for (const [cls, selectors] of unnamed) {
+      emit("styles/selector-unread", {
+        entity: commonOwner(selectors.map(ownerOf), path),
+        message: `"${path}" styles the class "${cls}" (${formatList(selectors.map(s => `"${s}"`))}), which no element or variant of ${formatList(sharers.map(({ id }) => `"${id}"`))} maps to, so it was not checked`,
+        data: { file: path, class: cls, selectors },
+      })
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1614,18 +1764,26 @@ function underSelector(selector, rootSelector) {
   return next === "" || !/[\w-]/.test(next)
 }
 
-// Which contract a selector of a stylesheet several contracts name belongs
-// to: the one contract whose root selector it falls under, or null.
-function selectorOwner(selector, sharers, index) {
-  const owners = sharers.filter(({ contract }) => {
-    const rootSelector = locateElementSelector(
-      contract.anatomy?.root,
-      "root",
-      index,
-    )
-    return rootSelector !== null && underSelector(selector, rootSelector)
-  })
-  return owners.length === 1 ? owners[0].id : null
+// Each sharer's root selector in a stylesheet, null where it is not found.
+function sharerRoots(sharers, index) {
+  return sharers.map(({ contract }) =>
+    locateElementSelector(contract.anatomy?.root, "root", index),
+  )
+}
+
+// Which contract a selector of a stylesheet belongs to: its one sharer, else
+// the one whose root selector it falls under, else `fallback`.
+// The one owner every selector of a class agrees on, else the stylesheet.
+function commonOwner(owners, fallback) {
+  return new Set(owners).size === 1 ? owners[0] : fallback
+}
+
+function selectorOwner(selector, sharers, roots, fallback) {
+  if (sharers.length === 1) return sharers[0].id
+  const owners = sharers.filter(
+    (_, i) => roots[i] !== null && underSelector(selector, roots[i]),
+  )
+  return owners.length === 1 ? owners[0].id : fallback
 }
 
 /**
@@ -1676,14 +1834,13 @@ export function runShadowTokenTypeCheck(
   for (const [path, sharers] of byStylesheet) {
     const file = files.get(path)
     if (!file) continue
-    const index = sharers.length > 1 ? buildFileIndex(file) : null
+    const roots =
+      sharers.length > 1 ? sharerRoots(sharers, buildFileIndex(file)) : []
     for (const { selector, declarations } of file.selectors) {
       const shadow = declarations.find(d => d.property === "box-shadow")
       const token = shadow?.kind === "var" && colorByVar.get(shadow.varName)
       if (!token) continue
-      const entity = index
-        ? (selectorOwner(selector, sharers, index) ?? file.file)
-        : sharers[0].id
+      const entity = selectorOwner(selector, sharers, roots, file.file)
       const whose =
         entity === file.file
           ? `the stylesheet "${file.file}", which ${formatList(sharers.map(({ id }) => `"${id}"`))} name,`
