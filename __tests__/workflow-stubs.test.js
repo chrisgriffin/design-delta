@@ -133,6 +133,15 @@ describe("create-github-release.yml — trigger stub", () => {
     expect(text).not.toContain("startsWith(github.event.pull_request.head.ref")
   })
 
+  it("#296 lets the run sign in to npm, and passes NPM_TOKEN as the fallback", () => {
+    // Without the grant every release falls back to the stored token, which
+    // npm plans to stop accepting, and nothing on a PR would show it.
+    expect(text).toMatch(
+      /^ {4}permissions:\n {6}contents: write\n {6}id-token: write$/m,
+    )
+    expect(text).toMatch(/^ {6}NPM_TOKEN: \$\{\{ secrets\.NPM_TOKEN \}\}$/m)
+  })
+
   it("#183 takes workflow_dispatch, and lets a dispatch reach the called workflow", () => {
     // A run by hand from main is the publish retry: the called workflow's
     // `republish` job publishes main's version, skipping one already on the
