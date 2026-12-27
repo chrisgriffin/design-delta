@@ -32,13 +32,13 @@ and `styleVariant`; `modules/styles.mjs` gains two `PROPERTY_DEFS` rows, `outlin
 
 ## Edge cases
 
-| Input | Behavior | Test |
-| --- | --- | --- |
-| contract binds `outline.color` on the focus variant, stylesheet `:focus-visible { outline-color: var(--right) }` | no finding | styles-outline-binding |
-| same, focus rule deleted | variant unmapped (review), as any variant | styles-outline-binding |
-| same, rule kept with no outline | `styles/binding-missing` | styles-outline-binding |
-| base binds `outline.width`/`color`, stylesheet another token | `styles/token-mismatch` | styles-outline-binding |
-| `outline: 2px solid var(--c)` | indeterminate, no finding (as `border:`) | styles-outline-binding |
-| no outline in contract, stylesheet `outline-color: var(--x)` | no finding, as today | styles-outline-binding |
-| schema: `outline` in base and in a variant validates; unknown key under it fails | | styles-outline-binding |
-| rendered: declared ring on focus, page follows another var / none drawn | mismatch / unchecked "no outline is drawn" | styles-outline-binding |
+| Input                                                                                                            | Behavior                                   | Test                   |
+| ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ---------------------- |
+| contract binds `outline.color` on the focus variant, stylesheet `:focus-visible { outline-color: var(--right) }` | no finding                                 | styles-outline-binding |
+| same, focus rule deleted                                                                                         | variant unmapped (review), as any variant  | styles-outline-binding |
+| same, rule kept with no outline                                                                                  | `styles/binding-missing`                   | styles-outline-binding |
+| base binds `outline.width`/`color`, stylesheet another token                                                     | `styles/token-mismatch`                    | styles-outline-binding |
+| `outline: 2px solid var(--c)`                                                                                    | indeterminate, no finding (as `border:`)   | styles-outline-binding |
+| no outline in contract, stylesheet `outline-color: var(--x)`                                                     | no finding, as today                       | styles-outline-binding |
+| schema: `outline` in base and in a variant validates; unknown key under it fails                                 |                                            | styles-outline-binding |
+| rendered: declared ring on focus, page follows another var / none drawn                                          | mismatch / unchecked "no outline is drawn" | styles-outline-binding |

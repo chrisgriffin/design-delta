@@ -27,14 +27,18 @@ const PROPS = {
 }
 const ON_FOCUS = { when: { focus: "focus-visible" }, outline: RING }
 
-function button(styles) {
+const INK = { color: token("acme.color.ink") }
+
+function button({ base = INK, variants } = {}) {
   return {
     id: "button",
     title: "Button",
-    sources: { code: { styles: "button.css" } },
+    sources: { code: { path: "button.tsx", styles: "button.css" } },
     props: PROPS,
     anatomy: { root: { type: "container" } },
-    styles: { root: styles },
+    styles: {
+      root: { ...(base ? { base } : {}), ...(variants ? { variants } : {}) },
+    },
   }
 }
 
@@ -45,78 +49,86 @@ function audit(styles, css) {
     [{ id: "button", file: "button.contract.json", contract }],
     { files: [{ file: "button.css", selectors: censusStylesheetText(css) }] },
     config,
-  ).map(({ ruleId, data }) => `${ruleId} ${data?.property ?? ""}`.trim())
+  )
+    .map(({ ruleId, data }) => `${ruleId} ${data?.property ?? ""}`.trim())
+    .sort()
 }
 
-const RIGHT = `.button { color: var(--acme-color-ink) }
-  .button:focus-visible {
-    outline-color: var(--acme-color-ring);
-    outline-width: var(--acme-ring);
-  }`
+// A button's stylesheet, with `focus` the declarations of its focus rule.
+const sheet = focus => `.button {
+  color: var(--acme-color-ink);
+  ${focus === undefined ? "" : `&:focus-visible { ${focus} }`}
+}`
+const RIGHT = sheet(
+  "outline-color: var(--acme-color-ring); outline-width: var(--acme-ring);",
+)
+const MISSING = [
+  "styles/binding-missing outline.color",
+  "styles/binding-missing outline.width",
+]
 
 describe("#294 the contract schema", () => {
   it("#294 takes an outline in the base styles and on a variant", () => {
-    const styles = { base: { outline: { ...RING, style: "solid" } } }
-    expect(validateContract(button(styles)).ok).toBe(true)
-    expect(validateContract(button({ variants: [ON_FOCUS] })).ok).toBe(true)
+    const base = { outline: { ...RING, style: "solid" } }
+    expect(validateContract(button({ base })).diagnostics).toEqual([])
+    expect(validateContract(button({ variants: [ON_FOCUS] }))).toMatchObject({
+      ok: true,
+    })
   })
 
   it("#294 refuses a key an outline does not have", () => {
-    const styles = { base: { outline: { offset: token("acme.ring") } } }
-    expect(validateContract(button(styles)).ok).toBe(false)
+    const base = { outline: { offset: token("acme.ring") } }
+    expect(validateContract(button({ base })).ok).toBe(false)
   })
 })
 
 describe("#294 the stylesheet", () => {
+  const onFocus = { variants: [ON_FOCUS] }
+
   it("#294 a ring bound as declared, on focus, is not reported", () => {
-    expect(audit({ variants: [ON_FOCUS] }, RIGHT)).toEqual([])
+    expect(audit(onFocus, RIGHT)).toEqual([])
   })
 
   it("#294 a focus rule that lost its outline is a missing binding", () => {
-    const css = `.button:focus-visible { color: var(--acme-color-ink) }`
-    expect(audit({ variants: [ON_FOCUS] }, css)).toEqual([
-      "styles/binding-missing outline.color",
-      "styles/binding-missing outline.width",
-    ])
+    expect(audit(onFocus, sheet("text-decoration: underline;"))).toEqual(
+      MISSING,
+    )
+  })
+
+  it("#294 a deleted focus rule is no longer a clean report", () => {
+    expect(audit(onFocus, sheet())).toEqual(["styles/variant-unmapped"])
   })
 
   it("#294 a base outline that is gone is a missing binding", () => {
-    expect(
-      audit({ base: { outline: RING } }, ".button { color: red }"),
-    ).toEqual([
-      "styles/binding-missing outline.color",
-      "styles/binding-missing outline.width",
-    ])
+    expect(audit({ base: { ...INK, outline: RING } }, sheet())).toEqual(MISSING)
   })
 
   it("#294 an outline bound to another token is a mismatch", () => {
-    const css = `.button {
-      outline-color: var(--acme-color-other);
-      outline-width: var(--acme-other);
-    }`
-    expect(audit({ base: { outline: RING } }, css)).toEqual([
+    const css = sheet(
+      "outline-color: var(--acme-color-other); outline-width: var(--acme-other);",
+    )
+    expect(audit(onFocus, css)).toEqual([
       "styles/token-mismatch outline.color",
       "styles/token-mismatch outline.width",
     ])
   })
 
-  it("#294 a single var() under `outline` cannot say which part it binds, as under `border`", () => {
-    const shorthand = ".button { outline: var(--acme-color-other) }"
-    const compound = ".button { outline: 2px solid var(--acme-color-other) }"
-    expect(audit({ base: { outline: RING } }, shorthand)).toEqual([])
-    expect(audit({ base: { outline: RING } }, compound)).toEqual([])
-  })
-
-  it("#294 a contract with no outline reads as it did: an outline token is not unexpected", () => {
-    expect(audit({ base: { color: token("acme.color.ink") } }, RIGHT)).toEqual(
+  it("#294 one var() under `outline` cannot say which part it binds, as under `border`", () => {
+    expect(audit(onFocus, sheet("outline: var(--acme-color-other);"))).toEqual(
       [],
     )
     expect(
-      audit(
-        { base: { color: token("acme.color.ink") } },
-        ".button { color: var(--acme-color-ink); outline-color: var(--acme-color-ring) }",
-      ),
+      audit(onFocus, sheet("outline: 2px solid var(--acme-color-other);")),
     ).toEqual([])
+  })
+
+  it("#294 a contract with no outline reads as it did: an outline token is not unexpected", () => {
+    expect(audit({}, RIGHT)).toEqual([])
+    const css = `.button {
+      color: var(--acme-color-ink);
+      outline-color: var(--acme-color-ring);
+    }`
+    expect(audit({}, css)).toEqual([])
   })
 })
 
@@ -131,9 +143,8 @@ describe("#294 the rendered page", () => {
   // outline, so the page gives none.
   const judge = focus => {
     const contract = {
-      ...button({ variants: [ON_FOCUS] }),
+      ...button({ base: null, variants: [ON_FOCUS] }),
       id: "save",
-      sources: { code: { path: "save.tsx" } },
     }
     const { findings } = runRenderedCheck(
       [{ id: "save", contract }],
@@ -177,6 +188,14 @@ describe("#294 the rendered page", () => {
       'unchecked: "root" declares the token "acme.ring" for "outline.width", which was not checked on the page on keyboard focus: no outline is drawn',
     ])
   })
+
+  it("#294 asks for a new reading when the page was read before an outline's width was", () => {
+    expect(
+      judge([style("outline-color", "red", ["--acme-color-ring"])]),
+    ).toEqual([
+      'unchecked: "root" declares the token "acme.ring" for "outline.width", which was not checked on the page on keyboard focus: an earlier version read the page — run `design-delta observe`',
+    ])
+  })
 })
 
 describe("#294 read in a real browser", () => {
@@ -205,7 +224,7 @@ describe("#294 read in a real browser", () => {
       "components/save.tsx":
         "export function Save() { return <button className='button' /> }\n",
       "components/save.contract.json": {
-        ...button({ variants: [ON_FOCUS] }),
+        ...button({ base: null, variants: [ON_FOCUS] }),
         id: "save",
         title: "Save",
         sources: { code: { path: "components/save.tsx" } },

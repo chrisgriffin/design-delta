@@ -110,8 +110,9 @@
  * of the property is declared at all, to avoid noise around ordinary partial
  * box authoring).
  *
- * `border.style` (a plain string, never a token/raw `value`) is out of scope
- * entirely — there is nothing for this checker to compare it against.
+ * `border.style` and `outline.style` (plain strings, never a token/raw
+ * `value`) are out of scope entirely — there is nothing for this checker to
+ * compare them against.
  *
  * A contract `raw(...)` value is the sanctioned escape hatch (schema's own
  * words) and stays SILENT for that slot: no missing/mismatch/raw-value
@@ -683,8 +684,8 @@ const GAP_CSS_NAMES = { all: "gap", row: "row-gap", column: "column-gap" }
 // Every token-bearing contract style property this checker understands, with
 // how to read it off the contract (`path`, dot-navigated) and how to find it
 // in the stylesheet (`cssNames`, keyed the same way as `fallbacks`).
-// `border.style` is deliberately absent (plain string, never a token/raw
-// `value` — see the module docblock).
+// `border.style` and `outline.style` are deliberately absent (plain strings,
+// never a token/raw `value` — see the module docblock).
 export const PROPERTY_DEFS = [
   {
     key: "padding",
@@ -746,6 +747,29 @@ export const PROPERTY_DEFS = [
     // shorthand. See `shorthands` in resolveCssFinest: its presence makes the
     // slot INDETERMINATE, never "missing".
     shorthands: BORDER_SHORTHANDS,
+  },
+  // An outline (a focus ring) is read as a border is: `outline: 2px solid
+  // var(--c)` carries both parts, so it leaves either slot indeterminate.
+  // `declaredOnly`: an element whose contract names no outline is never swept
+  // for `binding-unexpected`, so a contract written before the field reads as
+  // it did (issue #294).
+  {
+    key: "outline.width",
+    path: ["outline", "width"],
+    finestSlots: SINGLE_FINEST,
+    fallbacks: SINGLE_FALLBACKS,
+    cssNames: { _value: "outline-width" },
+    shorthands: ["outline"],
+    declaredOnly: true,
+  },
+  {
+    key: "outline.color",
+    path: ["outline", "color"],
+    finestSlots: SINGLE_FINEST,
+    fallbacks: SINGLE_FALLBACKS,
+    cssNames: { _value: "outline-color" },
+    shorthands: ["outline"],
+    declaredOnly: true,
   },
   {
     key: "boxShadow",
@@ -1150,6 +1174,7 @@ function processPropertySet(base, selectorEntry, cssVarPrefix, ctx) {
   )
   for (const def of PROPERTY_DEFS) {
     const rawValue = readPropPath(base, def.path)
+    if (rawValue === undefined && def.declaredOnly) continue
     if (rawValue === undefined) {
       const cssNames = Object.values(def.cssNames)
       if (cssNames.some(name => addressedCssNames.has(name))) continue
