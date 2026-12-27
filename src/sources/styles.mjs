@@ -87,8 +87,9 @@
  *     not resolved — the header keeps its literal text and matches nothing.
  *   - Nothing a preprocessor works out is worked out here (issue #161): a
  *     value written with its own variable is `unresolved`, never a literal,
- *     and a selector that takes a mixin or extends another is marked `mixes`,
- *     since a property missing from it may come from there. A file in an
+ *     and a selector that takes a mixin (with a block or without) or extends
+ *     another is marked `mixes`, since a property missing from it may come
+ *     from there. A file in an
  *     indented syntax has no braces to walk, so it is not read at all and is
  *     marked `indented`. The rendered page answers for all of them (ADR-007).
  *
@@ -359,6 +360,15 @@ export function censusStylesheetText(rawText, { lineComments = true } = {}) {
       const enclosing = stack.length > 0 ? stack[stack.length - 1] : null
       const header = normalizeWhitespace(headerRaw)
       const atRule = /^@(-?[A-Za-z][\w-]*)/.exec(header)?.[1].toLowerCase()
+      // A mixin called with a block (`@include sm { … }`, Less's
+      // `.m({ … });`) may set styles of its own around that block, so the
+      // selector it sits in takes styles from elsewhere, as a bare call does.
+      if (
+        enclosing &&
+        !enclosing.skip &&
+        (atRule === "include" || /^[.#][\w-]+\s*\($/.test(header))
+      )
+        enclosing.mixes = true
       // A `@keyframes` step (`from`, `50%`), a CSS-modules `:export` key and a
       // Less mixin (`.pad() { … }`) are not selectors: the whole body is skipped, nested blocks included.
       if (

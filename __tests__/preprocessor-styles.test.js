@@ -141,6 +141,22 @@ describe("one finding says what the text does not", () => {
     },
   )
 
+  it.each([
+    ["scss", "@include pad { color: var(--ink) }", "root.padding"],
+    ["less", ".pad({ color: var(--ink) });", "root.color and root.padding"],
+  ])("for a mixin called with a block (.%s)", async (ext, call, unchecked) => {
+    project(
+      ext,
+      `.button { ${call}; background-color: var(--primary);
+        border-radius: var(--radius); gap: var(--gap);
+        &.small { padding: var(--gap) } }`,
+    )
+    const { styles } = await audit()
+    expect(styles.map(f => [f.ruleId, f.message])).toEqual([
+      ["styles/styling-unread", unread(ext, unchecked)],
+    ])
+  })
+
   it.each(["scss", "less"])(
     "and a value typed in plainly, or a style nothing brings in, is still one (.%s)",
     async ext => {
@@ -236,7 +252,21 @@ describe("the census of a stylesheet's text", () => {
     expect(
       mixes(`.a { @include pad; } .b { @extend .a; } .c { .pad(); }
         .d { #ns.pad() } .e { &:extend(.a); } .f { color: red; }
-        .g { @include sm { color: red; } } .h { @media print { @include pad; } }`),
-    ).toEqual([".a", ".b", ".c", ".d", ".e", ".h"])
+        .g { @include sm { color: red; } } .h { @media print { @include pad; } }
+        .i { @include mq.md($x) { color: red; } } .j { .m({ color: red; }); }
+        .k, .l { @include pad { color: red; } } .m { @media print { color: red; } }`),
+    ).toEqual([
+      ".a",
+      ".b",
+      ".c",
+      ".d",
+      ".e",
+      ".g",
+      ".h",
+      ".i",
+      ".j",
+      ".k",
+      ".l",
+    ])
   })
 })
