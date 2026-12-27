@@ -168,7 +168,7 @@ const OPENS = `async options => {
       return {
         close: async () => {},
         newContext: async () => ({ newPage: async () => ({
-          goto: async url => { if (!url.endsWith("/up")) throw new Error("refused " + url); return null },
+          on() {}, setViewportSize: async () => {}, goto: async url => { if (!url.endsWith("/up")) throw new Error("refused " + url); return null },
           waitForFunction: async () => {}, close: async () => {},
           evaluate: async () => ({ reach: { checked: [], disabled: [], hover: [], focus: [], within: [] }, variables: [], elements: [] }),
         }) }),
@@ -524,7 +524,7 @@ describe("a snapshot that does not answer for the code", () => {
       return {
         close: async () => {},
         newContext: async () => ({ newPage: async () => ({
-          goto: async () => null, waitForFunction: async () => {}, close: async () => {},
+          on() {}, setViewportSize: async () => {}, goto: async () => null, waitForFunction: async () => {}, close: async () => {},
           evaluate: async () => ({ reach: { checked: [], disabled: [], hover: [], focus: [], within: [] }, variables: [], elements: [{ name: "root", styles: [
             { property: "background-color", value: "red", set: true, follows },
           ] }] }),
@@ -840,7 +840,12 @@ describe("the probe, on a stand-in for the page", () => {
   const found = { html, button, icon }
 
   // A rule's or an attribute's declarations, as `cssText` gives them.
-  const css = (cssText, rest = {}) => ({ style: { cssText }, ...rest })
+  const css = (cssText, rest = {}) => ({
+    style: Object.assign([...cssText.matchAll(/--\w+(?=:)/g)].flat(), {
+      cssText,
+    }),
+    ...rest,
+  })
   const SHEETS = [
     { cssRules: [css("color: var(--ink)"), css("--gap: 4px; --gap: 5px")] },
     {
@@ -860,6 +865,7 @@ describe("the probe, on a stand-in for the page", () => {
     globalThis.document = {
       styleSheets: SHEETS,
       adoptedStyleSheets: [{ cssRules: [css("--between: var(--gap)")] }],
+      createElement: () => new FakeElement(null),
       querySelectorAll: () => [css("height: 37px")],
       querySelector(selector) {
         if (selector === "[[") throw new Error("not a selector")
