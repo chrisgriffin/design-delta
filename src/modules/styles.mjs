@@ -110,6 +110,11 @@
  * of the property is declared at all, to avoid noise around ordinary partial
  * box authoring).
  *
+ * A `padding`, `margin` or `gap` shorthand whose every part is a whole
+ * `var()` (`padding: var(--a) var(--b)`) is read side by side in CSS's own
+ * part order, so each side is compared like its longhand (issue #293); a
+ * shorthand with any other part stays indeterminate (`sideOf`).
+ *
  * `border.style` (a plain string, never a token/raw `value`) is out of scope
  * entirely — there is nothing for this checker to compare it against.
  *
@@ -258,6 +263,19 @@ function isZeroValue(token) {
 // `modules/tokens.mjs` draws between `cssVarCensus.vars` and its own
 // `varsByName`/`tokenIdsByCandidate` maps.
 // ---------------------------------------------------------------------------
+
+// Issue #293: a `padding`, `margin` or `gap` shorthand whose every part is a
+// whole `var()` (the census's `parts`) says which token each side takes, so
+// `slot` reads as the `var` CSS puts on it, each part taken as one value as
+// a DTCG dimension token is; a custom property holding `4px 8px` would shift
+// the sides. Any other value is left as found.
+// Only `compareProperty` passes `sides`; scaffold still drafts it by hand.
+function sideOf(decl, slot, sides) {
+  const parts = decl.kind === "compound" && sides?.[decl.parts?.length]
+  if (!parts) return decl
+  const i = parts.findIndex(slots => slots.includes(slot))
+  return { kind: "var", varName: decl.parts[i], raw: decl.raw }
+}
 
 // Exported for `cli/commands/scaffold.mjs` (issue #236): scaffold drafts
 // `styles` in the OPPOSITE direction of this checker (from the stylesheet
@@ -680,6 +698,20 @@ const CORNER_CSS_NAMES = {
 
 const GAP_CSS_NAMES = { all: "gap", row: "row-gap", column: "column-gap" }
 
+// The slots each part of a multi-part box shorthand sets, by part count, in
+// CSS's own order: top, right, bottom, left; for `gap`, row then column.
+// Physical edges map to logical slots as `edgeCssNames` already assumes
+// (horizontal-tb, left to right). One part is a whole `var()`, read as one.
+const EDGE_SIDES = {
+  2: [
+    ["blockStart", "blockEnd"],
+    ["inlineStart", "inlineEnd"],
+  ],
+  3: [["blockStart"], ["inlineStart", "inlineEnd"], ["blockEnd"]],
+  4: [["blockStart"], ["inlineEnd"], ["blockEnd"], ["inlineStart"]],
+}
+const GAP_SIDES = { 2: [["row"], ["column"]] }
+
 // Every token-bearing contract style property this checker understands, with
 // how to read it off the contract (`path`, dot-navigated) and how to find it
 // in the stylesheet (`cssNames`, keyed the same way as `fallbacks`).
@@ -692,6 +724,7 @@ export const PROPERTY_DEFS = [
     finestSlots: EDGE_FINEST,
     fallbacks: EDGE_FALLBACKS,
     cssNames: edgeCssNames("padding", prefixedEdges("padding")),
+    sides: EDGE_SIDES,
   },
   {
     key: "margin",
@@ -699,6 +732,7 @@ export const PROPERTY_DEFS = [
     finestSlots: EDGE_FINEST,
     fallbacks: EDGE_FALLBACKS,
     cssNames: edgeCssNames("margin", prefixedEdges("margin")),
+    sides: EDGE_SIDES,
   },
   {
     key: "inset",
@@ -727,6 +761,7 @@ export const PROPERTY_DEFS = [
     finestSlots: GAP_FINEST,
     fallbacks: GAP_FALLBACKS,
     cssNames: GAP_CSS_NAMES,
+    sides: GAP_SIDES,
   },
   {
     key: "border.width",
@@ -891,13 +926,14 @@ export function resolveContractFinest(rawValue, finestSlots, fallbacks) {
 // Exported for `cli/commands/scaffold.mjs` (issue #236) — see
 // `buildFileIndex`'s note above; this is the same box-grammar resolution
 // `compareProperty` uses, run for a selector scaffold has no contract value
-// to compare against yet.
+// to compare against yet, without `sides` (issue #293's side reading).
 export function resolveCssFinest(
   declarations,
   finestSlots,
   fallbacks,
   cssNames,
   shorthands = [],
+  sides,
 ) {
   const out = {}
   for (const slot of finestSlots) {
@@ -911,7 +947,10 @@ export function resolveCssFinest(
           break
         }
       }
-      if (found !== undefined) break
+      if (found !== undefined) {
+        if (key === "all") found = sideOf(found, slot, sides)
+        break
+      }
     }
     // Nothing under this slot's own CSS names, but a SHORTHAND that can carry
     // it is declared (`border` for `border.color`). A multi-part value does
@@ -982,6 +1021,7 @@ export function compareProperty(
     def.fallbacks,
     def.cssNames,
     def.shorthands,
+    def.sides,
   )
 
   const anyContractSlot = def.finestSlots.some(
@@ -1032,7 +1072,7 @@ export function compareProperty(
       continue
     }
     // A COMPOUND value (`border: 1px solid var(--c)`, `padding: var(--a)
-    // var(--b)`, `calc(… var(--m) …)`) references a token but does not say
+    // 4px`, `calc(… var(--m) …)`) references a token but does not say
     // which slot it satisfies. Claiming "missing" here would be a false
     // finding on 14% of a real design system's var-using declarations;
     // claiming a match would be a guess. Stay silent for this slot.
