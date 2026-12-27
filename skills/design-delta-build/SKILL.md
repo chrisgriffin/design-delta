@@ -202,7 +202,9 @@ Four things make an empty list mean something:
   is the wrong one. A `background` whose whole value is one `var(…)` is
   compared like `background-color`, and a `padding`, `margin` or `gap`
   shorthand whose every part is a whole `var(…)` (`padding: var(…) var(…)`)
-  is compared side by side, each side against the token CSS puts on it. Write the longhand the contract's
+  is compared side by side, each side against the token CSS puts on it,
+  reading each `var(…)` as one value (a custom property set to `4px 8px`
+  would shift the sides). Write the longhand the contract's
   property names (`border-color` for `border.color`) where the project's
   stylesheets allow it; where they do not, check each such binding against
   the contract by eye and say so in the report.

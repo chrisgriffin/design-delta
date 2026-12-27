@@ -266,7 +266,9 @@ function isZeroValue(token) {
 
 // Issue #293: a `padding`, `margin` or `gap` shorthand whose every part is a
 // whole `var()` (the census's `parts`) says which token each side takes, so
-// `slot` reads as the `var` CSS puts on it. Any other value is left as found.
+// `slot` reads as the `var` CSS puts on it, each part taken as one value as
+// a DTCG dimension token is; a custom property holding `4px 8px` would shift
+// the sides. Any other value is left as found.
 // Only `compareProperty` passes `sides`; scaffold still drafts it by hand.
 function sideOf(decl, slot, sides) {
   const parts = decl.kind === "compound" && sides?.[decl.parts?.length]
