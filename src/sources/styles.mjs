@@ -460,7 +460,10 @@ export function censusStylesheetText(rawText, { lineComments = true } = {}) {
               if (frame.conditional && entry.unconditional.has(longhand))
                 continue
               entry.declarations.delete(longhand)
-              entry.unconditional.delete(longhand)
+              // An unconditional shorthand sets its longhands, so a
+              // conditional longhand never fills one in (issue #294).
+              if (frame.conditional) entry.unconditional.delete(longhand)
+              else entry.unconditional.add(longhand)
             }
           }
         }

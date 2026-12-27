@@ -152,6 +152,46 @@ describe("#294 the stylesheet", () => {
     ])
   })
 
+  // An unconditional shorthand sets every longhand it covers, so a longhand in
+  // a condition (forced colors, a breakpoint) never fills one in: the class
+  // is every shorthand SHORTHAND_RESETS lists, nested or in a later rule.
+  it.each([
+    [
+      "nested",
+      `.button { color: var(--acme-color-ink); &:focus-visible { outline: 2px solid var(--acme-color-ring); } @media (forced-colors: active) { &:focus-visible { outline-color: Highlight; } } }`,
+    ],
+    [
+      "in a later rule",
+      `.button { color: var(--acme-color-ink); &:focus-visible { outline: 2px solid var(--acme-color-ring); } } .button { @media (forced-colors: active) { &:focus-visible { outline-color: Highlight; outline-width: 3px; } } }`,
+    ],
+  ])(
+    "#294 a conditional outline longhand does not fill one an unconditional `outline:` set (%s)",
+    (_, css) => {
+      expect(audit({ variants: [ON_FOCUS] }, css)).toEqual([])
+    },
+  )
+
+  it.each([
+    ["outline", "outline-color: Highlight"],
+    ["background", "background-color: Canvas"],
+  ])(
+    "#294 the census keeps no conditional %s longhand under an unconditional shorthand",
+    (shorthand, longhand) => {
+      const css = `.a { ${shorthand}: var(--acme-x); } @media (forced-colors: active) { .a { ${longhand}; } }`
+      const [entry] = censusStylesheetText(css)
+      expect(entry.declarations.map(d => d.property)).toEqual([shorthand])
+    },
+  )
+
+  it("#294 a conditional longhand still fills one only a conditional `outline:` set", () => {
+    const css = `@media (forced-colors: active) { .a { outline: 2px solid var(--acme-x); } } @media (min-width: 1px) { .a { outline-color: Highlight; } }`
+    const [entry] = censusStylesheetText(css)
+    expect(entry.declarations.map(d => d.property)).toEqual([
+      "outline",
+      "outline-color",
+    ])
+  })
+
   it("#294 scaffold drafts no outline, so a reset's `outline: none` is not a binding", () => {
     const declarations = new Map(
       ["outline: none", "color: red"].map(text => {
