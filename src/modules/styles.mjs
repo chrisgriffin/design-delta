@@ -319,17 +319,21 @@ export function buildFileIndex(fileCensus) {
  * @param {{bySelector: Map, topLevelSelectors: string[]}} fileIndex
  * @returns {string|null} the resolved selector, or `null` when unmapped
  */
+// The class forms an element is looked for as: `codeClass` when declared,
+// else the element's own name and its kebab-case.
+function elementClassForms(node, elementName) {
+  return node?.codeClass
+    ? [`.${node.codeClass}`]
+    : [...new Set([`.${elementName}`, `.${kebabCase(elementName)}`])]
+}
+
 export function locateElementSelector(
   node,
   elementName,
   fileIndex,
   { rootSelector = null } = {},
 ) {
-  // The class forms to look for: `codeClass` when declared, else the
-  // element's own name and its kebab-case.
-  const classes = node?.codeClass
-    ? [`.${node.codeClass}`]
-    : [...new Set([`.${elementName}`, `.${kebabCase(elementName)}`])]
+  const classes = elementClassForms(node, elementName)
 
   if (!node?.codeClass && elementName === "root") {
     if (fileIndex.bySelector.has(".root")) return ".root"
@@ -1448,12 +1452,16 @@ export function runStylesCheck(
     reportUnread(emit, id, stylesPath, unread)
   }
 
-  runUnreadSelectors(sortedContracts, styleCensus?.files || [], findings, {
-    rulesConfig,
-    registry,
-    subjectKeys: ["class", "selector"],
-    side: "code",
-  })
+  runUnreadSelectors(
+    sortedContracts,
+    filesByPath,
+    createEmitter(findings, {
+      rulesConfig,
+      registry,
+      subjectKeys: ["class", "selector"],
+      side: "code",
+    }),
+  )
   return sortFindings(findings)
 }
 
@@ -1485,13 +1493,7 @@ function selectorParts(selector) {
     if (depth === 0) own += ch
     if (ch === "(" || ch === "[") depth += 1
   }
-  const local = own
-    .split(/:(global|local)(?![(\w-])/)
-    .reduce(
-      (acc, part, i, parts) =>
-        i % 2 === 1 || parts[i - 1] === "global" ? acc : acc + part,
-      "",
-    )
+  const local = own.replace(/:global(?![(\w-]).*?(?=:local(?![(\w-])|$)/gs, "")
   const classes = local.match(/\.-?[_a-zA-Z][\w-]*/g) ?? []
   const pseudos = [...own.matchAll(/(?<!:):([a-z-]+)/g)].map(m => m[1])
   return { classes, states: pseudos.filter(name => STATE_NAMES.has(name)) }
@@ -1506,10 +1508,8 @@ const INTERPOLATED = /#\{|@\{/
 // declares or a style variant's `when` names.
 function nameableClasses(contract, rootSelector, into) {
   for (const cls of selectorParts(rootSelector).classes) into.add(cls)
-  for (const [name, node] of styledNodes(contract.anatomy)) {
-    const forms = node.codeClass ? [node.codeClass] : [name, kebabCase(name)]
-    for (const form of forms) into.add(`.${form}`)
-  }
+  for (const [name, node] of styledNodes(contract.anatomy ?? {}))
+    for (const cls of elementClassForms(node, name)) into.add(cls)
   const props = contract.props ?? {}
   const valuesOf = new Map(
     Object.entries(props).map(([name, prop]) => [
@@ -1532,38 +1532,28 @@ function nameableClasses(contract, rootSelector, into) {
   }
 }
 
-function runUnreadSelectors(contracts, files, findings, emitterOptions) {
-  const emit = createEmitter(findings, emitterOptions)
-  const byPath = new Map(files.map(file => [file.file, file]))
+function runUnreadSelectors(contracts, filesByPath, emit) {
   const byStylesheet = Map.groupBy(
     contracts.filter(({ contract }) => contract?.sources?.code?.styles),
     ({ contract }) => contract.sources.code.styles,
   )
   for (const [path, sharers] of byStylesheet) {
-    const file = byPath.get(path)
-    if (!file || file.indented) continue
-    const index = buildFileIndex(file)
-    const roots = sharers.map(({ contract }) =>
-      isPlainObject(contract.anatomy?.root)
-        ? locateElementSelector(contract.anatomy.root, "root", index)
-        : null,
-    )
-    const readsClasses = roots.every(root => root !== null)
-    const named = new Set()
-    if (readsClasses)
+    const index = filesByPath.get(path)
+    if (!index || index.indented) continue
+    const roots = sharerRoots(sharers, index)
+    // No class is read while a root is not found: element-unmapped says so.
+    const named = roots.includes(null) ? null : new Set()
+    if (named)
       sharers.forEach(({ contract }, i) =>
         nameableClasses(contract, roots[i], named),
       )
-    const ownerOf = selector =>
-      sharers.length === 1
-        ? sharers[0].id
-        : (selectorOwner(selector, sharers, index) ?? path)
+    const ownerOf = selector => selectorOwner(selector, sharers, roots, path)
 
     const unnamed = new Map()
-    for (const { selector } of file.selectors) {
+    for (const selector of index.bySelector.keys()) {
       if (INTERPOLATED.test(selector)) continue
       const { classes, states } = selectorParts(selector)
-      const stray = readsClasses ? classes.filter(c => !named.has(c)) : []
+      const stray = named ? classes.filter(c => !named.has(c)) : []
       for (const cls of stray) {
         if (!unnamed.has(cls)) unnamed.set(cls, [])
         unnamed.get(cls).push(selector)
@@ -1727,18 +1717,21 @@ function underSelector(selector, rootSelector) {
   return next === "" || !/[\w-]/.test(next)
 }
 
-// Which contract a selector of a stylesheet several contracts name belongs
-// to: the one contract whose root selector it falls under, or null.
-function selectorOwner(selector, sharers, index) {
-  const owners = sharers.filter(({ contract }) => {
-    const rootSelector = locateElementSelector(
-      contract.anatomy?.root,
-      "root",
-      index,
-    )
-    return rootSelector !== null && underSelector(selector, rootSelector)
-  })
-  return owners.length === 1 ? owners[0].id : null
+// Each sharer's root selector in a stylesheet, null where it is not found.
+function sharerRoots(sharers, index) {
+  return sharers.map(({ contract }) =>
+    locateElementSelector(contract.anatomy?.root, "root", index),
+  )
+}
+
+// Which contract a selector of a stylesheet belongs to: its one sharer, else
+// the one whose root selector it falls under, else `fallback`.
+function selectorOwner(selector, sharers, roots, fallback) {
+  if (sharers.length === 1) return sharers[0].id
+  const owners = sharers.filter(
+    (_, i) => roots[i] !== null && underSelector(selector, roots[i]),
+  )
+  return owners.length === 1 ? owners[0].id : fallback
 }
 
 /**
@@ -1789,14 +1782,13 @@ export function runShadowTokenTypeCheck(
   for (const [path, sharers] of byStylesheet) {
     const file = files.get(path)
     if (!file) continue
-    const index = sharers.length > 1 ? buildFileIndex(file) : null
+    const roots =
+      sharers.length > 1 ? sharerRoots(sharers, buildFileIndex(file)) : []
     for (const { selector, declarations } of file.selectors) {
       const shadow = declarations.find(d => d.property === "box-shadow")
       const token = shadow?.kind === "var" && colorByVar.get(shadow.varName)
       if (!token) continue
-      const entity = index
-        ? (selectorOwner(selector, sharers, index) ?? file.file)
-        : sharers[0].id
+      const entity = selectorOwner(selector, sharers, roots, file.file)
       const whose =
         entity === file.file
           ? `the stylesheet "${file.file}", which ${formatList(sharers.map(({ id }) => `"${id}"`))} name,`

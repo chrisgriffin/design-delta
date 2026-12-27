@@ -11,6 +11,7 @@ import { runStylesCheck } from "../src/modules/styles.mjs"
 import { censusStylesheetText } from "../src/sources/styles.mjs"
 
 const RULE = "styles/selector-unread"
+const subject = finding => finding.data.class ?? finding.data.selector
 
 const BUTTON = {
   id: "button",
@@ -137,9 +138,7 @@ describe("#295 a class no contract maps to is reported as unread", () => {
     const findings = unread(
       `${BASE_CSS}.other:focus-within { color: var(--x); }\n`,
     )
-    expect(findings.map(f => f.data.class ?? f.data.selector)).toEqual([
-      ".other",
-    ])
+    expect(findings.map(f => subject(f))).toEqual([".other"])
   })
 
   it("#295 reports no class when the root cannot be located", () => {
@@ -151,9 +150,7 @@ describe("#295 a class no contract maps to is reported as unread", () => {
       ".button { color: var(--x); }\n.other { color: var(--x); }\n.button:focus-within { color: var(--x); }\n",
       { contract },
     )
-    expect(findings.map(f => f.data.class ?? f.data.selector)).toEqual([
-      ".button:focus-within",
-    ])
+    expect(findings.map(f => subject(f))).toEqual([".button:focus-within"])
   })
 
   it("#295 a class another contract naming the stylesheet maps to is read", () => {
@@ -168,9 +165,7 @@ describe("#295 a class no contract maps to is reported as unread", () => {
       `${BASE_CSS}.chip { color: var(--x); }\n.chip:focus-within { color: var(--x); }\n.stray { color: var(--x); }\n`,
       { more: [{ id: "chip", file: "chip.contract.json", contract: chip }] },
     )
-    expect(
-      findings.map(f => [f.entity, f.data.class ?? f.data.selector]),
-    ).toEqual([
+    expect(findings.map(f => [f.entity, subject(f)])).toEqual([
       ["button.css", ".stray"],
       ["chip", ".chip:focus-within"],
     ])
@@ -291,9 +286,7 @@ describe("#295 the audit reports it", () => {
       `${root}/design-delta.json`,
     ])
     const findings = JSON.parse(stdout).findings.filter(f => f.ruleId === RULE)
-    expect(
-      findings.map(f => [f.severity, f.data.class ?? f.data.selector]),
-    ).toEqual([
+    expect(findings.map(f => [f.severity, subject(f)])).toEqual([
       ["warn", ".button:focus-within"],
       ["warn", ".other"],
     ])
