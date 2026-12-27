@@ -566,8 +566,7 @@
           "$ref": "#/$defs/border"
         },
         "outline": {
-          "$ref": "#/$defs/border",
-          "description": "An outline, such as a focus ring: the same `width`/`color`/`style` as `border`, `style` never compared. Bind it on the variant for the state that draws it (`when: { state: \"focus-visible\" }`)."
+          "$ref": "#/$defs/outline"
         },
         "background": {
           "$ref": "#/$defs/value"
@@ -640,8 +639,7 @@
           "$ref": "#/$defs/border"
         },
         "outline": {
-          "$ref": "#/$defs/border",
-          "description": "An outline, such as a focus ring: the same `width`/`color`/`style` as `border`, `style` never compared. Bind it on the variant for the state that draws it (`when: { state: \"focus-visible\" }`)."
+          "$ref": "#/$defs/outline"
         },
         "boxShadow": {
           "$ref": "#/$defs/value"
@@ -797,6 +795,10 @@
           "type": "string"
         }
       }
+    },
+    "outline": {
+      "$ref": "#/$defs/border",
+      "description": "An outline, such as a focus ring: the same `width`/`color`/`style` as `border`, `style` never compared. Bind it on the variant for the state that draws it (`when: { state: \"focus-visible\" }`)."
     },
     "subcomponent": {
       "type": "object",

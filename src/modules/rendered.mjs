@@ -119,8 +119,8 @@ const UNDECLARABLE = {
 // The properties an undeclared value is reported under, one spelling each.
 const REPORTED = [
   ...PROPERTY_DEFS.filter(
-    ({ key }) =>
-      !["border.width", "font", "outline.width", "outline.color"].includes(key),
+    ({ key, declaredOnly }) =>
+      !declaredOnly && !["border.width", "font"].includes(key),
   ).map(({ key, finestSlots }) => [key, finestSlots.flatMap(LONGHANDS[key])]),
   ...Object.entries(UNDECLARABLE),
 ]
@@ -272,8 +272,8 @@ const UNASKED = "an earlier version read the page — run `design-delta observe`
 // outline whose width is missing was read before its width was (issue #294).
 const undrawn = (key, seen) => {
   if (key.startsWith("border")) return "no border is drawn"
-  if (key === "outline.width" && seen.has("outline-color")) return undefined
-  return key.startsWith("outline") ? "no outline is drawn" : undefined
+  if (key.startsWith("outline") && !seen.has("outline-color"))
+    return "no outline is drawn"
 }
 
 /**

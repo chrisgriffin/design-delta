@@ -1174,8 +1174,8 @@ function processPropertySet(base, selectorEntry, cssVarPrefix, ctx) {
   )
   for (const def of PROPERTY_DEFS) {
     const rawValue = readPropPath(base, def.path)
-    if (rawValue === undefined && def.declaredOnly) continue
     if (rawValue === undefined) {
+      if (def.declaredOnly) continue
       const cssNames = Object.values(def.cssNames)
       if (cssNames.some(name => addressedCssNames.has(name))) continue
       // The unexpected direction reports a CSS name at most ONCE — the first
