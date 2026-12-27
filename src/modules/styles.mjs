@@ -110,6 +110,11 @@
  * of the property is declared at all, to avoid noise around ordinary partial
  * box authoring).
  *
+ * A `padding`, `margin` or `gap` shorthand whose every part is a whole
+ * `var()` (`padding: var(--a) var(--b)`) is read side by side in CSS's own
+ * part order, so each side is compared like its longhand (issue #293); a
+ * shorthand with any other part stays indeterminate (`splitBoxShorthand`).
+ *
  * `border.style` (a plain string, never a token/raw `value`) is out of scope
  * entirely — there is nothing for this checker to compare it against.
  *
@@ -680,6 +685,21 @@ const CORNER_CSS_NAMES = {
 
 const GAP_CSS_NAMES = { all: "gap", row: "row-gap", column: "column-gap" }
 
+// The slot each part of a 1-4 part box shorthand sets, in CSS's own order
+// (top, right, bottom, left; for `gap`, row then column): index n-1 is the
+// list for n parts. Physical edges map to logical slots as `edgeCssNames`
+// already assumes (horizontal-tb, left to right).
+const EDGE_SIDES = [
+  [EDGE_FINEST],
+  [
+    ["blockStart", "blockEnd"],
+    ["inlineStart", "inlineEnd"],
+  ],
+  [["blockStart"], ["inlineStart", "inlineEnd"], ["blockEnd"]],
+  [["blockStart"], ["inlineEnd"], ["blockEnd"], ["inlineStart"]],
+]
+const GAP_SIDES = [[GAP_FINEST], [["row"], ["column"]]]
+
 // Every token-bearing contract style property this checker understands, with
 // how to read it off the contract (`path`, dot-navigated) and how to find it
 // in the stylesheet (`cssNames`, keyed the same way as `fallbacks`).
@@ -692,6 +712,7 @@ export const PROPERTY_DEFS = [
     finestSlots: EDGE_FINEST,
     fallbacks: EDGE_FALLBACKS,
     cssNames: edgeCssNames("padding", prefixedEdges("padding")),
+    sides: EDGE_SIDES,
   },
   {
     key: "margin",
@@ -699,6 +720,7 @@ export const PROPERTY_DEFS = [
     finestSlots: EDGE_FINEST,
     fallbacks: EDGE_FALLBACKS,
     cssNames: edgeCssNames("margin", prefixedEdges("margin")),
+    sides: EDGE_SIDES,
   },
   {
     key: "inset",
@@ -727,6 +749,7 @@ export const PROPERTY_DEFS = [
     finestSlots: GAP_FINEST,
     fallbacks: GAP_FALLBACKS,
     cssNames: GAP_CSS_NAMES,
+    sides: GAP_SIDES,
   },
   {
     key: "border.width",
@@ -948,6 +971,41 @@ export function resolveCssFinest(
   return out
 }
 
+// One whole `var()`, no fallback, as the census collapses a value's spacing.
+const WHOLE_VAR_PART = /^var\( ?(--[^\s(),]+) ?\)$/
+
+// The var name of each part of `raw` when every part is a whole `var()`, or
+// null. Split on the single spaces the census leaves, so a part with a
+// fallback or a function (`calc(…)`) breaks the match rather than parsing.
+function wholeVarParts(raw) {
+  const names = []
+  for (const part of raw.replace(/\( /g, "(").replace(/ \)/g, ")").split(" ")) {
+    const match = WHOLE_VAR_PART.exec(part)
+    if (!match) return null
+    names.push(match[1])
+  }
+  return names
+}
+
+// Issue #293: a `padding`, `margin` or `gap` shorthand whose every part is a
+// whole `var()` says which token each side takes, so each side the shorthand
+// resolved is compared as that part's `var`. Any other compound stays as it
+// is, indeterminate.
+function splitBoxShorthand(def, declarations, cssFinest) {
+  const decl = def.sides && declarations.get([def.cssNames.all].flat()[0])
+  if (decl?.kind !== "compound") return cssFinest
+  const names = wholeVarParts(decl.raw)
+  const sides = names && def.sides[names.length - 1]
+  if (!sides) return cssFinest
+  const out = { ...cssFinest }
+  sides.forEach((slots, i) => {
+    for (const slot of slots)
+      if (out[slot] === decl)
+        out[slot] = { kind: "var", varName: names[i], raw: decl.raw }
+  })
+  return out
+}
+
 /**
  * Compare ONE property (base or a mapped variant's own subset) for one
  * element. Returns a list of `{rule, slots}` outcomes — `rule` one of
@@ -976,12 +1034,16 @@ export function compareProperty(
     def.finestSlots,
     def.fallbacks,
   )
-  const cssFinest = resolveCssFinest(
+  const cssFinest = splitBoxShorthand(
+    def,
     declarations,
-    def.finestSlots,
-    def.fallbacks,
-    def.cssNames,
-    def.shorthands,
+    resolveCssFinest(
+      declarations,
+      def.finestSlots,
+      def.fallbacks,
+      def.cssNames,
+      def.shorthands,
+    ),
   )
 
   const anyContractSlot = def.finestSlots.some(
@@ -1032,7 +1094,7 @@ export function compareProperty(
       continue
     }
     // A COMPOUND value (`border: 1px solid var(--c)`, `padding: var(--a)
-    // var(--b)`, `calc(… var(--m) …)`) references a token but does not say
+    // 4px`, `calc(… var(--m) …)`) references a token but does not say
     // which slot it satisfies. Claiming "missing" here would be a false
     // finding on 14% of a real design system's var-using declarations;
     // claiming a match would be a guess. Stay silent for this slot.
