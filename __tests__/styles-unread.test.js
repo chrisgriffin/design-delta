@@ -177,6 +177,59 @@ describe("#295 a class no contract maps to is reported as unread", () => {
   })
 })
 
+describe("#295 a class the check reads is never reported", () => {
+  it("#295 a variant a style variant's when names, on any prop type, is read", () => {
+    const contract = {
+      ...BUTTON,
+      props: {
+        level: { type: "number" },
+        tone: { type: "string" },
+        open: { type: "boolean" },
+      },
+      styles: {
+        root: {
+          base: {},
+          variants: [
+            { when: { level: 2 }, color: { token: "color.ink" } },
+            { when: { tone: "danger" }, color: { token: "color.ink" } },
+            { when: { open: false }, color: { token: "color.ink" } },
+          ],
+        },
+      },
+    }
+    const css = `.button { color: var(--x); &.level2 { color: var(--x); } &.danger { color: var(--x); } &.openFalse { color: var(--x); } &.open { color: var(--x); } }\n`
+    expect(unread(css, { contract })).toEqual([])
+  })
+
+  it("#295 a contract with no props or styles still names its elements", () => {
+    const contract = {
+      id: "tag",
+      title: "Tag",
+      sources: { code: { path: "tag.tsx", styles: "button.css" } },
+      anatomy: { root: { type: "container", codeClass: "tag" } },
+    }
+    expect(
+      unread(".tag { color: var(--x); }\n.tag .x { color: var(--x); }\n", {
+        contract,
+      }).map(f => f.data.class),
+    ).toEqual([".x"])
+  })
+
+  it("#295 a class after a bare :global is not the component's", () => {
+    expect(
+      unread(
+        `${BASE_CSS}:global .dark .button { color: var(--x); }\n:global .dark :local .stray { color: var(--x); }\n`,
+      ).map(f => f.data.class),
+    ).toEqual([".stray"])
+  })
+
+  it("#295 a selector a preprocessor writes out is not read", () => {
+    expect(
+      unread(`${BASE_CSS}.button-#{$size} { color: var(--x); }\n`),
+    ).toEqual([])
+  })
+})
+
 describe("#295 a project can raise the severity", () => {
   it("#295 takes the severity design-delta.json gives it", () => {
     const findings = unread(`${BASE_CSS}.other { color: var(--x); }\n`, {

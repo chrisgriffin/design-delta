@@ -1475,38 +1475,58 @@ const STATE_NAMES = new Set([
 ])
 
 // A selector's own classes and pseudo-classes, outside any parentheses or
-// brackets: `:not(.x)` and `:global(.x)` name a class this rule is not about.
+// brackets: `:not(.x)` and `:global(.x)` name a class this rule is not about,
+// and so does every class after a bare `:global`, up to a `:local`.
 function selectorParts(selector) {
   let depth = 0
   let own = ""
   for (const ch of selector) {
-    if (ch === "(" || ch === "[") depth += 1
+    if (ch === ")" || ch === "]") depth = Math.max(0, depth - 1)
     if (depth === 0) own += ch
-    if ((ch === ")" || ch === "]") && depth > 0) depth -= 1
+    if (ch === "(" || ch === "[") depth += 1
   }
-  const classes = own.match(/\.-?[_a-zA-Z][\w-]*/g) ?? []
+  const local = own
+    .split(/:(global|local)(?![(\w-])/)
+    .reduce(
+      (acc, part, i, parts) =>
+        i % 2 === 1 || parts[i - 1] === "global" ? acc : acc + part,
+      "",
+    )
+  const classes = local.match(/\.-?[_a-zA-Z][\w-]*/g) ?? []
   const pseudos = [...own.matchAll(/(?<!:):([a-z-]+)/g)].map(m => m[1])
   return { classes, states: pseudos.filter(name => STATE_NAMES.has(name)) }
 }
 
+// A selector a preprocessor writes out (`.btn-#{$size}`), which the text does
+// not say the class of.
+const INTERPOLATED = /#\{|@\{/
+
 // Every class a contract could be mapped to in a stylesheet: its root's own
-// selector, each element's forms, and each prop value's variant forms.
+// selector, each element's forms, and the variant forms of each value a prop
+// declares or a style variant's `when` names.
 function nameableClasses(contract, rootSelector, into) {
   for (const cls of selectorParts(rootSelector).classes) into.add(cls)
-  const anatomy = isPlainObject(contract.anatomy) ? contract.anatomy : {}
-  for (const [name, node] of styledNodes(anatomy)) {
-    const forms = node?.codeClass ? [node.codeClass] : [name, kebabCase(name)]
+  for (const [name, node] of styledNodes(contract.anatomy)) {
+    const forms = node.codeClass ? [node.codeClass] : [name, kebabCase(name)]
     for (const form of forms) into.add(`.${form}`)
   }
-  const props = isPlainObject(contract.props) ? contract.props : {}
-  for (const [propName, prop] of Object.entries(props)) {
-    if (prop?.code === "none") continue
-    const values = [
-      ...(Array.isArray(prop?.values) ? prop.values : []),
-      ...(prop?.type === "boolean" ? [true] : []),
-    ]
+  const props = contract.props ?? {}
+  const valuesOf = new Map(
+    Object.entries(props).map(([name, prop]) => [
+      name,
+      [...(prop.values ?? []), ...(prop.type === "boolean" ? [true] : [])],
+    ]),
+  )
+  for (const element of Object.values(contract.styles ?? {}))
+    for (const variant of element.variants ?? [])
+      for (const [name, value] of Object.entries(variant?.when ?? {})) {
+        if (!valuesOf.has(name)) valuesOf.set(name, [])
+        valuesOf.get(name).push(value)
+      }
+  for (const [propName, values] of valuesOf) {
+    if (props[propName]?.code === "none") continue
     for (const value of values)
-      for (const tier of variantCandidateTiers("", propName, value, prop))
+      for (const tier of variantCandidateTiers("", propName, value))
         for (const form of tier)
           for (const cls of selectorParts(form).classes) into.add(cls)
   }
@@ -1541,6 +1561,7 @@ function runUnreadSelectors(contracts, files, findings, emitterOptions) {
 
     const unnamed = new Map()
     for (const { selector } of file.selectors) {
+      if (INTERPOLATED.test(selector)) continue
       const { classes, states } = selectorParts(selector)
       const stray = readsClasses ? classes.filter(c => !named.has(c)) : []
       for (const cls of stray) {
