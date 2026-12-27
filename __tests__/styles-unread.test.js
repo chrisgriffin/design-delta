@@ -225,6 +225,64 @@ describe("#295 a class the check reads is never reported", () => {
   })
 })
 
+describe("#295 each selector is read once, whatever it repeats or wraps", () => {
+  it("#295 a class or state a selector repeats is listed once", () => {
+    const findings = unread(
+      `${BASE_CSS}.button { .item + .item { color: var(--x); } }\n.button:focus-within .label:focus-within { color: var(--x); }\n`,
+    )
+    expect(findings.map(f => [subject(f), f.message])).toEqual([
+      [
+        ".button:focus-within .label:focus-within",
+        expect.stringContaining('state ":focus-within", which'),
+      ],
+      [".item", expect.stringContaining('(".button .item + .item"), which')],
+    ])
+    expect(findings[1].data.selectors).toEqual([".button .item + .item"])
+    expect(findings[0].data.states).toEqual(["focus-within"])
+  })
+
+  it("#295 a class two contracts' selectors share is filed against the stylesheet", () => {
+    const chip = {
+      id: "chip",
+      title: "Chip",
+      sources: { code: { path: "chip.tsx", styles: "button.css" } },
+      props: {},
+      anatomy: { root: { type: "container", codeClass: "chip" } },
+    }
+    const more = [{ id: "chip", file: "chip.contract.json", contract: chip }]
+    const shared = unread(
+      `${BASE_CSS}.chip { color: var(--x); }\n.button .stray { color: var(--x); }\n.chip .stray { color: var(--x); }\n`,
+      { more },
+    )
+    expect(shared.map(f => [f.entity, subject(f)])).toEqual([
+      ["button.css", ".stray"],
+    ])
+    const one = unread(
+      `${BASE_CSS}.chip { color: var(--x); }\n.chip .stray { color: var(--x); }\n.chip > .stray { color: var(--x); }\n`,
+      { more },
+    )
+    expect(one.map(f => [f.entity, subject(f)])).toEqual([["chip", ".stray"]])
+  })
+
+  it("#295 a class inside :local() is the selector's own", () => {
+    const findings = unread(
+      `${BASE_CSS}.button :local(.zzz) { color: var(--x); }\n:global .dark :local(.yyy) .ignored { color: var(--x); }\n.button :local(.label) { color: var(--x); }\n`,
+    )
+    expect(findings.map(f => subject(f))).toEqual([".zzz", ".yyy"])
+  })
+
+  it("#295 a vendor-prefixed or uppercase state is read", () => {
+    const findings = unread(
+      `${BASE_CSS}.button:-webkit-autofill { color: var(--x); }\n.button:-moz-focusring { color: var(--x); }\n.button:FOCUS-WITHIN { color: var(--x); }\n.button:HOVER { color: var(--x); }\n`,
+    )
+    expect(findings.map(f => [subject(f), f.data.states])).toEqual([
+      [".button:-moz-focusring", ["-moz-focusring"]],
+      [".button:-webkit-autofill", ["-webkit-autofill"]],
+      [".button:FOCUS-WITHIN", ["focus-within"]],
+    ])
+  })
+})
+
 describe("#295 a project can raise the severity", () => {
   it("#295 takes the severity design-delta.json gives it", () => {
     const findings = unread(`${BASE_CSS}.other { color: var(--x); }\n`, {

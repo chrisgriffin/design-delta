@@ -214,7 +214,7 @@ export const RULES = [
     surface: "styles",
     defaultSeverity: "review",
     description:
-      "A rule in a stylesheet a contract names was not checked, because no contract can name it: a selector styling a state no contract state can be written as (`:focus-within`, `:invalid`; a contract state binds only `:hover`, `:active`, `:focus`, `:focus-visible`, `:disabled` and `:checked`), or a class that no contract naming the stylesheet maps to as its root, an anatomy element or a variant of one of its props. A class is reported once, with every selector it is in. A class only inside `:not()`, `:is()`, `:where()`, `:has()` or `:global()` is not read, and no class is reported while a contract's root cannot be located in the stylesheet. A coverage note: a project can raise its severity in `rules`.",
+      "A rule in a stylesheet a contract names was not checked, because no contract can name it: a selector styling a state no contract state can be written as (`:focus-within`, `:invalid`; a contract state binds only `:hover`, `:active`, `:focus`, `:focus-visible`, `:disabled` and `:checked`), or a class that no contract naming the stylesheet maps to as its root, an anatomy element or a variant of one of its props. A class is reported once, with every selector it is in. A class only inside `:not()`, `:is()`, `:where()`, `:has()` or `:global()` is not read, one inside `:local()` is, and no class is reported while a contract's root cannot be located in the stylesheet. A coverage note: a project can raise its severity in `rules`.",
   },
   {
     id: "styles/token-gone",
@@ -1480,23 +1480,39 @@ const STATE_NAMES = new Set([
   ...["target", "invalid", "valid", "user-invalid", "user-valid"],
   ...["required", "optional", "read-only", "read-write", "default"],
   ...["placeholder-shown", "autofill", "open", "popover-open", "modal"],
+  "focusring",
 ])
 
-// A selector's own classes and pseudo-classes, outside any parentheses or
-// brackets: `:not(.x)` and `:global(.x)` name a class this rule is not about,
-// and so does every class after a bare `:global`, up to a `:local`.
+// A selector's own classes and pseudo-classes, each once, outside any
+// parentheses or brackets but `:local()`'s: `:not(.x)` and `:global(.x)` name
+// a class this rule is not about, and so does every class after a bare
+// `:global`, up to a `:local`. A state is matched lowercased, unprefixed.
 function selectorParts(selector) {
-  let depth = 0
+  const stack = []
+  let global = false
   let own = ""
-  for (const ch of selector) {
-    if (ch === ")" || ch === "]") depth = Math.max(0, depth - 1)
-    if (depth === 0) own += ch
-    if (ch === "(" || ch === "[") depth += 1
+  let local = ""
+  for (let i = 0; i < selector.length; i += 1) {
+    const ch = selector[i]
+    const rest = selector.slice(i)
+    const read = stack.every(Boolean)
+    if (read && /^:global(?![(\w-])/.test(rest)) global = true
+    if (read && /^:local(?![(\w-])/.test(rest)) global = false
+    if (ch === ")" || ch === "]") stack.pop()
+    if (read && stack.every(Boolean)) {
+      own += ch
+      local += global && !stack.length ? " " : ch
+    } else local += " "
+    if (ch === "(" || ch === "[")
+      stack.push(ch === "(" && read && /:local$/.test(selector.slice(0, i)))
   }
-  const local = own.replace(/:global(?![(\w-]).*?(?=:local(?![(\w-])|$)/gs, "")
-  const classes = local.match(/\.-?[_a-zA-Z][\w-]*/g) ?? []
-  const pseudos = [...own.matchAll(/(?<!:):([a-z-]+)/g)].map(m => m[1])
-  return { classes, states: pseudos.filter(name => STATE_NAMES.has(name)) }
+  const classes = new Set(local.match(/\.-?[_a-zA-Z][\w-]*/g) ?? [])
+  const states = new Set(
+    [...own.matchAll(/(?<!:):([a-zA-Z-]+)/g)]
+      .map(m => m[1].toLowerCase())
+      .filter(name => STATE_NAMES.has(name.replace(/^-[a-z]+-/, ""))),
+  )
+  return { classes: [...classes], states: [...states] }
 }
 
 // A selector a preprocessor writes out (`.btn-#{$size}`), which the text does
@@ -1558,7 +1574,9 @@ function runUnreadSelectors(contracts, filesByPath, emit) {
         if (!unnamed.has(cls)) unnamed.set(cls, [])
         unnamed.get(cls).push(selector)
       }
-      const unbound = states.filter(state => !BINDABLE_STATES.has(state))
+      const unbound = states.filter(
+        state => !BINDABLE_STATES.has(state.replace(/^-[a-z]+-/, "")),
+      )
       if (stray.length > 0 || unbound.length === 0) continue
       emit("styles/selector-unread", {
         entity: ownerOf(selector),
@@ -1568,7 +1586,7 @@ function runUnreadSelectors(contracts, filesByPath, emit) {
     }
     for (const [cls, selectors] of unnamed) {
       emit("styles/selector-unread", {
-        entity: ownerOf(selectors[0]),
+        entity: commonOwner(selectors.map(ownerOf), path),
         message: `"${path}" styles the class "${cls}" (${formatList(selectors.map(s => `"${s}"`))}), which no element or variant of ${formatList(sharers.map(({ id }) => `"${id}"`))} maps to, so it was not checked`,
         data: { file: path, class: cls, selectors },
       })
@@ -1726,6 +1744,11 @@ function sharerRoots(sharers, index) {
 
 // Which contract a selector of a stylesheet belongs to: its one sharer, else
 // the one whose root selector it falls under, else `fallback`.
+// The one owner every selector of a class agrees on, else the stylesheet.
+function commonOwner(owners, fallback) {
+  return new Set(owners).size === 1 ? owners[0] : fallback
+}
+
 function selectorOwner(selector, sharers, roots, fallback) {
   if (sharers.length === 1) return sharers[0].id
   const owners = sharers.filter(
