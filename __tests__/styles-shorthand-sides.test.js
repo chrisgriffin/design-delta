@@ -16,7 +16,7 @@ const config = { conventions: { cssVarPrefix: PREFIX } }
 const v = name => `var(--acme-${name})`
 const t = name => ({ token: `acme.${name}` })
 
-function audit(base, declarations) {
+function findings(base, declarations) {
   const contracts = [
     {
       id: "button",
@@ -49,7 +49,11 @@ function audit(base, declarations) {
       },
     ],
   }
-  return runStylesCheck(contracts, census, config).map(f => ({
+  return runStylesCheck(contracts, census, config)
+}
+
+function audit(base, declarations) {
+  return findings(base, declarations).map(f => ({
     ruleId: f.ruleId,
     property: f.data?.property,
     slots: f.data?.slots ?? f.data?.mismatches.map(m => m.slot),
@@ -79,43 +83,9 @@ describe("#293 a padding shorthand of var() tokens is compared side by side", ()
   })
 
   it("#293 each moved side names the token CSS put on it", () => {
-    const [finding] = runStylesCheck(
-      [
-        {
-          id: "button",
-          file: "button.contract.json",
-          contract: {
-            id: "button",
-            title: "button",
-            sources: { code: { styles: "button.css" } },
-            anatomy: { root: { type: "container" } },
-            styles: { root: { base: contract } },
-          },
-        },
-      ],
-      {
-        files: [
-          {
-            file: "button.css",
-            selectors: [
-              {
-                selector: ".button",
-                parent: null,
-                declarations: [
-                  {
-                    property: "padding",
-                    ...classifyDeclarationValue(
-                      `${v("inset-lg")} ${v("inset-xs")}`,
-                    ),
-                  },
-                ],
-              },
-            ],
-          },
-        ],
-      },
-      config,
-    )
+    const [finding] = findings(contract, {
+      padding: `${v("inset-lg")} ${v("inset-xs")}`,
+    })
     expect(
       finding.data.mismatches.map(({ slot, expectedVar, foundVar }) => [
         slot,
