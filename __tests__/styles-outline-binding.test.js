@@ -153,10 +153,12 @@ describe("#294 the stylesheet", () => {
   })
 
   it("#294 scaffold drafts no outline, so a reset's `outline: none` is not a binding", () => {
-    const declarations = ["outline: none", "color: red"].map(text => {
-      const [property, value] = text.split(": ")
-      return { property, ...classifyDeclarationValue(value) }
-    })
+    const declarations = new Map(
+      ["outline: none", "color: red"].map(text => {
+        const [property, value] = text.split(": ")
+        return [property, { property, ...classifyDeclarationValue(value) }]
+      }),
+    )
     const { props } = draftStyleProps(
       PROPERTY_DEFS,
       def =>

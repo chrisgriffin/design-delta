@@ -116,11 +116,19 @@ const UNDECLARABLE = {
   outlineColor: ["outline-color"],
 }
 
+// The defs checked only where a contract names them: never reported as
+// undeclared, since a contract that names none reads as it did (issue #294).
+const DECLARED_ONLY = new Set(
+  PROPERTY_DEFS.filter(({ declaredOnly }) => declaredOnly).map(
+    ({ key }) => key,
+  ),
+)
+
 // The properties an undeclared value is reported under, one spelling each.
 const REPORTED = [
   ...PROPERTY_DEFS.filter(
-    ({ key, declaredOnly }) =>
-      !declaredOnly && !["border.width", "font"].includes(key),
+    ({ key }) =>
+      !DECLARED_ONLY.has(key) && !["border.width", "font"].includes(key),
   ).map(({ key, finestSlots }) => [key, finestSlots.flatMap(LONGHANDS[key])]),
   ...Object.entries(UNDECLARABLE),
 ]
@@ -360,7 +368,7 @@ function judgeDeclared(
       ? widened.get(at)?.said === said
       : judgeSlot(key, cssVar, narrow, longhands, variables).every(isBound)
     if (!isWidened) return wide
-    if (!state) widened.set(at, { said, name, longhands })
+    if (!state) widened.set(at, { said, name, key, longhands })
     return [{ outcome: "bound" }]
   }
 
@@ -425,9 +433,13 @@ function judgeDeclared(
 // Report each hardcoded value among an element's styles that no declared style
 // covers. `why` ends the sentence, and `scope` tells the same value in light
 // and in dark, which is one thing to fix, from another one.
-function reportFixed({ emit, news, id, state }, element, { scope, why }) {
+function reportFixed(
+  { emit, news, id, state },
+  element,
+  { scope, why, properties = REPORTED },
+) {
   const { name, styles, declared } = element
-  for (const [property, longhands] of REPORTED) {
+  for (const [property, longhands] of properties) {
     const fixed = longhands
       .filter(longhand => !declared.has(longhand))
       .map(longhand => styles.get(longhand))
@@ -557,7 +569,7 @@ function judgePage(context, contract, props, observation) {
   // A value typed into a media query is still typed in. It is judged as the
   // declared slot was, through the style that carries it, and wherever its
   // value comes from: the contract declares it.
-  for (const { name, longhands } of widened.values()) {
+  for (const { name, key, longhands } of widened.values()) {
     const styles = byProperty(
       elements.find(element => element.name === name).styles,
     )
@@ -573,6 +585,9 @@ function judgePage(context, contract, props, observation) {
       {
         scope: "",
         why: " on a wide page, though a narrow one follows the declared token",
+        // A def `REPORTED` leaves out is reported under its own name here:
+        // the contract declares it (issue #294).
+        ...(DECLARED_ONLY.has(key) ? { properties: [[key, longhands]] } : {}),
       },
     )
   }

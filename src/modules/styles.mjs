@@ -751,8 +751,8 @@ export const PROPERTY_DEFS = [
   // An outline (a focus ring) is read as a border is: `outline: 2px solid
   // var(--c)` carries both parts, so it leaves either slot indeterminate.
   // `declaredOnly`: an element whose contract names no outline is never swept
-  // for `binding-unexpected`, so a contract written before the field reads as
-  // it did (issue #294).
+  // for `binding-unexpected`, and scaffold drafts none, so a contract written
+  // before the field reads as it did (issue #294).
   {
     key: "outline.width",
     path: ["outline", "width"],
@@ -1175,7 +1175,11 @@ function processPropertySet(base, selectorEntry, cssVarPrefix, ctx) {
   for (const def of PROPERTY_DEFS) {
     const rawValue = readPropPath(base, def.path)
     if (rawValue === undefined) {
-      if (def.declaredOnly) continue
+      if (
+        def.declaredOnly &&
+        readPropPath(base, def.path.slice(0, -1)) === undefined
+      )
+        continue
       const cssNames = Object.values(def.cssNames)
       if (cssNames.some(name => addressedCssNames.has(name))) continue
       // The unexpected direction reports a CSS name at most ONCE — the first

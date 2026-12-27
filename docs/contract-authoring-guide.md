@@ -574,7 +574,9 @@ A focus ring is drawn only on focus, so its `outline` goes on the variant for
 that state, `when: { "state": "focus-visible" }` on a `code: "none"` prop. The
 stylesheet's `outline-width` and `outline-color` are compared with it; an
 `outline:` shorthand that holds a `var()` is left uncompared, as `border:` is.
-An element whose contract names no `outline` is not checked for one.
+An element whose contract names no `outline` is not checked for one, and
+`scaffold` drafts none. On the rendered page an outline in `base` is read at
+rest, where a focus ring draws nothing, so it reads as unchecked there.
 
 Every value is either:
 
