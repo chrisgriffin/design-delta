@@ -515,7 +515,7 @@ export function buildScaffoldAnatomyVariants(branches, propNames) {
  * #261) becomes that token's binding — an equally genuine fact, not a guess,
  * since the caller's lookup is the same hypothesis `tokens/token-untracked`
  * already runs. A `var` matching zero or 2+ tokens, or a `compound` value, is
- * left for a human.
+ * left for a human, as is a value a preprocessor works out (issue #161).
  *
  * @param {{kind: string, varName?: string, raw?: string}} [decl]
  * @param {(varName: string) => string[]} resolveTokenBinding every censused
@@ -523,7 +523,7 @@ export function buildScaffoldAnatomyVariants(branches, propNames) {
  *   lookup (`cli/commands/scaffold.mjs`), never built here: `spec/` may not
  *   import `modules/tokens.mjs`'s `candidateVarNames`
  *   (`__tests__/layering.test.js`)
- * @returns {{status: "absent"|"raw"|"token"|"unresolved", value?: *, note?: string, matches?: string[]}}
+ * @returns {{status: "absent"|"raw"|"token"|"unresolved", value?: *, note?: string, why?: string, matches?: string[]}}
  */
 function classifyDeclForScaffold(decl, resolveTokenBinding) {
   if (decl === undefined) return { status: "absent" }
@@ -539,6 +539,12 @@ function classifyDeclForScaffold(decl, resolveTokenBinding) {
       ...(tokenIds.length > 1 ? { matches: tokenIds } : {}),
     }
   }
+  if (decl.kind === "unresolved")
+    return {
+      status: "unresolved",
+      note: decl.raw,
+      why: "is a variable of the stylesheet's own language",
+    }
   return {
     status: "unresolved",
     note: "a compound value mixing var() with other text",
@@ -583,7 +589,7 @@ export function draftStyleProperty(def, resolvedSlots, resolveTokenBinding) {
     if (classified.status === "unresolved") {
       const todo = classified.matches
         ? `${def.key} (${classified.note}) matches multiple tokens (${classified.matches.join(", ")}) — fill in by hand`
-        : `${def.key} (${classified.note}) is token-bound — fill in by hand`
+        : `${def.key} (${classified.note}) ${classified.why ?? "is token-bound"} — fill in by hand`
       return { value: undefined, todo, tokenBindings: 0 }
     }
     if (classified.status === "raw" || classified.status === "token") {
