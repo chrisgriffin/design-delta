@@ -488,7 +488,7 @@ something was not checked (above) without `--allow-skipped`. `0` otherwise.
   findings: {
     counts: {error, warn, review, exempted},
     total: number,
-    gating: { ruleId, severity, side, entity, message }[],  // the findings at or above failOn
+    gating: { ruleId, severity, side, entity, message, data?: { advice } }[],  // the findings at or above failOn; data.advice is the end of message that can be reworded
   },
   healthScore: number | null,        // 0-100, or null when there is no score
   healthScorePillars: {
