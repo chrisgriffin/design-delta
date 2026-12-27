@@ -605,6 +605,10 @@ it as CSS custom properties. With neither a stylesheet nor a page,
 `styles/styling-unread` says the styling was not checked. It also names each
 declared style that a mixin or a variable sets, until the page is read.
 
+A rule in that stylesheet no contract can name is not checked either, and
+`styles/selector-unread` says so: a state no contract state is written as
+(`:focus-within`), or a class no element or variant of the contract maps to.
+
 ## `sources`
 
 ```json

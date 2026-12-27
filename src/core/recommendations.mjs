@@ -131,6 +131,12 @@ const RULE_OVERRIDES = {
     reason:
       "If the component has a stylesheet, name it in the contract and declare the styles it binds, and they are checked from then on. If a mixin or a variable sets them, name its page and run `design-delta observe`. Accept it if the component is styled another way on purpose.",
   },
+  "styles/selector-unread": {
+    options: ["change-contract", "fix-code", "accept", "waive", "track"],
+    recommended: "change-contract",
+    reason:
+      "If the rule styles a part or a variant of the component, name it in the contract (an element's `codeClass`, a prop value, a state) and it is checked from then on. Delete it if nothing renders it, and accept it if it is styled on purpose outside the contract.",
+  },
   "styles/rendered-undeclared-value": {
     recommended: "fix-code",
     reason:

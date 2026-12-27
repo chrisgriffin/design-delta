@@ -210,6 +210,13 @@ export const RULES = [
       "The component's styling was not checked. Either its contract names no stylesheet in `sources.code.styles` while the code sets class names, inline styles or styles written in script, or imports a stylesheet; or the contract names a stylesheet and declares no `styles` to compare with it; or that stylesheet sets some of the declared styles through a variable or a mixin of its own language, or is written in an indented syntax, and its text does not say what they come to. A component whose page `design-delta observe` read is not reported. A component that sets no styling of its own, or only passes on what its caller gives it, is not reported.",
   },
   {
+    id: "styles/selector-unread",
+    surface: "styles",
+    defaultSeverity: "review",
+    description:
+      "A rule in a stylesheet a contract names was not checked, because no contract can name it: a selector styling a state no contract state can be written as (`:focus-within`, `:invalid`; a contract state binds only `:hover`, `:active`, `:focus`, `:focus-visible`, `:disabled` and `:checked`), or a class that no contract naming the stylesheet maps to as its root, an anatomy element or a variant of one of its props. A class is reported once, with every selector it is in. A class only inside `:not()`, `:is()`, `:where()`, `:has()` or `:global()` is not read, and no class is reported while a contract's root cannot be located in the stylesheet. A coverage note: a project can raise its severity in `rules`.",
+  },
+  {
     id: "styles/token-gone",
     surface: "styles",
     defaultSeverity: "warn",
@@ -1441,7 +1448,121 @@ export function runStylesCheck(
     reportUnread(emit, id, stylesPath, unread)
   }
 
+  runUnreadSelectors(sortedContracts, styleCensus?.files || [], findings, {
+    rulesConfig,
+    registry,
+    subjectKeys: ["class", "selector"],
+    side: "code",
+  })
   return sortFindings(findings)
+}
+
+// ---------------------------------------------------------------------------
+// Selectors no contract can name (issue #295). Every check above starts from
+// a contract and looks for its selector, so a rule none of them looks for is
+// never read. This pass starts from the stylesheet instead.
+// ---------------------------------------------------------------------------
+
+// The states a stylesheet styles that a contract state is never written as.
+// Structural pseudo-classes (`:first-child`) are not states and stay quiet.
+const BINDABLE_STATES = new Set(Object.values(STATE_PSEUDO_CLASSES).flat())
+const STATE_NAMES = new Set([
+  ...BINDABLE_STATES,
+  ...["focus-within", "enabled", "indeterminate", "visited", "link"],
+  ...["target", "invalid", "valid", "user-invalid", "user-valid"],
+  ...["required", "optional", "read-only", "read-write", "default"],
+  ...["placeholder-shown", "autofill", "open", "popover-open", "modal"],
+])
+
+// A selector's own classes and pseudo-classes, outside any parentheses or
+// brackets: `:not(.x)` and `:global(.x)` name a class this rule is not about.
+function selectorParts(selector) {
+  let depth = 0
+  let own = ""
+  for (const ch of selector) {
+    if (ch === "(" || ch === "[") depth += 1
+    if (depth === 0) own += ch
+    if ((ch === ")" || ch === "]") && depth > 0) depth -= 1
+  }
+  const classes = own.match(/\.-?[_a-zA-Z][\w-]*/g) ?? []
+  const pseudos = [...own.matchAll(/(?<!:):([a-z-]+)/g)].map(m => m[1])
+  return { classes, states: pseudos.filter(name => STATE_NAMES.has(name)) }
+}
+
+// Every class a contract could be mapped to in a stylesheet: its root's own
+// selector, each element's forms, and each prop value's variant forms.
+function nameableClasses(contract, rootSelector, into) {
+  for (const cls of selectorParts(rootSelector).classes) into.add(cls)
+  const anatomy = isPlainObject(contract.anatomy) ? contract.anatomy : {}
+  for (const [name, node] of styledNodes(anatomy)) {
+    const forms = node?.codeClass ? [node.codeClass] : [name, kebabCase(name)]
+    for (const form of forms) into.add(`.${form}`)
+  }
+  const props = isPlainObject(contract.props) ? contract.props : {}
+  for (const [propName, prop] of Object.entries(props)) {
+    if (prop?.code === "none") continue
+    const values = [
+      ...(Array.isArray(prop?.values) ? prop.values : []),
+      ...(prop?.type === "boolean" ? [true] : []),
+    ]
+    for (const value of values)
+      for (const tier of variantCandidateTiers("", propName, value, prop))
+        for (const form of tier)
+          for (const cls of selectorParts(form).classes) into.add(cls)
+  }
+}
+
+function runUnreadSelectors(contracts, files, findings, emitterOptions) {
+  const emit = createEmitter(findings, emitterOptions)
+  const byPath = new Map(files.map(file => [file.file, file]))
+  const byStylesheet = Map.groupBy(
+    contracts.filter(({ contract }) => contract?.sources?.code?.styles),
+    ({ contract }) => contract.sources.code.styles,
+  )
+  for (const [path, sharers] of byStylesheet) {
+    const file = byPath.get(path)
+    if (!file || file.indented) continue
+    const index = buildFileIndex(file)
+    const roots = sharers.map(({ contract }) =>
+      isPlainObject(contract.anatomy?.root)
+        ? locateElementSelector(contract.anatomy.root, "root", index)
+        : null,
+    )
+    const readsClasses = roots.every(root => root !== null)
+    const named = new Set()
+    if (readsClasses)
+      sharers.forEach(({ contract }, i) =>
+        nameableClasses(contract, roots[i], named),
+      )
+    const ownerOf = selector =>
+      sharers.length === 1
+        ? sharers[0].id
+        : (selectorOwner(selector, sharers, index) ?? path)
+
+    const unnamed = new Map()
+    for (const { selector } of file.selectors) {
+      const { classes, states } = selectorParts(selector)
+      const stray = readsClasses ? classes.filter(c => !named.has(c)) : []
+      for (const cls of stray) {
+        if (!unnamed.has(cls)) unnamed.set(cls, [])
+        unnamed.get(cls).push(selector)
+      }
+      const unbound = states.filter(state => !BINDABLE_STATES.has(state))
+      if (stray.length > 0 || unbound.length === 0) continue
+      emit("styles/selector-unread", {
+        entity: ownerOf(selector),
+        message: `"${path}" styles "${selector}" in the state ${formatList(unbound.map(s => `":${s}"`))}, which no contract state can be written as, so it was not checked`,
+        data: { file: path, selector, states: unbound },
+      })
+    }
+    for (const [cls, selectors] of unnamed) {
+      emit("styles/selector-unread", {
+        entity: ownerOf(selectors[0]),
+        message: `"${path}" styles the class "${cls}" (${formatList(selectors.map(s => `"${s}"`))}), which no element or variant of ${formatList(sharers.map(({ id }) => `"${id}"`))} maps to, so it was not checked`,
+        data: { file: path, class: cls, selectors },
+      })
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
