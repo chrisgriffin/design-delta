@@ -18,10 +18,10 @@
 
 ## Success criteria
 
-- [ ] `observe`, `ingest`, `audit`, `snapshot`, `lint` and `gather` read and write an absolute `paths.snapshotDir` exactly as given, and still resolve a relative one against the project root.
-- [ ] The `snapshotDir` description in `schema/config.schema.json` says an absolute path is used as given, and `docs/config-reference.md` is regenerated from it.
-- [ ] A test covers both shapes and fails on `develop`.
-- [ ] **Runnable:** `npm test -- __tests__/cli-snapshot-dir-absolute.test.js` exits 0 (the work adds this test file; on `develop` Jest finds no tests and exits 1).
+- [x] `observe`, `ingest`, `audit`, `snapshot`, `lint` and `gather` read and write an absolute `paths.snapshotDir` exactly as given, and still resolve a relative one against the project root.
+- [x] The `snapshotDir` description in `schema/config.schema.json` says an absolute path is used as given, and `docs/config-reference.md` is regenerated from it.
+- [x] A test covers both shapes and fails on `develop`.
+- [x] **Runnable:** `npm test -- __tests__/cli-snapshot-dir-absolute.test.js` exits 0 (the work adds this test file; on `develop` Jest finds no tests and exits 1).
 
 ## Out of scope
 
