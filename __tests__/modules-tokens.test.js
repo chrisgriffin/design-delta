@@ -1866,12 +1866,14 @@ describe("runTokensCheck — durations (#447)", () => {
 
 describe("runTokensCheck — float32 precision is not a mismatch (#314)", () => {
   const designSide = findings => findings.filter(f => f.side === "design")
-  const check = (cssValue, value, $type) =>
+  const check = (cssValue, value, $type, units) =>
     designSide(
       runTokensCheck(
         tokenCensus([{ id: "acme.motion.x", cssValue, $type }]),
         varCensus([]),
-        config(),
+        units
+          ? config({ design: { provider: "x", options: { units } } })
+          : config(),
         designTokenCensus([{ name: "motion/x", value }]),
       ),
     ).map(f => f.ruleId)
@@ -1893,6 +1895,20 @@ describe("runTokensCheck — float32 precision is not a mismatch (#314)", () => 
     ],
   ])("float32: %s matches", (_, cssValue, value, $type) => {
     expect(check(cssValue, value, $type)).toEqual([])
+  })
+
+  it.each([
+    ["rem", "0.06875rem", "0.0688", "dimension"],
+    ["s", "123.45ms", "0.1235", "duration"],
+  ])(
+    "float32: a variable declared `%s` matches, its rounding scaled with it",
+    (unit, cssValue, value, $type) => {
+      expect(check(cssValue, value, $type, { motion: unit })).toEqual([])
+    },
+  )
+
+  it("float32: a number above 1024 matches within its own float32 step", () => {
+    expect(check("1234.56px", "1234.5601", "dimension")).toEqual([])
   })
 
   it.each([
