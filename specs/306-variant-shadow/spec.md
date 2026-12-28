@@ -18,9 +18,9 @@ A contract can bind `boxShadow` on an element's base styles but not on a variant
 
 ## Success criteria
 
-- [ ] A style variant takes the same `boxShadow` value as the base styles: a token, or `raw(none)` for no shadow.
-- [ ] The source check and the rendered check both read a variant's shadow: a wrong token or a hardcoded shadow is reported, and a declared `raw(none)` is not.
-- [ ] **Runnable:** `NODE_OPTIONS=--experimental-vm-modules npx jest __tests__/variant-box-shadow.test.js` exits 0 (exits 1 today: the work adds this test, and the schema rejects the key)
+- [x] A style variant takes the same `boxShadow` value as the base styles: a token, or `raw(none)` for no shadow.
+- [x] The source check and the rendered check both read a variant's shadow: a wrong token or a hardcoded shadow is reported, and a declared `raw(none)` is not.
+- [x] **Runnable:** `NODE_OPTIONS=--experimental-vm-modules npx jest __tests__/variant-box-shadow.test.js` exits 0 (exits 1 today: the work adds this test, and the schema rejects the key)
 
 ## Out of scope
 
