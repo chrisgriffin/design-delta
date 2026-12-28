@@ -83,7 +83,10 @@ fold each segment, match every token whose trailing id segments equal it
 only be `typography`). A single-segment name matches only a token directly
 under a root (`none` → `system.none`), never a nested one.
 Exactly one candidate asserts identity — the two values are compared and a
-difference is `tokens/design-token-mismatch` (`error`).
+difference is `tokens/design-token-mismatch` (`error`). A color agrees within
+one step per channel, and a number (a length, a duration, each cubic-bezier
+point) within half a step of the fourth decimal, the precision a design
+tool's float32 is stored at.
 
 When both sides are **mode-scoped** and share at least one mode name — code
 declares `system/light.*` and `system/dark.*`, the variable carries a value
@@ -1523,7 +1526,8 @@ as a text style's `lineHeight: {unit: "AUTO"}`, is omitted; a malformed raw
 entry (`null` in a list) is skipped with its reason, and the rest ingests.
 An easing variable holding a cubic bezier is stored as
 `cubic-bezier(x1, y1, x2, y2)`, the spelling a code `cubicBezier` token
-renders as, and both sides' points are compared rounded to four places; any
+renders as, and both sides' points are compared to within half a step of the
+fourth decimal, so a stored `0.6812` still matches a code `0.68125`; any
 other easing type (a spring, a named preset) is skipped by name, with its
 type as the reason.
 
