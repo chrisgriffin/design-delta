@@ -48,6 +48,16 @@ function selector(sel, { parent = null, declarations = [] } = {}) {
   return { selector: sel, parent, declarations }
 }
 
+// The index of a stylesheet with `topLevel` rules, and others nested as
+// `{parent: [selector]}`.
+const nestedIndex = (children, topLevel = []) =>
+  fileIndexOf([
+    ...topLevel.map(sel => selector(sel)),
+    ...Object.entries(children).flatMap(([parent, nested]) =>
+      nested.map(sel => selector(sel, { parent })),
+    ),
+  ])
+
 function decl(property, kind, extra = {}) {
   return { property, kind, ...extra }
 }
@@ -709,7 +719,7 @@ describe("compareProperty — a shorthand carrying the slot's value", () => {
 // ---------------------------------------------------------------------------
 
 describe("locateVariantSelector — modifier classes and data attributes", () => {
-  const index = children => ({ byParent: new Map([[".root", children]]) })
+  const index = children => nestedIndex({ ".root": children })
 
   it("resolves a modifier class named after the variant VALUE", () => {
     // What real component stylesheets actually do: a nested `&.lg` compiling
@@ -918,7 +928,7 @@ describe("PROPERTY_DEFS — shorthand forms real stylesheets use (#183)", () => 
 // ---------------------------------------------------------------------------
 
 describe("locateVariantSelector — prop-scoped disambiguation (#184)", () => {
-  const index = children => ({ byParent: new Map([[".cgP", children]]) })
+  const index = children => nestedIndex({ ".cgP": children })
   const COLLIDING = [".cgP.mbLead", ".cgP.lead"]
 
   it("picks the prop-scoped class when two props share a value", () => {
@@ -982,10 +992,7 @@ describe("locateVariantSelector — prop-scoped disambiguation (#184)", () => {
 // ---------------------------------------------------------------------------
 
 describe("locateVariantSelector — states, booleans, top-level classes, chains (#363)", () => {
-  const index = (children, topLevel = []) => ({
-    byParent: new Map(Object.entries(children)),
-    topLevelSelectors: topLevel,
-  })
+  const index = nestedIndex
   const stateProp = {
     state: { type: "enum", values: ["resting", "hover"], code: "none" },
   }
@@ -1180,7 +1187,7 @@ describe("locateVariantSelector — states, booleans, top-level classes, chains 
 })
 
 describe("locateVariantSelector — is/has state-prefixed modifiers", () => {
-  const index = children => ({ byParent: new Map(Object.entries(children)) })
+  const index = nestedIndex
 
   it("a value-named class may carry an is/has prefix", () => {
     expect(
@@ -1241,27 +1248,28 @@ describe("locateVariantSelector — is/has state-prefixed modifiers", () => {
 })
 
 describe("descendant selectors — element and variant mapping (#378)", () => {
-  const index = (children, topLevel = [], all = []) => ({
-    byParent: new Map(Object.entries(children)),
-    topLevelSelectors: topLevel,
-    bySelector: new Map(all.map(s => [s, { selector: s }])),
-  })
+  const index = (topLevel, all) =>
+    fileIndexOf(
+      all.map(sel =>
+        selector(sel, { parent: topLevel.includes(sel) ? null : "nested" }),
+      ),
+    )
 
   it("a child element maps to its descendant form when no bare class exists", () => {
-    const idx = index({}, [".button"], [".button", ".button .icon"])
+    const idx = index([".button"], [".button", ".button .icon"])
     expect(locateElementSelector({}, "icon", idx)).toBe(".button .icon")
   })
 
   it("a codeClass keeps its exact name but may sit under the root or as a unique descendant", () => {
     // The census now records `.button { .icon {} }` as `.button .icon`, so
     // the exact name has to be found there — the NAME is never widened.
-    const underRoot = index({}, [".button"], [".button", ".button .cgIcon"])
+    const underRoot = index([".button"], [".button", ".button .cgIcon"])
     expect(
       locateElementSelector({ codeClass: "cgIcon" }, "glyph", underRoot, {
         rootSelector: ".button",
       }),
     ).toBe(".button .cgIcon")
-    const uniqueDescendant = index({}, [".a", ".b"], [".a", ".b", ".b .cgIcon"])
+    const uniqueDescendant = index([".a", ".b"], [".a", ".b", ".b .cgIcon"])
     expect(
       locateElementSelector({ codeClass: "cgIcon" }, "glyph", uniqueDescendant),
     ).toBe(".b .cgIcon")
@@ -1272,17 +1280,12 @@ describe("descendant selectors — element and variant mapping (#378)", () => {
   })
 
   it("a bare class wins over a descendant form of the same name", () => {
-    const idx = index(
-      {},
-      [".button", ".icon"],
-      [".button", ".icon", ".sm .icon"],
-    )
+    const idx = index([".button", ".icon"], [".button", ".icon", ".sm .icon"])
     expect(locateElementSelector({}, "icon", idx)).toBe(".icon")
   })
 
   it("the root's own descendant form wins over a state's override of the same element", () => {
     const idx = index(
-      {},
       [".card"],
       [".card", ".card .image", ".card:hover .image"],
     )
@@ -1296,7 +1299,6 @@ describe("descendant selectors — element and variant mapping (#378)", () => {
   it("two descendant forms and no bare class is an ambiguity, not a guess", () => {
     // `.sm .label` + `.lg .label`: there is no "the" label rule.
     const idx = index(
-      {},
       [".chip", ".sm", ".lg"],
       [".chip", ".sm .label", ".lg .label"],
     )
@@ -1305,7 +1307,6 @@ describe("descendant selectors — element and variant mapping (#378)", () => {
 
   it("a child's variant resolves under the ROOT's modifier (.sm .text)", () => {
     const idx = index(
-      { ".sm": [".sm .text"] },
       [".display", ".text", ".sm"],
       [".display", ".text", ".sm", ".sm .text"],
     )
@@ -1318,7 +1319,6 @@ describe("descendant selectors — element and variant mapping (#378)", () => {
 
   it("a nested modifier on the child itself still wins over the root-descendant form", () => {
     const idx = index(
-      { ".text": [".text.sm"], ".sm": [".sm .text"] },
       [".display", ".text", ".sm"],
       [".display", ".text", ".sm", ".text.sm", ".sm .text"],
     )
@@ -1330,11 +1330,7 @@ describe("descendant selectors — element and variant mapping (#378)", () => {
   })
 
   it("the descendant form is never used for the root itself", () => {
-    const idx = index(
-      {},
-      [".display", ".sm"],
-      [".display", ".sm", ".sm .display"],
-    )
+    const idx = index([".display", ".sm"], [".display", ".sm", ".sm .display"])
     expect(
       locateVariantSelector(".display", { size: "sm" }, idx, {
         isRoot: true,

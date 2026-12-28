@@ -88,10 +88,7 @@ describe("locateVariantSelector — edges", () => {
   })
 
   it("a file index without top-level selectors finds no co-applied class", () => {
-    const bare = {
-      bySelector: new Map([[".btn", {}]]),
-      byParent: new Map(),
-    }
+    const bare = indexOf([selector(".btn")])
     expect(
       locateVariantSelector(".btn", { size: "lg" }, bare, { isRoot: true }),
     ).toBeNull()
