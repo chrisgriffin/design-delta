@@ -51,7 +51,7 @@
       "properties": {
         "snapshotDir": {
           "$ref": "#/$defs/stringValue",
-          "description": "Directory the gathered design snapshots (design-tokens.json, design-components.json) are read from."
+          "description": "Directory the gathered design snapshots (design-tokens.json, design-components.json) are read from. A relative path resolves against the project root; an absolute path is used as given."
         },
         "stateFile": {
           "$ref": "#/$defs/stringValue",
