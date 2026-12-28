@@ -568,6 +568,9 @@
         "outline": {
           "$ref": "#/$defs/outline"
         },
+        "boxShadow": {
+          "$ref": "#/$defs/value"
+        },
         "background": {
           "$ref": "#/$defs/value"
         },

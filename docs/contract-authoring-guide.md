@@ -570,6 +570,9 @@ stylesheet to keep hand-synced with the real one. The full property list:
 ring), `boxShadow`, `background`, `color`, `maxWidth`, `font`, `fontFamily`,
 `fontSize`, `fontWeight`, `lineHeight`.
 
+A variant takes the same properties as `base`. One that drops the shadow its
+base draws says so with `"boxShadow": "raw(none)"`.
+
 A focus ring is drawn only on focus, so its `outline` goes on the variant for
 that state, `when: { "state": "focus-visible" }` on a `code: "none"` prop. The
 stylesheet's `outline-width` and `outline-color` are compared with it; an
