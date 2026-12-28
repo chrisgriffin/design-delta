@@ -129,9 +129,10 @@ export async function runObserve(cmdArgv, ctx) {
   })
 
   const path = join(resolvePaths(config).snapshotDir, RENDERED_FILE)
-  mkdirSync(dirname(resolve(root, path)), { recursive: true })
+  const file = resolve(root, path)
+  mkdirSync(dirname(file), { recursive: true })
   writeFileSync(
-    resolve(root, path),
+    file,
     `${JSON.stringify({ schemaVersion: 1, engineVersion: packageVersion(), dark: darkTheme(config), stylesheets, imported, interactions: INTERACTIONS, components }, null, 2)}\n`,
   )
 

@@ -10,6 +10,7 @@ import { join, resolve } from "node:path"
 
 import { runMain, withSyntheticProject } from "./helpers/cli-capture.mjs"
 import { EYEBROW } from "./helpers/figma-raw.mjs"
+import { runAgainst } from "./helpers/rendered-pages.mjs"
 import { SYNTHETIC_FILE_KEYS } from "./helpers/synthetic-project.mjs"
 import {
   makeTempRoot,
@@ -170,13 +171,7 @@ describe.each(SHAPES)(
           styles: { root: { base: { background: { token: "primary" } } } },
         },
       })
-      const run = (...argv) =>
-        runMain([
-          ...argv,
-          "--quiet",
-          "--config",
-          join(root, "design-delta.json"),
-        ])
+      const run = runAgainst(() => root)
 
       const observed = await run("observe", "--json")
       expect(observed.code).toBe(0)

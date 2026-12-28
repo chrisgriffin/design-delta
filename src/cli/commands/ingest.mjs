@@ -72,7 +72,7 @@ export const FLAG_SPEC = {
 function readEnvelope(root, rawPath) {
   let raw
   try {
-    raw = readFileSync(join(root, rawPath), "utf8")
+    raw = readFileSync(resolve(root, rawPath), "utf8")
   } catch (err) {
     return { error: `could not read: ${err.message}` }
   }
