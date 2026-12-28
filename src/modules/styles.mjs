@@ -431,10 +431,10 @@ function attributeForms(parentSelector, propName, value) {
  * @param {string} parentSelector
  * @param {string} propName
  * @param {string|number|boolean} value
- * @param {object} [props] the contract's prop declarations
+ * @param {object} props the contract's prop declarations
  * @returns {Set<string>[]}
  */
-function variantCandidateTiers(parentSelector, propName, value, props = {}) {
+function variantCandidateTiers(parentSelector, propName, value, props) {
   // A design-only axis (issue #363): `state: "hover"` is `:hover`, not
   // `.hover`. Only a `code: "none"` prop takes this route — a real boolean
   // `disabled` prop stays a class candidate, and if a stylesheet has both
