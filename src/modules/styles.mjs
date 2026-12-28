@@ -66,15 +66,17 @@
  * VARIANT SELECTORS are even less constrained: `styleVariant` carries no
  * `codeClass`-equivalent at all. This module trusts a SHORT LIST of
  * conventions, each measured against a real design system before it was
- * added (see `variantCandidateTiers` for the list and the order): a nested
- * modifier class named for the prop+value or the value alone, a nested
- * `data-` attribute, a class named for a boolean prop, a top-level class
- * co-applied to the ROOT (the CSS-modules shape), for a prop the
- * contract marks `code: "none"` — a design-only interaction state — the
- * pseudo-class that state is realized as (`:hover`), and for a CHILD
- * element, as the fallback when its own modifier forms find nothing, the
- * child nested under the ROOT's resolved modifier (`.sm .label`, issue
- * #378). A multi-key `when`
+ * added (see `variantCandidateTiers` for the list and the order): a
+ * modifier class named for the prop+value or the value alone, a `data-`
+ * attribute (a boolean's may have no value: `[data-bleed]`), a class named
+ * for a boolean prop, a top-level class co-applied to the ROOT (the
+ * CSS-modules shape), for a prop the contract marks `code: "none"` — a
+ * design-only interaction state — the pseudo-class that state is realized as
+ * (`:hover`), or, where CSS has none, a class that says it is that state
+ * (`.hasError`), and for a CHILD element, as the fallback when its own
+ * modifier forms find nothing, the child under the ROOT's modifier (`.sm
+ * .label`, issue #378), whether or not that modifier has a rule of its own
+ * (issue #305). Nested and flat rules are read alike. A multi-key `when`
  * resolves one key at a time, nesting each step under the last. At every
  * step the match must be UNIQUE; ambiguity resolves to nothing, never to a
  * guess. When a variant cannot be located, this module reports ONE
@@ -294,20 +296,32 @@ function sideOf(decl, slot, sides) {
 // `spec/scaffold.mjs`'s pure builder rather than a second, parallel index.
 export function buildFileIndex(fileCensus) {
   const bySelector = new Map()
-  const byParent = new Map()
+  const places = new Set()
   for (const entry of fileCensus.selectors) {
     const declarations = new Map(entry.declarations.map(d => [d.property, d]))
     bySelector.set(entry.selector, { ...entry, declarations })
-    if (entry.parent !== null) {
-      if (!byParent.has(entry.parent)) byParent.set(entry.parent, [])
-      byParent.get(entry.parent).push(entry.selector)
-    }
+    for (const place of placesOf(entry.selector)) places.add(place)
   }
   const topLevelSelectors = fileCensus.selectors
     .filter(entry => entry.parent === null)
     .map(entry => entry.selector)
   const { indented } = fileCensus
-  return { bySelector, byParent, topLevelSelectors, indented }
+  return { bySelector, places, topLevelSelectors, indented }
+}
+
+// Every place a selector passes through, itself included, whether or not the
+// stylesheet has a rule for it: `.card.sm > .label` passes through `.card.sm`.
+function placesOf(selector) {
+  const places = [selector]
+  let depth = 0
+  for (let i = 0; i < selector.length; i++) {
+    const ch = selector[i]
+    if (ch === "(" || ch === "[") depth++
+    else if (ch === ")" || ch === "]") depth--
+    else if (ch === " " && depth === 0 && !/[>+~]/.test(selector[i - 1]))
+      places.push(selector.slice(0, i))
+  }
+  return places
 }
 
 // ---------------------------------------------------------------------------
@@ -399,6 +413,29 @@ const STATE_PSEUDO_CLASSES = {
 export const pseudoClassesOf = value =>
   STATE_PSEUDO_CLASSES[kebabCase(String(value))] || []
 
+// The `data-` attribute forms of one value, in each way CSS may quote it. A
+// boolean's attribute may also be written with no value (issue #305).
+function attributeForms(parentSelector, propName, value) {
+  const values = [`="${value}"`, `='${value}'`, `=${value}`]
+  if (value === true) values.push("")
+  return [kebabCase(propName), propName].flatMap(name =>
+    values.map(text => `${parentSelector}[data-${name}${text}]`),
+  )
+}
+
+// Every selector a prop other than the one being resolved may be written as,
+// across each value it takes, read as a prop the code sets.
+function otherPropSelectors(parentSelector, name, declaration) {
+  const values =
+    declaration.type === "boolean" ? [true] : declaration.values || []
+  const asCode = { [name]: { ...declaration, code: undefined } }
+  return values.flatMap(value =>
+    variantCandidateTiers(parentSelector, name, value, asCode).flatMap(tier => [
+      ...tier,
+    ]),
+  )
+}
+
 /**
  * Candidate selectors for ONE `when` key/value under `parentSelector`, in
  * precedence tiers — each tier is tried alone, so a match in an earlier tier
@@ -407,20 +444,19 @@ export const pseudoClassesOf = value =>
  * @param {string} parentSelector
  * @param {string} propName
  * @param {string|number|boolean} value
- * @param {object|undefined} prop the contract's own prop declaration
+ * @param {object} props the contract's prop declarations
  * @returns {Set<string>[]}
  */
-function variantCandidateTiers(parentSelector, propName, value, prop) {
+function variantCandidateTiers(parentSelector, propName, value, props) {
   // A design-only axis (issue #363): `state: "hover"` is `:hover`, not
   // `.hover`. Only a `code: "none"` prop takes this route — a real boolean
   // `disabled` prop stays a class candidate, and if a stylesheet has both
   // `.root.disabled` and `.root:disabled` the class tier below is what a
   // prop-driven variant means.
-  if (prop?.code === "none") {
-    return [
-      new Set(pseudoClassesOf(value).map(name => `${parentSelector}:${name}`)),
-    ]
-  }
+  const designOnly = props[propName]?.code === "none"
+  const pseudoClasses = designOnly ? pseudoClassesOf(value) : []
+  if (pseudoClasses.length > 0)
+    return [new Set(pseudoClasses.map(name => `${parentSelector}:${name}`))]
 
   const text = String(value)
   // PROP-PREFIXED FIRST (issue #184). A value-named class is ambiguous the
@@ -459,14 +495,39 @@ function variantCandidateTiers(parentSelector, propName, value, prop) {
     ]),
   ]
 
-  // A boolean variant is a class named after the PROP, not its value
-  // (issue #363): `mb: true` is `.root.mb`, never `.root.true`.
+  // A design-only state CSS has no pseudo-class for (`state: "error"`) is
+  // written as a class code sets, `.hasError` or `.isError` (issue #305). A
+  // bare `.error` does not say it is a state, and where any form another
+  // prop may be written as is the same class (an enum's value, a boolean's
+  // own name) `.hasError` may be that prop's: neither is a candidate.
+  if (designOnly) {
+    const own = new Set(stateForms(text))
+    const shared = Object.keys(props).some(
+      name =>
+        name !== propName &&
+        otherPropSelectors(parentSelector, name, props[name]).some(selector =>
+          own.has(selector),
+        ),
+    )
+    tiers.push(
+      new Set([
+        ...(shared ? [] : own),
+        ...attributeForms(parentSelector, propName, value),
+      ]),
+    )
+    return tiers
+  }
+
+  // A boolean variant is a class or an attribute named after the PROP, not
+  // its value (issues #363, #305): `mb: true` is `.root.mb` or
+  // `.root[data-mb]`, never `.root.true`.
   if (value === true) {
     tiers.push(
       new Set([
         `${parentSelector}.${propName}`,
         `${parentSelector}.${kebabCase(propName)}`,
         ...stateForms(propName),
+        ...attributeForms(parentSelector, propName, value),
       ]),
     )
     return tiers
@@ -489,8 +550,7 @@ function variantCandidateTiers(parentSelector, propName, value, prop) {
       `${parentSelector}.${text}`,
       `${parentSelector}.${kebabCase(text)}`,
       ...stateForms(text),
-      `${parentSelector}[data-${kebabCase(propName)}="${text}"]`,
-      `${parentSelector}[data-${propName}="${text}"]`,
+      ...attributeForms(parentSelector, propName, value),
     ]),
   )
   return tiers
@@ -505,9 +565,14 @@ function variantCandidateTiers(parentSelector, propName, value, prop) {
  * found (`.root.inverse` → `.root.inverse:hover`). At every step exactly one
  * remaining key may resolve; none or more than one is unmapped.
  *
+ * A CHILD element's variant is commonly styled under the ROOT's modifier
+ * (`.sm .label`, `.card[data-size="sm"] .label`, issues #378 and #305), so
+ * when the child's own modifier forms find nothing, the root's variant is
+ * resolved and the child looked for beneath it.
+ *
  * @param {string} elementSelector the element's own resolved selector
  * @param {Record<string, string|number|boolean>} when
- * @param {{byParent: Map, bySelector: Map, topLevelSelectors?: string[]}} fileIndex
+ * @param {{bySelector: Map, places: Set<string>, topLevelSelectors: string[]}} fileIndex
  * @param {object} [options]
  * @param {object} [options.props] the contract's `props` — a `code: "none"`
  *   prop is a design-only state and resolves to a pseudo-class
@@ -524,73 +589,65 @@ export function locateVariantSelector(
   fileIndex,
   { props = {}, isRoot = false, rootSelector = null } = {},
 ) {
-  // A CHILD element's variant is commonly styled as a descendant of the
-  // ROOT's modifier (`.sm { .label { … } }` → `.sm .label`, issue #378):
-  // resolve the root's own variant for this `when`, then look for the
-  // child beneath it. The child's OWN modifier forms (below) are still
-  // tried first and win when present; the descendant form is the fallback
-  // when they find nothing.
-  const descendant = (() => {
-    if (isRoot || !rootSelector) return null
-    const rootVariant = locateVariantSelector(rootSelector, when, fileIndex, {
-      props,
-      isRoot: true,
-    })
-    if (rootVariant === null) return null
-    const candidate = `${rootVariant} ${ownClass(elementSelector)}`
-    return fileIndex.bySelector.has(candidate) ? candidate : null
-  })()
+  const rules = [...fileIndex.bySelector.keys()]
+  const topLevel = fileIndex.topLevelSelectors
+  const own = resolveWhen(
+    elementSelector,
+    when,
+    { pool: rules, topLevel: isRoot ? topLevel : [] },
+    props,
+  )
+  if (own.length > 0 || isRoot || !rootSelector) return onlyOne(own)
 
-  const remaining = new Set(Object.keys(when || {}))
-  if (remaining.size === 0) return null
-  let current = elementSelector
+  // The root's variant needs no rule of its own here: it is looked for among
+  // the places the stylesheet's selectors pass through.
+  const pool = [...fileIndex.places]
+  const rootVariant = onlyOne(
+    resolveWhen(rootSelector, when, { pool, topLevel: pool }, props),
+  )
+  if (rootVariant === null) return null
+  const child = ownClass(elementSelector)
+  const beneath = rules.filter(
+    selector =>
+      selector.startsWith(rootVariant) &&
+      selector.endsWith(child) &&
+      PLAIN_PATH.test(selector.slice(rootVariant.length, -child.length)),
+  )
+  return onlyOne(beneath)
+}
 
-  const matchOne = (pool, candidates) => {
-    const found = pool.filter(selector => candidates.has(selector))
-    return found.length === 1 ? found[0] : null
-  }
-  const resolveKey = propName => {
-    const nested = fileIndex.byParent.get(current) || []
-    const tiers = variantCandidateTiers(
-      current,
-      propName,
-      when[propName],
-      props?.[propName],
-    )
-    for (const tier of tiers) {
-      const hit = matchOne(nested, tier)
-      if (hit) return hit
-    }
-    // Top-level co-applied class: only for the root, only on the first step
-    // (a top-level class cannot nest under an already-found modifier), and
-    // never for a pseudo-class state.
-    if (
-      isRoot &&
-      current === elementSelector &&
-      props?.[propName]?.code !== "none"
-    ) {
-      const topLevel = fileIndex.topLevelSelectors || []
-      for (const tier of variantCandidateTiers("", propName, when[propName])) {
-        const hit = matchOne(topLevel, tier)
-        if (hit) return hit
-      }
-    }
-    return null
-  }
+const onlyOne = selectors => (selectors.length === 1 ? selectors[0] : null)
 
+// What may stand between the root's variant and the child: nothing, or plain
+// classes. A path with a condition of its own (`.head:hover`) is a narrower
+// case than the variant.
+const PLAIN_PATH = /^ (?:> )?(?:\.[\w-]+ (?:> )?)*$/
+
+// The selectors `when` resolves to from `start`, one key at a time, among
+// those of `pool`, or of `topLevel` for a class co-applied at the first step.
+// Several mean the stylesheet does not say which one it is.
+function resolveWhen(start, when, { pool, topLevel }, props) {
+  const isState = propName => props[propName]?.code === "none"
   // Deterministic order: class-shaped keys first, sorted; a design-only
   // state last, since a pseudo-class nests under the class chain
   // (`.root.inverse:hover`) and never the other way round.
-  const isState = propName => props?.[propName]?.code === "none"
-  const ordered = [...remaining].sort(
+  const ordered = Object.keys(when || {}).sort(
     (a, b) => Number(isState(a)) - Number(isState(b)) || compareEntities(a, b),
   )
-  for (const propName of ordered) {
-    const selector = resolveKey(propName)
-    if (selector === null) return descendant
-    current = selector
+  let found = []
+  for (const [i, propName] of ordered.entries()) {
+    const among = (selectors, parent) =>
+      variantCandidateTiers(parent, propName, when[propName], props)
+        .map(tier => selectors.filter(selector => tier.has(selector)))
+        .find(matches => matches.length > 0)
+    // A top-level class cannot nest under an already-found modifier, and a
+    // pseudo-class on its own is not one.
+    const coApplied = i === 0 ? topLevel.filter(s => !s.startsWith(":")) : []
+    found =
+      among(pool, i === 0 ? start : found[0]) ?? among(coApplied, "") ?? []
+    if (found.length !== 1) break
   }
-  return current
+  return found
 }
 
 function describeWhen(when) {
@@ -1405,6 +1462,13 @@ export function runStylesCheck(
       ? locateElementSelector(anatomy.root, "root", fileIndex)
       : null
 
+    const reportUnmapped = elementName =>
+      emit("styles/element-unmapped", {
+        entity: `${id}.${elementName}`,
+        message: `element "${elementName}" in "${id}" could not be confidently mapped to a selector in "${stylesPath}"`,
+        data: { element: elementName },
+      })
+
     const nodesByName = styledNodes(anatomy)
     const elementNames = [...nodesByName.keys()].sort(compareEntities)
 
@@ -1416,39 +1480,61 @@ export function runStylesCheck(
         ? ""
         : locateElementSelector(node, elementName, fileIndex, { rootSelector })
       if (elementSelector === null) {
-        emit("styles/element-unmapped", {
-          entity: `${id}.${elementName}`,
-          message: `element "${elementName}" in "${id}" could not be confidently mapped to a selector in "${stylesPath}"`,
-          data: { element: elementName },
-        })
+        reportUnmapped(elementName)
         continue
       }
 
       const elementStyles = isPlainObject(stylesByElement[elementName])
         ? stylesByElement[elementName]
         : {}
-      processPropertySet(
-        isPlainObject(elementStyles.base) ? elementStyles.base : {},
-        entryOf(elementSelector),
-        cssVarPrefix,
-        { emit, onCompared, unread, id, elementName, variantNote: "" },
+      const variants = (
+        Array.isArray(elementStyles.variants) ? elementStyles.variants : []
       )
+        .filter(
+          variant => isPlainObject(variant) && isPlainObject(variant.when),
+        )
+        .map(variant => ({
+          variant,
+          variantSelector: indented
+            ? ""
+            : locateVariantSelector(elementSelector, variant.when, fileIndex, {
+                props: contract.props,
+                isRoot: elementName === "root",
+                rootSelector,
+              }),
+        }))
 
-      const variants = Array.isArray(elementStyles.variants)
-        ? elementStyles.variants
-        : []
+      const base = isPlainObject(elementStyles.base) ? elementStyles.base : {}
+      // An element styled only in a variant has no rule for its base: the one
+      // found for it is the variant's (issue #305).
+      const onlyInVariant =
+        !indented &&
+        variants.some(
+          ({ variantSelector }) => variantSelector === elementSelector,
+        )
+      if (!onlyInVariant)
+        processPropertySet(base, entryOf(elementSelector), cssVarPrefix, {
+          emit,
+          onCompared,
+          unread,
+          id,
+          elementName,
+          variantNote: "",
+        })
+      else if (Object.keys(base).length > 0) reportUnmapped(elementName)
 
-      variants.forEach(variant => {
-        if (!isPlainObject(variant) || !isPlainObject(variant.when)) return
+      // One selector two variants resolve to (`size: "sm"` and `gap: "sm"`,
+      // both `.sm`) does not say which of them it is.
+      const isShared = ({ variant, variantSelector }) =>
+        variants.some(
+          other =>
+            other.variantSelector === variantSelector &&
+            describeWhen(other.variant.when) !== describeWhen(variant.when),
+        )
 
-        const variantSelector = indented
-          ? ""
-          : locateVariantSelector(elementSelector, variant.when, fileIndex, {
-              props: contract.props,
-              isRoot: elementName === "root",
-              rootSelector,
-            })
-        if (variantSelector === null) {
+      variants.forEach(located => {
+        const { variant, variantSelector } = located
+        if (variantSelector === null || (!indented && isShared(located))) {
           emit("styles/variant-unmapped", {
             entity: `${id}.${elementName}`,
             message: `variant ${describeWhen(variant.when)} of "${elementName}" in "${id}" could not be confidently mapped to a selector in "${stylesPath}"`,
@@ -1550,7 +1636,8 @@ const INTERPOLATED = /#\{|@\{/
 
 // Every class a contract could be mapped to in a stylesheet: its root's own
 // selector, each element's forms, and the variant forms of each value a prop
-// declares or a style variant's `when` names.
+// declares or a style variant's `when` names. A design-only prop's values are
+// not code's to set, so only those a `when` names count.
 function nameableClasses(contract, rootSelector, into) {
   for (const cls of selectorParts(rootSelector).classes) into.add(cls)
   for (const [name, node] of styledNodes(contract.anatomy ?? {}))
@@ -1559,7 +1646,9 @@ function nameableClasses(contract, rootSelector, into) {
   const valuesOf = new Map(
     Object.entries(props).map(([name, prop]) => [
       name,
-      [...(prop.values ?? []), ...(prop.type === "boolean" ? [true] : [])],
+      prop.code === "none"
+        ? []
+        : [...(prop.values ?? []), ...(prop.type === "boolean" ? [true] : [])],
     ]),
   )
   for (const element of Object.values(contract.styles ?? {}))
@@ -1569,9 +1658,8 @@ function nameableClasses(contract, rootSelector, into) {
         valuesOf.get(name).push(value)
       }
   for (const [propName, values] of valuesOf) {
-    if (props[propName]?.code === "none") continue
     for (const value of values)
-      for (const tier of variantCandidateTiers("", propName, value))
+      for (const tier of variantCandidateTiers("", propName, value, props))
         for (const form of tier)
           for (const cls of selectorParts(form).classes) into.add(cls)
   }

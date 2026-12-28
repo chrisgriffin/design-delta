@@ -295,17 +295,10 @@ function draftStyles(anatomy, fileIndex, props, resolveTokenBinding) {
       continue
     }
 
-    const {
-      props: base,
-      todos,
-      tokenBindingCount: baseTokenBindingCount,
-    } = draftElementStyleProps(
-      fileIndex.bySelector.get(elementSelector).declarations,
-      resolveTokenBinding,
-    )
-    tokenBindingCount += baseTokenBindingCount
-
     const variants = []
+    // An element styled only in a variant has no base to draft: the rule
+    // found for it is the variant's, as in `runStylesCheck` (issue #305).
+    let onlyInVariant = false
     for (const prop of enumProps) {
       for (const value of prop.values) {
         const variantSelector = locateVariantSelector(
@@ -315,6 +308,7 @@ function draftStyles(anatomy, fileIndex, props, resolveTokenBinding) {
           { isRoot: elementName === "root", rootSelector },
         )
         if (variantSelector === null) continue
+        onlyInVariant ||= variantSelector === elementSelector
         const variantEntry = fileIndex.bySelector.get(variantSelector)
         if (!variantEntry) continue
 
@@ -338,6 +332,18 @@ function draftStyles(anatomy, fileIndex, props, resolveTokenBinding) {
         })
       }
     }
+
+    const {
+      props: base,
+      todos,
+      tokenBindingCount: baseTokenBindingCount,
+    } = draftElementStyleProps(
+      onlyInVariant
+        ? new Map()
+        : fileIndex.bySelector.get(elementSelector).declarations,
+      resolveTokenBinding,
+    )
+    tokenBindingCount += baseTokenBindingCount
 
     const entry = {}
     if (Object.keys(base).length > 0) entry.base = base
