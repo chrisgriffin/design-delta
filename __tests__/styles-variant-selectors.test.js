@@ -24,12 +24,17 @@ const LATE = { state: "late" }
 const check = (
   css,
   when,
-  { element = "title", base, rules = ".title { margin: 0 }" } = {},
+  {
+    element = "title",
+    base,
+    rules = ".title { margin: 0 }",
+    props: extra = {},
+  } = {},
 ) => {
   const whens = Array.isArray(when) ? when : [when]
   const contract = {
     sources: { code: { path: "frame.tsx", styles: "frame.css" } },
-    props: PROPS,
+    props: { ...PROPS, ...extra },
     anatomy: {
       root: { type: "container", codeClass: "frame" },
       title: { type: "text" },
@@ -156,13 +161,37 @@ describe("a variant is not guessed (#305)", () => {
   it.each([
     ["a bare class, for a design-only state", ".error", ERROR],
     ["a state's class, when another prop takes the value", ".isLate", LATE],
+    ...[".hasError", ".isError", ".frame.hasError"].map(selector => [
+      "a state's class, when a boolean prop is named after the value",
+      selector,
+      ERROR,
+      { error: { type: "boolean" } },
+    ]),
+    ...[".hasError", ".isError"].map(selector => [
+      "a state's class, when a boolean prop is named as that class",
+      selector,
+      ERROR,
+      { [selector.slice(1)]: { type: "boolean" } },
+    ]),
+    [
+      "a state's class, when a boolean prop's own state class is the same",
+      ".isError",
+      { state: "error" },
+      { error: { type: "boolean" } },
+    ],
+    [
+      "a state's class, when another design-only prop takes the value",
+      ".hasError",
+      ERROR,
+      { status: { type: "enum", values: ["error"], code: "none" } },
+    ],
     [
       "a class, for a state CSS has a pseudo-class for",
       ".isHover",
       { state: "hover" },
     ],
-  ])("%s", (_, selector, when) => {
-    const found = check(`${selector} .title ${ON}`, when)
+  ])("%s: %s", (_, selector, when, props = {}) => {
+    const found = check(`${selector} .title ${ON}`, when, { props })
     expect(found).toContain("styles/variant-unmapped")
     expect(found).not.toContain("styles/token-mismatch")
   })

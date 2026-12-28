@@ -423,6 +423,19 @@ function attributeForms(parentSelector, propName, value) {
   )
 }
 
+// Every selector a prop other than the one being resolved may be written as,
+// across each value it takes, read as a prop the code sets.
+function otherPropSelectors(parentSelector, name, declaration) {
+  const values =
+    declaration?.type === "boolean" ? [true] : declaration?.values || []
+  const asCode = { [name]: { ...declaration, code: undefined } }
+  return values.flatMap(value =>
+    variantCandidateTiers(parentSelector, name, value, asCode).flatMap(tier => [
+      ...tier,
+    ]),
+  )
+}
+
 /**
  * Candidate selectors for ONE `when` key/value under `parentSelector`, in
  * precedence tiers — each tier is tried alone, so a match in an earlier tier
@@ -484,15 +497,21 @@ function variantCandidateTiers(parentSelector, propName, value, props) {
 
   // A design-only state CSS has no pseudo-class for (`state: "error"`) is
   // written as a class code sets, `.hasError` or `.isError` (issue #305). A
-  // bare `.error` does not say it is a state, and where another prop takes
-  // the same value `.hasError` may be that prop's: neither is a candidate.
+  // bare `.error` does not say it is a state, and where any form another
+  // prop may be written as is the same class (an enum's value, a boolean's
+  // own name) `.hasError` may be that prop's: neither is a candidate.
   if (designOnly) {
+    const own = new Set(stateForms(text))
     const shared = Object.keys(props).some(
-      name => name !== propName && props[name]?.values?.includes(value),
+      name =>
+        name !== propName &&
+        otherPropSelectors(parentSelector, name, props[name]).some(selector =>
+          own.has(selector),
+        ),
     )
     tiers.push(
       new Set([
-        ...(shared ? [] : stateForms(text)),
+        ...(shared ? [] : own),
         ...attributeForms(parentSelector, propName, value),
       ]),
     )
