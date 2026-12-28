@@ -6,13 +6,17 @@
  */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 
-import { runMain } from "./helpers/cli-capture.mjs"
-import { withSyntheticProject } from "./helpers/cli-capture.mjs"
+import { runMain, withSyntheticProject } from "./helpers/cli-capture.mjs"
 import { EYEBROW } from "./helpers/figma-raw.mjs"
 import { SYNTHETIC_FILE_KEYS } from "./helpers/synthetic-project.mjs"
-import { makeTempRoot, removeTempRoot } from "./helpers/temp-dir.mjs"
+import {
+  makeTempRoot,
+  removeTempRoot,
+  useTempRoot,
+  writeJsonUnder,
+} from "./helpers/temp-dir.mjs"
 
 const RAW_ENVELOPE = {
   provider: "figma",
@@ -26,15 +30,11 @@ const RAW_ENVELOPE = {
 const UNPARSEABLE = "{ not json"
 
 // A directory outside every project root, for an absolute `snapshotDir`.
-let outside
-beforeEach(() => {
-  outside = makeTempRoot("dd-snapshot-dir-")
-})
-afterEach(() => removeTempRoot(outside))
+const outside = useTempRoot("dd-snapshot-dir-")
 
 // Each shape: the `snapshotDir` the config names, and where it lands.
 const SHAPES = [
-  ["absolute", () => outside, () => outside],
+  ["absolute", () => outside.root, () => outside.root],
   ["relative", () => "snap", root => join(root, "snap")],
 ]
 
@@ -50,10 +50,7 @@ const inShape = (given, at, fn, overrides = {}) =>
 describe.each(SHAPES)("a %s paths.snapshotDir (#310)", (shape, given, at) => {
   it("is where ingest writes the census", async () => {
     await inShape(given, at, async (project, dir) => {
-      writeFileSync(
-        join(project.root, "raw.json"),
-        JSON.stringify(RAW_ENVELOPE),
-      )
+      writeJsonUnder(project.root, "raw.json", RAW_ENVELOPE)
       const { code, stdout } = await runMain(["ingest", "raw.json", "--json"])
       expect(code).toBe(0)
       const written = join(dir, "design-components.json")
@@ -64,7 +61,9 @@ describe.each(SHAPES)("a %s paths.snapshotDir (#310)", (shape, given, at) => {
         shape === "absolute" ? written : "snap/design-components.json",
       )
       if (shape === "absolute")
-        expect(existsSync(join(project.root, outside.slice(1)))).toBe(false)
+        expect(existsSync(join(project.root, outside.root.slice(1)))).toBe(
+          false,
+        )
     })
   })
 
@@ -77,6 +76,17 @@ describe.each(SHAPES)("a %s paths.snapshotDir (#310)", (shape, given, at) => {
         `${rawDir}/${SYNTHETIC_FILE_KEYS.components}-variables.json`,
         `${rawDir}/${SYNTHETIC_FILE_KEYS.components}-text-styles.json`,
       ])
+    })
+  })
+
+  it("is where ingest reads the raw file gather planned", async () => {
+    await inShape(given, at, async () => {
+      const plan = JSON.parse((await runMain(["gather"])).stdout)
+      const [{ outputPath }] = plan.targets
+      writeJsonUnder("/", resolve(outputPath), RAW_ENVELOPE)
+      const { code, stderr } = await runMain(["ingest", outputPath])
+      expect(stderr).toBe("")
+      expect(code).toBe(0)
     })
   })
 
