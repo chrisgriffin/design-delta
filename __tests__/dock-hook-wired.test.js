@@ -99,6 +99,42 @@ describe("#309 dock's hook-wiring notice", () => {
     expect(dock().out).toContain(NOTICE)
   })
 
+  it("#309 is printed when settings run a different hook whose path ends in this one's", () => {
+    settings({ hooks: { PostToolUse: entry(WIRED) } })
+    expect(dock(["--dir", "."]).out).toContain(NOTICE)
+    expect(dock(["--dir", "claude"]).out).toContain(NOTICE)
+    settings({ hooks: { PostToolUse: entry(`${WIRED}.bak`) } })
+    expect(dock().out).toContain(NOTICE)
+  })
+
+  it.each([
+    [".claude", "node .claude/hooks/design-delta-verify.mjs"],
+    [".claude", "node ./.claude/hooks/design-delta-verify.mjs"],
+    [
+      ".claude",
+      "node $CLAUDE_PROJECT_DIR/.claude/hooks/design-delta-verify.mjs",
+    ],
+    [
+      ".claude",
+      'node "${CLAUDE_PROJECT_DIR}/.claude/hooks/design-delta-verify.mjs"',
+    ],
+    [".", 'node "$CLAUDE_PROJECT_DIR"/hooks/design-delta-verify.mjs'],
+    ["claude", "node claude/hooks/design-delta-verify.mjs --quiet"],
+  ])("#309 is left out under --dir %s for %s", (dir, command) => {
+    settings({ hooks: { PostToolUse: entry(command) } })
+    expect(dock(["--dir", dir]).out).not.toContain(NOTICE)
+  })
+
+  it("#309 is left out for an absolute --dir wired as given", () => {
+    const dir = join(root, "agent")
+    settings({
+      hooks: {
+        PostToolUse: entry(`node ${dir}/hooks/design-delta-verify.mjs`),
+      },
+    })
+    expect(dock(["--dir", dir]).out).not.toContain(NOTICE)
+  })
+
   it("#309 never writes the settings file", () => {
     const text = settings({ hooks: { PostToolUse: entry(WIRED) } })
     dock()

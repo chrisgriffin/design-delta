@@ -890,9 +890,23 @@ function hookWired(fs, root, dir) {
       Array.isArray(entry?.hooks) &&
       entry.hooks.some(
         hook =>
-          typeof hook?.command === "string" && hook.command.includes(hookPath),
+          typeof hook?.command === "string" && runsPath(hook.command, hookPath),
       ),
   )
+}
+
+/**
+ * Whether `command` names `path` as a whole word: after the start, a space or
+ * a quote, bare, `./` or a project-dir prefix, and before the end, a space or
+ * a quote. A substring is not enough: `hooks/x.mjs` sits inside
+ * `.claude/hooks/x.mjs`, a different file.
+ */
+function runsPath(command, path) {
+  const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const prefix = String.raw`(?:\.\/|\$\{?CLAUDE_PROJECT_DIR\}?["']?\/)?`
+  return new RegExp(
+    String.raw`(?:^|[\s"'])` + prefix + escaped + String.raw`(?=$|[\s"'])`,
+  ).test(command)
 }
 
 function renderJson(result) {
