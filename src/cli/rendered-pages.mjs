@@ -328,7 +328,7 @@ export function readObservations(config, { root, snapshotDir, contracts }) {
   const targets = renderedTargets(config, contracts)
   const path = join(snapshotDir, RENDERED_FILE)
   const { snapshot, reason } = readDesignSnapshot(
-    join(root, path),
+    resolve(root, path),
     validateRenderedStyles,
   )
   if (!snapshot) {

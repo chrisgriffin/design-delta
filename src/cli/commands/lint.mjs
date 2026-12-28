@@ -239,7 +239,7 @@ export async function runLint(cmdArgv, ctx) {
       let evaluatedAnyKind = false
       const readNames = (file, validate, pick, kind) => {
         const result = readDesignSnapshot(
-          join(root, snapshotDir, file),
+          resolve(root, snapshotDir, file),
           validate,
         )
         if (result.snapshot) {

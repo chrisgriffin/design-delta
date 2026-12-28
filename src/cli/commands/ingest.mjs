@@ -51,7 +51,7 @@
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 
 import { resolveConfig, resolveRunConfig } from "../../core/config.mjs"
 import { packageVersion } from "../../core/version.mjs"
@@ -180,7 +180,7 @@ function compareComponents(a, b) {
 // which the two partial-gather guards below answer differently.
 function readComponentsSnapshot(root, config) {
   const { paths } = resolveConfig(config)
-  const path = join(root, paths.snapshotDir, "design-components.json")
+  const path = resolve(root, paths.snapshotDir, "design-components.json")
   try {
     return { snapshot: parseJson(readFileSync(path, "utf8")) }
   } catch (err) {
@@ -677,7 +677,7 @@ export async function runIngest(cmdArgv, ctx) {
       )
       return 1
     }
-    const snapshotPath = join(root, paths.snapshotDir, snapshotFile)
+    const snapshotPath = resolve(root, paths.snapshotDir, snapshotFile)
     mkdirSync(dirname(snapshotPath), { recursive: true })
     writeFileSync(snapshotPath, text)
   } else
