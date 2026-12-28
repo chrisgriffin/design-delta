@@ -22,8 +22,8 @@ A style variant is compared only when its rule is nested under the element's own
 
 ## Success criteria
 
-- [ ] A variant on a child element, written on the component's root (`.frame[data-tone="radar"] .title`), is compared with the contract: a right token gives no finding, a wrong one is reported.
-- [ ] A boolean variant written as a data attribute (`.panel[data-bleed]`) is compared the same way.
-- [ ] A variant for a design-only state with no pseudo-class, written as a class on the root (`.hasError .control` for `when: { state: "error" }`), is compared where the class can only be that state.
-- [ ] A variant that more than one selector could be still gets `styles/variant-unmapped`, never a guess.
-- [ ] **Runnable:** `NODE_OPTIONS=--experimental-vm-modules npx jest __tests__/styles-variant-selectors.test.js` exits 0 (exits 1 today: the work adds this test, and the behavior is absent)
+- [x] A variant on a child element, written on the component's root (`.frame[data-tone="radar"] .title`), is compared with the contract: a right token gives no finding, a wrong one is reported.
+- [x] A boolean variant written as a data attribute (`.panel[data-bleed]`) is compared the same way.
+- [x] A variant for a design-only state with no pseudo-class, written as a class on the root (`.hasError .control` for `when: { state: "error" }`), is compared where the class can only be that state.
+- [x] A variant that more than one selector could be still gets `styles/variant-unmapped`, never a guess.
+- [x] **Runnable:** `NODE_OPTIONS=--experimental-vm-modules npx jest __tests__/styles-variant-selectors.test.js` exits 0 (exits 1 today: the work adds this test, and the behavior is absent)
