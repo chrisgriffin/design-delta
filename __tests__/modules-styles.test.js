@@ -1306,10 +1306,11 @@ describe("descendant selectors — element and variant mapping (#378)", () => {
   })
 
   it("a child's variant resolves under the ROOT's modifier (.sm .text)", () => {
-    const idx = index(
-      [".display", ".text", ".sm"],
-      [".display", ".text", ".sm", ".sm .text"],
-    )
+    const idx = nestedIndex({ ".sm": [".sm .text"] }, [
+      ".display",
+      ".text",
+      ".sm",
+    ])
     expect(
       locateVariantSelector(".text", { size: "sm" }, idx, {
         rootSelector: ".display",
@@ -1318,10 +1319,11 @@ describe("descendant selectors — element and variant mapping (#378)", () => {
   })
 
   it("a nested modifier on the child itself still wins over the root-descendant form", () => {
-    const idx = index(
-      [".display", ".text", ".sm"],
-      [".display", ".text", ".sm", ".text.sm", ".sm .text"],
-    )
+    const idx = nestedIndex({ ".text": [".text.sm"], ".sm": [".sm .text"] }, [
+      ".display",
+      ".text",
+      ".sm",
+    ])
     expect(
       locateVariantSelector(".text", { size: "sm" }, idx, {
         rootSelector: ".display",
