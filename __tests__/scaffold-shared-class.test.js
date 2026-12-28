@@ -11,11 +11,13 @@ import { runScaffold } from "../src/cli/commands/scaffold.mjs"
 import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
 import { runCommand, withSyntheticProject } from "./helpers/cli-capture.mjs"
 
-// Both props have the value `sm`; only `size` has an `lg`.
+// `size` and `gap` both have the value `sm`, and `lg` is only `size`'s. The
+// boolean `md` is written as `.md`, as `gap: "md"` is.
 const TSX = `export type ChipProps = {
   label: string
   size?: "sm" | "lg"
   gap?: "sm" | "md"
+  md?: boolean
 }
 
 export function Chip({ label }: ChipProps) {
@@ -66,6 +68,13 @@ describe("scaffold — a class two props could own (#312)", () => {
       `.acmeChip { padding: 4px; &.sm { padding: 2px; } &.lg { padding: 8px; } }`,
     )
     expect(rules).not.toContain("styles/variant-unmapped")
+    expect(whensOf(styles.root)).toEqual([{ size: "lg" }])
+  })
+
+  it("drafts no variant for a class a boolean prop could own too", async () => {
+    const { styles } = await scaffoldThenAudit(
+      `.acmeChip { padding: 4px; &.md { padding: 2px; } &.lg { padding: 8px; } }`,
+    )
     expect(whensOf(styles.root)).toEqual([{ size: "lg" }])
   })
 

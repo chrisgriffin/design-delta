@@ -259,8 +259,8 @@ async function tokenBindingResolver(config, root) {
  * @param {object} fileIndex `modules/styles.mjs`'s `buildFileIndex` result
  *   for the component's style file
  * @param {object[]} props the component's own prop census — only `enum`
- *   props (`{name, values}`) are tried as variants, the one shape
- *   `locateVariantSelector`'s own convention covers
+ *   props (`{name, values}`) are drafted as variants; a boolean's class is
+ *   looked for only to tell whether an enum shares it
  * @param {(varName: string) => string[]} resolveTokenBinding see
  *   `buildTokenBindingResolver`
  * @returns {{styles: object|null, unmappedCount: number, tokenBindingCount: number}}
@@ -272,6 +272,7 @@ function draftStyles(anatomy, fileIndex, props, resolveTokenBinding) {
   const enumProps = props.filter(
     prop => prop.type === "enum" && Array.isArray(prop.values),
   )
+  const booleanProps = props.filter(prop => prop.type === "boolean")
   const styles = {}
   let unmappedCount = 0
   let tokenBindingCount = 0
@@ -297,18 +298,21 @@ function draftStyles(anatomy, fileIndex, props, resolveTokenBinding) {
       continue
     }
 
+    const locate = when => ({
+      when,
+      variantSelector: locateVariantSelector(elementSelector, when, fileIndex, {
+        isRoot: elementName === "root",
+        rootSelector,
+      }),
+    })
     const located = enumProps
-      .flatMap(prop => prop.values.map(value => ({ [prop.name]: value })))
-      .map(when => ({
-        when,
-        variantSelector: locateVariantSelector(
-          elementSelector,
-          when,
-          fileIndex,
-          { isRoot: elementName === "root", rootSelector },
-        ),
-      }))
+      .flatMap(prop => prop.values.map(value => locate({ [prop.name]: value })))
       .filter(({ variantSelector }) => variantSelector !== null)
+    // A boolean's variant is not drafted, but its class is not an enum's own.
+    const claims = [
+      ...located,
+      ...booleanProps.map(prop => locate({ [prop.name]: true })),
+    ]
     // An element styled only in a variant has no base to draft: the rule
     // found for it is the variant's, as in `runStylesCheck` (issue #305).
     const onlyInVariant = located.some(
@@ -318,7 +322,7 @@ function draftStyles(anatomy, fileIndex, props, resolveTokenBinding) {
     const variants = []
     for (const variant of located) {
       const variantEntry = fileIndex.bySelector.get(variant.variantSelector)
-      if (!variantEntry || isSharedSelector(variant, located)) continue
+      if (!variantEntry || isSharedSelector(variant, claims)) continue
 
       const {
         props: variantProps,
