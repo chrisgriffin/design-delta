@@ -52,7 +52,8 @@
  * `locateElementSelector`/`locateVariantSelector` — the same mapping rule
  * `styles/element-unmapped` enforces, reused rather than reimplemented so a
  * scaffolded contract can never disagree with its own check about what
- * "mapped" means — and drafts each mapped element's `base`/`variants` via
+ * "mapped" means, `isSharedSelector` included: a class two props could own
+ * drafts no variant — and drafts each mapped element's `base`/`variants` via
  * `spec/scaffold.mjs`'s pure `draftStyleProps`. Absent `conventions.
  * stylesSuffix`, no style file on disk, or no anatomy element mapping to a
  * selector all mean `styles` is simply omitted — never a refusal reason.
@@ -84,6 +85,7 @@ import { componentLookup } from "../../core/component-lookup.mjs"
 import { kebabCase } from "../../core/text.mjs"
 import {
   buildFileIndex,
+  isSharedSelector,
   locateElementSelector,
   locateVariantSelector,
   PROPERTY_DEFS,
@@ -295,42 +297,44 @@ function draftStyles(anatomy, fileIndex, props, resolveTokenBinding) {
       continue
     }
 
-    const variants = []
-    // An element styled only in a variant has no base to draft: the rule
-    // found for it is the variant's, as in `runStylesCheck` (issue #305).
-    let onlyInVariant = false
-    for (const prop of enumProps) {
-      for (const value of prop.values) {
-        const variantSelector = locateVariantSelector(
+    const located = enumProps
+      .flatMap(prop => prop.values.map(value => ({ [prop.name]: value })))
+      .map(when => ({
+        when,
+        variantSelector: locateVariantSelector(
           elementSelector,
-          { [prop.name]: value },
+          when,
           fileIndex,
           { isRoot: elementName === "root", rootSelector },
-        )
-        if (variantSelector === null) continue
-        onlyInVariant ||= variantSelector === elementSelector
-        const variantEntry = fileIndex.bySelector.get(variantSelector)
-        if (!variantEntry) continue
+        ),
+      }))
+      .filter(({ variantSelector }) => variantSelector !== null)
+    // An element styled only in a variant has no base to draft: the rule
+    // found for it is the variant's, as in `runStylesCheck` (issue #305).
+    const onlyInVariant = located.some(
+      ({ variantSelector }) => variantSelector === elementSelector,
+    )
 
-        const {
-          props: variantProps,
-          todos: variantTodos,
-          tokenBindingCount: variantTokenBindingCount,
-        } = draftElementStyleProps(
-          variantEntry.declarations,
-          resolveTokenBinding,
-        )
-        if (Object.keys(variantProps).length === 0 && variantTodos.length === 0)
-          continue
-        tokenBindingCount += variantTokenBindingCount
-        variants.push({
-          when: { [prop.name]: value },
-          ...variantProps,
-          ...(variantTodos.length > 0
-            ? { _scaffold: { todo: variantTodos.join("; ") } }
-            : {}),
-        })
-      }
+    const variants = []
+    for (const variant of located) {
+      const variantEntry = fileIndex.bySelector.get(variant.variantSelector)
+      if (!variantEntry || isSharedSelector(variant, located)) continue
+
+      const {
+        props: variantProps,
+        todos: variantTodos,
+        tokenBindingCount: variantTokenBindingCount,
+      } = draftElementStyleProps(variantEntry.declarations, resolveTokenBinding)
+      if (Object.keys(variantProps).length === 0 && variantTodos.length === 0)
+        continue
+      tokenBindingCount += variantTokenBindingCount
+      variants.push({
+        when: variant.when,
+        ...variantProps,
+        ...(variantTodos.length > 0
+          ? { _scaffold: { todo: variantTodos.join("; ") } }
+          : {}),
+      })
     }
 
     const {

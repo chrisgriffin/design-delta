@@ -1,0 +1,87 @@
+/**
+ * scaffold-shared-class.test.js: a class two props could own is drafted for
+ * neither, so a scaffolded contract audits with no `styles/variant-unmapped`.
+ */
+
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+
+import { runAudit } from "../src/cli/commands/audit.mjs"
+import { runScaffold } from "../src/cli/commands/scaffold.mjs"
+import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
+import { runCommand, withSyntheticProject } from "./helpers/cli-capture.mjs"
+
+// Both props have the value `sm`; only `size` has an `lg`.
+const TSX = `export type ChipProps = {
+  label: string
+  size?: "sm" | "lg"
+  gap?: "sm" | "md"
+}
+
+export function Chip({ label }: ChipProps) {
+  return (
+    <button className="acmeChip">
+      <span>{label}</span>
+    </button>
+  )
+}
+`
+
+// The styles scaffold drafts for a chip with this stylesheet, and the rules
+// the drafted contract's first styles audit reports.
+async function scaffoldThenAudit(styles) {
+  let result
+  await withSyntheticProject(
+    async project => {
+      const opts = { config: project.configPath }
+      expect((await runCommand(runScaffold, ["Chip"], opts)).code).toBe(0)
+      const file = join(
+        project.root,
+        SYNTHETIC_PATHS.contractsDir,
+        "chip.spec.json",
+      )
+      const audit = await runCommand(runAudit, ["--styles", "--json"], opts)
+      expect(audit.code).toBe(0)
+      result = {
+        styles: JSON.parse(readFileSync(file, "utf8")).styles,
+        rules: JSON.parse(audit.stdout)
+          .findings.filter(({ entity }) => entity.startsWith("chip"))
+          .map(({ ruleId }) => ruleId),
+      }
+    },
+    {
+      components: [
+        { name: "chip", dir: "chip", tsx: TSX, styles, contract: undefined },
+      ],
+    },
+  )
+  return result
+}
+
+const whensOf = element => (element?.variants ?? []).map(({ when }) => when)
+
+describe("scaffold — a class two props could own (#312)", () => {
+  it("drafts no variant for it, and still drafts the class one prop owns", async () => {
+    const { styles, rules } = await scaffoldThenAudit(
+      `.acmeChip { padding: 4px; &.sm { padding: 2px; } &.lg { padding: 8px; } }`,
+    )
+    expect(rules).not.toContain("styles/variant-unmapped")
+    expect(whensOf(styles.root)).toEqual([{ size: "lg" }])
+  })
+
+  it("drafts both props where each has a class of its own", async () => {
+    const { styles, rules } = await scaffoldThenAudit(
+      `.acmeChip { padding: 4px; &.sm { padding: 2px; } &.gapSm { padding: 1px; } }`,
+    )
+    expect(rules).not.toContain("styles/variant-unmapped")
+    expect(whensOf(styles.root)).toEqual([{ gap: "sm" }, { size: "sm" }])
+  })
+
+  it("drafts no base from it for a child styled only under it", async () => {
+    const { styles, rules } = await scaffoldThenAudit(
+      `.acmeChip { padding: 4px; &.sm { .span { color: red; } } }`,
+    )
+    expect(rules).not.toContain("styles/variant-unmapped")
+    expect(styles.span).toBeUndefined()
+  })
+})
