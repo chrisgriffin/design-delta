@@ -402,6 +402,25 @@ selector; a variant the check cannot place is reported as
 `styles/variant-unmapped` (review) rather than silently skipped, so an
 unstyled state never reads as a clean one.
 
+A state CSS has no pseudo-class for, such as `error`, is looked for as a class
+that says it is that state (`.hasError`, `.isError`, `.stateError`) or as
+`[data-state="error"]`. A bare `.error` is not taken for one. Neither is
+`.hasError` when another prop also takes the value `error`, since the class may
+be that prop's.
+
+Any other prop's variant is looked for in the forms a stylesheet writes one,
+nested or flat. On `.panel`:
+
+| `when`                | Looked for as                                                     |
+| --------------------- | ----------------------------------------------------------------- |
+| `{ "tone": "radar" }` | `.panel.toneRadar`, `.panel.radar`, `.panel[data-tone="radar"]`   |
+| `{ "bleed": true }`   | `.panel.bleed`, `.panel[data-bleed]`, `.panel[data-bleed="true"]` |
+
+A class may also be in kebab case, or start with `is` or `has`. An element
+inside the root is looked for in these forms itself, then under the root's:
+`.panel[data-tone="radar"] .title`. Two selectors that could both be the
+variant leave it unmapped.
+
 A component with a page to read is held to these variants there too: `observe`
 puts it in the state and the audit checks which token it follows
 ([`observe`](./cli.md#observe--save-the-rendered-styles-of-each-configured-page)).
