@@ -192,7 +192,8 @@ Conventional Commit types drive the automated release — no hand version bumps.
 
 **Superseded by [ADR-001](./ADR-001-modular-rewrite.md).** Proposed 2026-07-28. The
 unified rule system shipped as ADR-001 D5: one rule registry and one `rules` config
-block, in `src/core/rules.mjs`. The `src/lib/rules.mjs` path and the
-`drift/` and `conform/` rule ids above are the original proposal; the engine has neither.
+block, in `src/core/rules.mjs`. v1 implemented this ADR's registry in
+`src/lib/rules.mjs`, with the `drift/` rule ids; ADR-001's rewrite replaced both with
+D5's registry in `src/core/rules.mjs`, which ports `lib/rules.mjs`'s `rules` block.
 
 — design-delta audit session 2026-07-28
