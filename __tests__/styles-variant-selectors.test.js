@@ -216,3 +216,9 @@ describe("an element styled only in a variant (#305)", () => {
     ])
   })
 })
+
+it("a prop with no values leaves a state's class its own (#305)", () => {
+  const props = { label: { type: "string" } }
+  const css = ".hasError .title { color: var(--off) }"
+  expect(check(css, ERROR, { props })).toEqual(["styles/token-mismatch"])
+})

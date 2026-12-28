@@ -427,7 +427,7 @@ function attributeForms(parentSelector, propName, value) {
 // across each value it takes, read as a prop the code sets.
 function otherPropSelectors(parentSelector, name, declaration) {
   const values =
-    declaration?.type === "boolean" ? [true] : declaration?.values || []
+    declaration.type === "boolean" ? [true] : declaration.values || []
   const asCode = { [name]: { ...declaration, code: undefined } }
   return values.flatMap(value =>
     variantCandidateTiers(parentSelector, name, value, asCode).flatMap(tier => [
