@@ -27,7 +27,7 @@
  */
 
 import { existsSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { resolve } from "node:path"
 
 import { countBySeverity, sortFindings } from "../../core/findings.mjs"
 import { resolveConfig, resolveRunConfig } from "../../core/config.mjs"
