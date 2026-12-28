@@ -314,16 +314,20 @@ function draftStyles(anatomy, fileIndex, props, resolveTokenBinding) {
       ...booleanProps.map(prop => locate({ [prop.name]: true })),
     ]
     // An element styled only in a variant has no base to draft: the rule
-    // found for it is the variant's, as in `runStylesCheck` (issue #305).
-    const onlyInVariant = located.some(
+    // found for it is the variant's, as in `runStylesCheck` (issue #305). A
+    // shared variant is drafted for no prop, so its rule stays the base the
+    // check reads (#312).
+    const ownVariants = located.filter(
+      variant => !isSharedSelector(variant, claims),
+    )
+    const onlyInVariant = ownVariants.some(
       ({ variantSelector }) => variantSelector === elementSelector,
     )
 
     const variants = []
-    for (const variant of located) {
+    for (const variant of ownVariants) {
+      // A located selector is one of `bySelector`'s own keys.
       const variantEntry = fileIndex.bySelector.get(variant.variantSelector)
-      if (!variantEntry || isSharedSelector(variant, claims)) continue
-
       const {
         props: variantProps,
         todos: variantTodos,

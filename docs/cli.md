@@ -793,7 +793,8 @@ the census cannot confidently map to a selector is simply left out of `styles`
 `styles/element-unmapped` note the audit path itself would emit for it. A class
 two props could own (`.sm`, for both `size: "sm"` and `gap: "sm"`) drafts no
 variant, by the rule the audit reports as `styles/variant-unmapped`
-(`isSharedSelector`). A plain CSS literal drafts as the schema's `raw(...)`
+(`isSharedSelector`); a child styled only under such a class drafts that rule
+as its `base`, which is how the audit reads it. A plain CSS literal drafts as the schema's `raw(...)`
 escape hatch. A `var(--x)`
 reference resolves to a token binding (`{token: "<id>"}`) when its
 name matches **exactly one** token in the project's own `tokens.json`

@@ -86,11 +86,15 @@ describe("scaffold — a class two props could own (#312)", () => {
     expect(whensOf(styles.root)).toEqual([{ gap: "sm" }, { size: "sm" }])
   })
 
-  it("drafts no base from it for a child styled only under it", async () => {
+  // The child's only rule is under the shared class, so it is the child's
+  // base, as the styles check reads it, and its binding is drafted there.
+  it("drafts the base from it for a child styled only under it", async () => {
     const { styles, rules } = await scaffoldThenAudit(
-      `.acmeChip { padding: 4px; &.sm { .span { color: red; } } }`,
+      `.acmeChip { padding: 4px; &.sm { .span { color: var(--acme-color-fg); } } }`,
     )
     expect(rules).not.toContain("styles/variant-unmapped")
-    expect(styles.span).toBeUndefined()
+    expect(rules).not.toContain("styles/binding-unexpected")
+    expect(styles.span.variants).toBeUndefined()
+    expect(styles.span.base).toBeDefined()
   })
 })
