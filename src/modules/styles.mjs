@@ -616,6 +616,24 @@ export function locateVariantSelector(
   return onlyOne(beneath)
 }
 
+/**
+ * Whether another of an element's variants resolves to the same selector:
+ * `size: "sm"` and `gap: "sm"`, both `.sm`, do not say which of them it is.
+ * The styles check reports such a variant unmapped and scaffold drafts none.
+ *
+ * @param {{when: object, variantSelector: string|null}} located
+ * @param {Array<{when: object, variantSelector: string|null}>} variants every
+ *   variant of the element, `located` included
+ * @returns {boolean}
+ */
+export function isSharedSelector({ when, variantSelector }, variants) {
+  return variants.some(
+    other =>
+      other.variantSelector === variantSelector &&
+      describeWhen(other.when) !== describeWhen(when),
+  )
+}
+
 const onlyOne = selectors => (selectors.length === 1 ? selectors[0] : null)
 
 // What may stand between the root's variant and the child: nothing, or plain
@@ -1495,6 +1513,7 @@ export function runStylesCheck(
         )
         .map(variant => ({
           variant,
+          when: variant.when,
           variantSelector: indented
             ? ""
             : locateVariantSelector(elementSelector, variant.when, fileIndex, {
@@ -1523,18 +1542,12 @@ export function runStylesCheck(
         })
       else if (Object.keys(base).length > 0) reportUnmapped(elementName)
 
-      // One selector two variants resolve to (`size: "sm"` and `gap: "sm"`,
-      // both `.sm`) does not say which of them it is.
-      const isShared = ({ variant, variantSelector }) =>
-        variants.some(
-          other =>
-            other.variantSelector === variantSelector &&
-            describeWhen(other.variant.when) !== describeWhen(variant.when),
-        )
-
       variants.forEach(located => {
         const { variant, variantSelector } = located
-        if (variantSelector === null || (!indented && isShared(located))) {
+        if (
+          variantSelector === null ||
+          (!indented && isSharedSelector(located, variants))
+        ) {
           emit("styles/variant-unmapped", {
             entity: `${id}.${elementName}`,
             message: `variant ${describeWhen(variant.when)} of "${elementName}" in "${id}" could not be confidently mapped to a selector in "${stylesPath}"`,

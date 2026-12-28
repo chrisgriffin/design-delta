@@ -52,7 +52,8 @@
  * `locateElementSelector`/`locateVariantSelector` — the same mapping rule
  * `styles/element-unmapped` enforces, reused rather than reimplemented so a
  * scaffolded contract can never disagree with its own check about what
- * "mapped" means — and drafts each mapped element's `base`/`variants` via
+ * "mapped" means, `isSharedSelector` included: a class two props could own
+ * drafts no variant — and drafts each mapped element's `base`/`variants` via
  * `spec/scaffold.mjs`'s pure `draftStyleProps`. Absent `conventions.
  * stylesSuffix`, no style file on disk, or no anatomy element mapping to a
  * selector all mean `styles` is simply omitted — never a refusal reason.
@@ -84,6 +85,7 @@ import { componentLookup } from "../../core/component-lookup.mjs"
 import { kebabCase } from "../../core/text.mjs"
 import {
   buildFileIndex,
+  isSharedSelector,
   locateElementSelector,
   locateVariantSelector,
   PROPERTY_DEFS,
@@ -257,8 +259,8 @@ async function tokenBindingResolver(config, root) {
  * @param {object} fileIndex `modules/styles.mjs`'s `buildFileIndex` result
  *   for the component's style file
  * @param {object[]} props the component's own prop census — only `enum`
- *   props (`{name, values}`) are tried as variants, the one shape
- *   `locateVariantSelector`'s own convention covers
+ *   props (`{name, values}`) are drafted as variants; a boolean's class is
+ *   looked for only to tell whether an enum shares it
  * @param {(varName: string) => string[]} resolveTokenBinding see
  *   `buildTokenBindingResolver`
  * @returns {{styles: object|null, unmappedCount: number, tokenBindingCount: number}}
@@ -270,6 +272,7 @@ function draftStyles(anatomy, fileIndex, props, resolveTokenBinding) {
   const enumProps = props.filter(
     prop => prop.type === "enum" && Array.isArray(prop.values),
   )
+  const booleanProps = props.filter(prop => prop.type === "boolean")
   const styles = {}
   let unmappedCount = 0
   let tokenBindingCount = 0
@@ -295,42 +298,51 @@ function draftStyles(anatomy, fileIndex, props, resolveTokenBinding) {
       continue
     }
 
-    const variants = []
+    const locate = when => ({
+      when,
+      variantSelector: locateVariantSelector(elementSelector, when, fileIndex, {
+        isRoot: elementName === "root",
+        rootSelector,
+      }),
+    })
+    const located = enumProps
+      .flatMap(prop => prop.values.map(value => locate({ [prop.name]: value })))
+      .filter(({ variantSelector }) => variantSelector !== null)
+    // A boolean's variant is not drafted, but its class is not an enum's own.
+    const claims = [
+      ...located,
+      ...booleanProps.map(prop => locate({ [prop.name]: true })),
+    ]
     // An element styled only in a variant has no base to draft: the rule
-    // found for it is the variant's, as in `runStylesCheck` (issue #305).
-    let onlyInVariant = false
-    for (const prop of enumProps) {
-      for (const value of prop.values) {
-        const variantSelector = locateVariantSelector(
-          elementSelector,
-          { [prop.name]: value },
-          fileIndex,
-          { isRoot: elementName === "root", rootSelector },
-        )
-        if (variantSelector === null) continue
-        onlyInVariant ||= variantSelector === elementSelector
-        const variantEntry = fileIndex.bySelector.get(variantSelector)
-        if (!variantEntry) continue
+    // found for it is the variant's, as in `runStylesCheck` (issue #305). A
+    // shared variant is drafted for no prop, so its rule stays the base the
+    // check reads (#312).
+    const ownVariants = located.filter(
+      variant => !isSharedSelector(variant, claims),
+    )
+    const onlyInVariant = ownVariants.some(
+      ({ variantSelector }) => variantSelector === elementSelector,
+    )
 
-        const {
-          props: variantProps,
-          todos: variantTodos,
-          tokenBindingCount: variantTokenBindingCount,
-        } = draftElementStyleProps(
-          variantEntry.declarations,
-          resolveTokenBinding,
-        )
-        if (Object.keys(variantProps).length === 0 && variantTodos.length === 0)
-          continue
-        tokenBindingCount += variantTokenBindingCount
-        variants.push({
-          when: { [prop.name]: value },
-          ...variantProps,
-          ...(variantTodos.length > 0
-            ? { _scaffold: { todo: variantTodos.join("; ") } }
-            : {}),
-        })
-      }
+    const variants = []
+    for (const variant of ownVariants) {
+      // A located selector is one of `bySelector`'s own keys.
+      const variantEntry = fileIndex.bySelector.get(variant.variantSelector)
+      const {
+        props: variantProps,
+        todos: variantTodos,
+        tokenBindingCount: variantTokenBindingCount,
+      } = draftElementStyleProps(variantEntry.declarations, resolveTokenBinding)
+      if (Object.keys(variantProps).length === 0 && variantTodos.length === 0)
+        continue
+      tokenBindingCount += variantTokenBindingCount
+      variants.push({
+        when: variant.when,
+        ...variantProps,
+        ...(variantTodos.length > 0
+          ? { _scaffold: { todo: variantTodos.join("; ") } }
+          : {}),
+      })
     }
 
     const {
