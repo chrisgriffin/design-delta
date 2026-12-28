@@ -77,6 +77,10 @@ export const FLAG_SPEC = { boolean: ["--json", "--check"], value: ["--dir"] }
 export const DEFAULT_DIR = ".claude"
 
 const HOOK_RELATIVE_PATH = "hooks/design-delta-verify.mjs"
+// The hook's path under `dir`, as a settings command spells it.
+const hookPathIn = dir => join(dir, HOOK_RELATIVE_PATH).replace(/\\/g, "/")
+// Claude Code's project settings, where the hook is wired (#309).
+const SETTINGS_PATH = ".claude/settings.json"
 // Where the generated hook keeps its baseline, relative to the project root
 // Claude Code runs it from (#148).
 const BASELINE_PATH = ".design-delta/hook-baseline.json"
@@ -245,7 +249,7 @@ function yamlQuoted(value) {
  * @param {string} [dir] the `--dir` value as given (default `.claude`)
  */
 export function renderHookTemplate(dir = DEFAULT_DIR) {
-  const hookPath = join(dir, HOOK_RELATIVE_PATH).replace(/\\/g, "/")
+  const hookPath = hookPathIn(dir)
   const hookDir = dirname(hookPath)
   const absolute = isAbsolute(dir)
   const outside = absolute || hookDir === ".." || hookDir.startsWith("../")
@@ -856,12 +860,53 @@ function renderHuman(result) {
     )
     lines.push("")
   }
-  lines.push(
-    "The hook is not active until it's wired into your project's " +
-      "`.claude/settings.json` — see the comment at the top of the generated " +
-      "hook file for the exact PreToolUse and PostToolUse entries to add.",
-  )
+  if (!result.hookWired) {
+    lines.push(
+      "The hook is not active until it's wired into your project's " +
+        "`.claude/settings.json` — see the comment at the top of the generated " +
+        "hook file for the exact PreToolUse and PostToolUse entries to add.",
+    )
+  }
   return lines.join("\n") + "\n"
+}
+
+/**
+ * Whether the project's `.claude/settings.json` runs the hook at `dir` after
+ * an edit: a `PostToolUse` command naming its path (#309). Read only; a
+ * missing file, one that does not parse or an unexpected shape is not wired.
+ */
+function hookWired(fs, root, dir) {
+  const hookPath = hookPathIn(dir)
+  let settings
+  try {
+    settings = JSON.parse(readIfExists(fs, join(root, SETTINGS_PATH)) ?? "")
+  } catch {
+    return false
+  }
+  const entries = settings?.hooks?.PostToolUse
+  if (!Array.isArray(entries)) return false
+  return entries.some(
+    entry =>
+      Array.isArray(entry?.hooks) &&
+      entry.hooks.some(
+        hook =>
+          typeof hook?.command === "string" && runsPath(hook.command, hookPath),
+      ),
+  )
+}
+
+/**
+ * Whether `command` names `path` as a whole word: after the start, a space or
+ * a quote, bare, `./` or a project-dir prefix, and before the end, a space or
+ * a quote. A substring is not enough: `hooks/x.mjs` sits inside
+ * `.claude/hooks/x.mjs`, a different file.
+ */
+function runsPath(command, path) {
+  const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const prefix = String.raw`(?:\.\/|\$\{?CLAUDE_PROJECT_DIR\}?["']?\/)?`
+  return new RegExp(
+    String.raw`(?:^|[\s"'])` + prefix + escaped + String.raw`(?=$|[\s"'])`,
+  ).test(command)
 }
 
 function renderJson(result) {
@@ -957,7 +1002,11 @@ export function runDock(cmdArgv, ctx) {
 
   const result = { command: "dock", dir, files, agentsMd }
 
-  io.stdout.write(opts.json ? renderJson(result) : renderHuman(result))
+  io.stdout.write(
+    opts.json
+      ? renderJson(result)
+      : renderHuman({ ...result, hookWired: hookWired(fs, root, dir) }),
+  )
 
   return agentsMd.action === "broken" ? 1 : 0
 }
