@@ -85,8 +85,9 @@ under a root (`none` → `system.none`), never a nested one.
 Exactly one candidate asserts identity — the two values are compared and a
 difference is `tokens/design-token-mismatch` (`error`). A color agrees within
 one step per channel, and a number (a length, a duration, each cubic-bezier
-point) within half a step of the fourth decimal, the precision a design
-tool's float32 is stored at.
+point) within half a step of the fourth decimal in the unit it was written
+in, plus half a float32 step: the precision a design tool's float32 is stored
+at.
 
 When both sides are **mode-scoped** and share at least one mode name — code
 declares `system/light.*` and `system/dark.*`, the variable carries a value

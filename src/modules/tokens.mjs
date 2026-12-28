@@ -829,7 +829,7 @@ function comparableForm(value, { unit, type, code = false }) {
     const n = Number(text)
     if (code || type === "fontWeight" || unit === "number")
       return numericForm("number", [n])
-    if (unit === "%") return numericForm("number", [n / 100])
+    if (unit === "%") return numericForm("number", [n / 100], 0.01)
     return null
   }
   // A bare number whose unit the PROJECT declared (`design.options.units`,
@@ -840,11 +840,11 @@ function comparableForm(value, { unit, type, code = false }) {
   // make it a duration (issue #447).
   if (unit && bare) {
     const n = Number(text)
-    if (unit === "%") return numericForm("em", [n / 100])
+    if (unit === "%") return numericForm("em", [n / 100], 0.01)
     if (unit === "em") return numericForm("em", [n])
-    if (unit === "rem") return numericForm("length", [n * 16])
+    if (unit === "rem") return numericForm("length", [n * 16], 16)
     if (unit === "ms") return numericForm("duration", [n])
-    if (unit === "s") return numericForm("duration", [n * 1000])
+    if (unit === "s") return numericForm("duration", [n * 1000], 1000)
     if (unit === "number") return null // a plain number only for a number token
     return numericForm("length", [n])
   }
@@ -866,12 +866,12 @@ function comparableForm(value, { unit, type, code = false }) {
   const length = /^(-?\d*\.?\d+)(px|rem)?$/.exec(text)
   if (length) {
     const scale = length[2] === "rem" ? 16 : 1
-    return numericForm("length", [Number(length[1]) * scale])
+    return numericForm("length", [Number(length[1]) * scale], scale)
   }
   const duration = /^(-?\d*\.?\d+)(ms|s)$/.exec(text)
   if (duration) {
     const scale = duration[2] === "s" ? 1000 : 1
-    return numericForm("duration", [Number(duration[1]) * scale])
+    return numericForm("duration", [Number(duration[1]) * scale], scale)
   }
   // A curve's four points, rounded as every other number here is: a design
   // tool stores a rounded copy, a code token the points as written (#278).
@@ -897,23 +897,23 @@ function hexChannels(hex) {
 }
 
 // A numeric form: `value` its numbers rounded to 4 places, for reading;
-// `numbers` the numbers as parsed, for `sameForm` (issue #314).
-function numericForm(kind, numbers) {
+// `numbers` as parsed, and each one's `tolerances`, for `sameForm`: half a
+// step of the fourth decimal in the unit it was written in (SCALE converts
+// it, as the number was), plus half a float32 step (issue #314).
+function numericForm(kind, numbers, scale = 1) {
   return {
     kind,
     value: numbers.map(n => String(round4(n))).join(", "),
     numbers,
+    tolerances: numbers.map(
+      n => (5e-5 + 1e-9) * scale + Math.abs(n) * 2 ** -24,
+    ),
   }
 }
 
-// Half a step of the fourth decimal, plus double-precision slack: a provider
-// stores a design tool's float32 rounded to 4 places, so a code number this
-// close to it is the same number (issue #314).
-const NUMBER_TOLERANCE = 5e-5 + 1e-9
-
 // Do two comparable forms of one kind agree? Colors within one step (1/255)
 // per channel, so a tool's rounding of one channel is not a disagreement;
-// numbers each within NUMBER_TOLERANCE, so `0.68125` and a float32
+// numbers each within the wider side's tolerance, so `0.68125` and a float32
 // `0.6812499761581421` agree though they round apart; text exactly.
 function sameForm(a, b) {
   if (a.kind === "color" && b.kind === "color") {
@@ -925,7 +925,8 @@ function sameForm(a, b) {
   if (!a.numbers || !b.numbers || a.numbers.length !== b.numbers.length)
     return false
   return a.numbers.every(
-    (n, i) => Math.abs(n - b.numbers[i]) <= NUMBER_TOLERANCE,
+    (n, i) =>
+      Math.abs(n - b.numbers[i]) <= Math.max(a.tolerances[i], b.tolerances[i]),
   )
 }
 
