@@ -12,8 +12,8 @@ Reuse: the package is the same configs, already published; no code is written. S
 
 ## Edge cases
 
-| Case | Behavior | Test |
-| --- | --- | --- |
-| A stale reference to the old name anywhere outside CHANGELOG | the Runnable line fails | the Runnable line |
-| The new package's eslint export differs from the old | `npm run lint` and `__tests__/cli-dock.test.js` (which lints generated output with the base) fail | `npm run verify` |
-| npm 12 with no `allow-git` | `npm ci` succeeds, no git dependency in the lock | `npx npm@12 ci` |
+| Case                                                         | Behavior                                                                                          | Test              |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- | ----------------- |
+| A stale reference to the old name anywhere outside CHANGELOG | the Runnable line fails                                                                           | the Runnable line |
+| The new package's eslint export differs from the old         | `npm run lint` and `__tests__/cli-dock.test.js` (which lints generated output with the base) fail | `npm run verify`  |
+| npm 12 with no `allow-git`                                   | `npm ci` succeeds, no git dependency in the lock                                                  | `npx npm@12 ci`   |
