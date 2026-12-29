@@ -27,7 +27,7 @@
  */
 
 import { existsSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { resolve } from "node:path"
 
 import { countBySeverity, sortFindings } from "../../core/findings.mjs"
 import { resolveConfig, resolveRunConfig } from "../../core/config.mjs"
@@ -239,7 +239,7 @@ export async function runLint(cmdArgv, ctx) {
       let evaluatedAnyKind = false
       const readNames = (file, validate, pick, kind) => {
         const result = readDesignSnapshot(
-          join(root, snapshotDir, file),
+          resolve(root, snapshotDir, file),
           validate,
         )
         if (result.snapshot) {

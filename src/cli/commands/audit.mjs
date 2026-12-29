@@ -148,7 +148,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 
 import { componentLookup } from "../../core/component-lookup.mjs"
 import { compareVersions } from "../../core/version.mjs"
@@ -653,7 +653,7 @@ export async function runAudit(cmdArgv, ctx) {
   let designSnapshotMissing = null
   if (needsDesignComponents && designProvider) {
     designSnapshotResult = readDesignSnapshot(
-      join(root, snapshotDir, "design-components.json"),
+      resolve(root, snapshotDir, "design-components.json"),
       designProvider.validateDesignComponents,
     )
     designReason = designReason || designSnapshotResult.reason
@@ -735,7 +735,7 @@ export async function runAudit(cmdArgv, ctx) {
   let designTokenSnapshotMissing = null
   if (scopes.tokens && designProvider) {
     designTokenSnapshotResult = readDesignSnapshot(
-      join(root, snapshotDir, "design-tokens.json"),
+      resolve(root, snapshotDir, "design-tokens.json"),
       designProvider.validateDesignTokens,
     )
     designTokensReason = designTokenSnapshotResult.reason
