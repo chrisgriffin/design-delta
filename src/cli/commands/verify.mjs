@@ -274,17 +274,19 @@ export async function runVerify(cmdArgv, ctx) {
             diagnostics: contracts.diagnostics,
           },
           // `gating` names what failed the run, so a caller such as the
-          // `dock` hook can tell one finding from another (#148).
+          // `dock` hook can tell one finding from another (#148), less the
+          // advice a message ends with, carried as `data.advice` (#283).
           findings: {
             counts,
             total: findings.length,
             gating: gatingFindings.map(
-              ({ ruleId, severity, side, entity, message }) => ({
+              ({ ruleId, severity, side, entity, message, data }) => ({
                 ruleId,
                 severity,
                 side,
                 entity,
                 message,
+                ...(data?.advice ? { data: { advice: data.advice } } : {}),
               }),
             ),
           },

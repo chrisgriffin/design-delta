@@ -19,7 +19,7 @@
  */
 
 import { mkdirSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 
 import { resolvePaths, resolveRunConfig } from "../../core/config.mjs"
 import { hashJson, readState } from "../../core/state.mjs"
@@ -123,7 +123,7 @@ export async function resolveDesignHashLookup(config, root) {
   const provider = loaded.provider
   const { snapshotDir } = resolvePaths(config)
   const { snapshot, reason } = readDesignSnapshot(
-    join(root, snapshotDir, "design-components.json"),
+    resolve(root, snapshotDir, "design-components.json"),
     provider.validateDesignComponents,
   )
   if (!snapshot) return { designHashFor: null, ...(reason ? { reason } : {}) }

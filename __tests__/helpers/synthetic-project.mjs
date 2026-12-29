@@ -33,7 +33,7 @@
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 
 import {
   DEFAULT_CONFIG_PATH,
@@ -531,7 +531,7 @@ export function createSyntheticProject(overrides = {}) {
     }
   }
 
-  const snapshotDir = join(root, merged.paths.snapshotDir)
+  const snapshotDir = resolve(root, merged.paths.snapshotDir)
   const designTokensPath = join(snapshotDir, "design-tokens.json")
   const designComponentsPath = join(snapshotDir, "design-components.json")
   writeJson(designTokensPath, designTokens)

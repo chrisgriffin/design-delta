@@ -402,6 +402,25 @@ selector; a variant the check cannot place is reported as
 `styles/variant-unmapped` (review) rather than silently skipped, so an
 unstyled state never reads as a clean one.
 
+A state CSS has no pseudo-class for, such as `error`, is looked for as a class
+that says it is that state (`.hasError`, `.isError`, `.stateError`) or as
+`[data-state="error"]`. A bare `.error` is not taken for one. Neither is
+`.hasError` when another prop also takes the value `error`, since the class may
+be that prop's.
+
+Any other prop's variant is looked for in the forms a stylesheet writes one,
+nested or flat. On `.panel`:
+
+| `when`                | Looked for as                                                     |
+| --------------------- | ----------------------------------------------------------------- |
+| `{ "tone": "radar" }` | `.panel.toneRadar`, `.panel.radar`, `.panel[data-tone="radar"]`   |
+| `{ "bleed": true }`   | `.panel.bleed`, `.panel[data-bleed]`, `.panel[data-bleed="true"]` |
+
+A class may also be in kebab case, or start with `is` or `has`. An element
+inside the root is looked for in these forms itself, then under the root's:
+`.panel[data-tone="radar"] .title`. Two selectors that could both be the
+variant leave it unmapped.
+
 A component with a page to read is held to these variants there too: `observe`
 puts it in the state and the audit checks which token it follows
 ([`observe`](./cli.md#observe--save-the-rendered-styles-of-each-configured-page)).
@@ -566,8 +585,20 @@ mechanics like flex direction or alignment, which are implementation, not
 design contract; including them would turn the contract into a second
 stylesheet to keep hand-synced with the real one. The full property list:
 `padding`, `margin`, `inset`, `borderWidth`, `borderRadius`, `gap`, `border`
-(an object: `width`/`color`/`style`), `boxShadow`, `background`, `color`, `maxWidth`,
-`font`, `fontFamily`, `fontSize`, `fontWeight`, `lineHeight`.
+(an object: `width`/`color`/`style`), `outline` (the same object, for a focus
+ring), `boxShadow`, `background`, `color`, `maxWidth`, `font`, `fontFamily`,
+`fontSize`, `fontWeight`, `lineHeight`.
+
+A variant takes the same properties as `base`. One that drops the shadow its
+base draws says so with `"boxShadow": "raw(none)"`.
+
+A focus ring is drawn only on focus, so its `outline` goes on the variant for
+that state, `when: { "state": "focus-visible" }` on a `code: "none"` prop. The
+stylesheet's `outline-width` and `outline-color` are compared with it; an
+`outline:` shorthand that holds a `var()` is left uncompared, as `border:` is.
+An element whose contract names no `outline` is not checked for one, and
+`scaffold` drafts none. On the rendered page an outline in `base` is read at
+rest, where a focus ring draws nothing, so it reads as unchecked there.
 
 Every value is either:
 
@@ -604,6 +635,10 @@ The page answers for anything a browser can draw, as long as its tokens reach
 it as CSS custom properties. With neither a stylesheet nor a page,
 `styles/styling-unread` says the styling was not checked. It also names each
 declared style that a mixin or a variable sets, until the page is read.
+
+A rule in that stylesheet no contract can name is not checked either, and
+`styles/selector-unread` says so: a state no contract state is written as
+(`:focus-within`), or a class no element or variant of the contract maps to.
 
 ## `sources`
 

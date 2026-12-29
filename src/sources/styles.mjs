@@ -131,6 +131,28 @@ const OWN_VARIABLE_RE = /[$@]\{?[\w-]|#\{/
 // `@extend .a;`, `.pad();`, `&:extend(.a);`.
 const MIXES_RE = /^(@include\b|@extend\b|[.#]|&:extend\()/
 
+// One whole `var()` with no fallback, read part by part from a value's
+// start (issue #293): `var(--a)` is one, `var(--a, 4px)` is not.
+const WHOLE_VAR_PART_RE = new RegExp(
+  String.raw`var\(\s*(${CUSTOM_PROPERTY_SOURCE})\s*\)(?= |$)`,
+  "yd",
+)
+
+// Each part's var name, in order, when every space-separated part of the
+// value is one whole `var()` with no fallback; otherwise undefined.
+function wholeVarParts(masked, nameAt) {
+  const names = []
+  WHOLE_VAR_PART_RE.lastIndex = 0
+  while (WHOLE_VAR_PART_RE.lastIndex < masked.length) {
+    const match = WHOLE_VAR_PART_RE.exec(masked)
+    if (!match) return undefined
+    names.push(nameAt(match))
+    if (masked[WHOLE_VAR_PART_RE.lastIndex] === " ")
+      WHOLE_VAR_PART_RE.lastIndex++
+  }
+  return names
+}
+
 const EMBEDDED_VAR_RE = new RegExp(
   String.raw`(?<![A-Za-z0-9_\-])var\(\s*(${CUSTOM_PROPERTY_SOURCE})`,
   "gid",
@@ -154,11 +176,13 @@ const EMBEDDED_VAR_RE = new RegExp(
  * So a value that CONTAINS token references without being one is `compound`:
  * the census states what it saw (including every var name), and the module
  * decides it cannot adjudicate that property and stays silent. Honest
- * indeterminacy beats a confident wrong answer in either direction.
+ * indeterminacy beats a confident wrong answer in either direction. When
+ * every part is a whole `var()` with no fallback, `parts` lists their names
+ * in order, so a box shorthand can say which side takes which (issue #293).
  *
  * @param {string} value already trimmed, semicolon/`!important` stripped
  * @returns {{kind: "var", varName: string, raw: string}
- *   |{kind: "compound", varNames: string[], raw: string}
+ *   |{kind: "compound", varNames: string[], raw: string, parts?: string[]}
  *   |{kind: "unresolved", raw: string}
  *   |{kind: "literal", value: string}}
  */
@@ -180,12 +204,15 @@ export function classifyDeclarationValue(value) {
     return { kind: "var", varName: nameAt(leading), raw: cleaned }
 
   const embedded = [...masked.matchAll(EMBEDDED_VAR_RE)].map(nameAt)
-  if (embedded.length > 0)
+  if (embedded.length > 0) {
+    const parts = wholeVarParts(masked, nameAt)
     return {
       kind: "compound",
       varNames: [...new Set(embedded)].sort(),
       raw: cleaned,
+      ...(parts ? { parts } : {}),
     }
+  }
 
   if (OWN_VARIABLE_RE.test(masked)) return { kind: "unresolved", raw: cleaned }
 
@@ -274,11 +301,13 @@ export function resolveHeaderSelectors(headerRaw, parentSelector) {
 // ---------------------------------------------------------------------------
 
 // Which longhands a later shorthand declaration overrides, so the census
-// keeps only the declaration that wins the cascade. Only `background` is
-// listed: it is the one shorthand whose single `var()` the style check
-// compares as a binding (issue #38). A shorthand left out keeps today's
+// keeps only the declaration that wins the cascade. `background` is the one
+// shorthand whose single `var()` the style check compares as a binding (issue
+// #38); `outline` is listed so a later hardcoded ring is not read as the bound
+// longhands before it (issue #294). A shorthand left out keeps today's
 // behaviour, where the longhand is reported whatever the order.
 const SHORTHAND_RESETS = {
+  outline: ["outline-color", "outline-style", "outline-width"],
   background: [
     "background-color",
     "background-image",
@@ -458,7 +487,10 @@ export function censusStylesheetText(rawText, { lineComments = true } = {}) {
               if (frame.conditional && entry.unconditional.has(longhand))
                 continue
               entry.declarations.delete(longhand)
-              entry.unconditional.delete(longhand)
+              // An unconditional shorthand sets its longhands, so a
+              // conditional longhand never fills one in (issue #294).
+              if (frame.conditional) entry.unconditional.delete(longhand)
+              else entry.unconditional.add(longhand)
             }
           }
         }

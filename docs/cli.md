@@ -83,7 +83,11 @@ fold each segment, match every token whose trailing id segments equal it
 only be `typography`). A single-segment name matches only a token directly
 under a root (`none` → `system.none`), never a nested one.
 Exactly one candidate asserts identity — the two values are compared and a
-difference is `tokens/design-token-mismatch` (`error`).
+difference is `tokens/design-token-mismatch` (`error`). A color agrees within
+one step per channel, and a number (a length, a duration, each cubic-bezier
+point) within half a step of the fourth decimal in the unit it was written
+in, plus half a float32 step: the precision a design tool's float32 is stored
+at.
 
 When both sides are **mode-scoped** and share at least one mode name — code
 declares `system/light.*` and `system/dark.*`, the variable carries a value
@@ -488,7 +492,7 @@ something was not checked (above) without `--allow-skipped`. `0` otherwise.
   findings: {
     counts: {error, warn, review, exempted},
     total: number,
-    gating: { ruleId, severity, side, entity, message }[],  // the findings at or above failOn
+    gating: { ruleId, severity, side, entity, message, data?: { advice } }[],  // the findings at or above failOn; data.advice is the end of message that can be reworded
   },
   healthScore: number | null,        // 0-100, or null when there is no score
   healthScorePillars: {
@@ -788,10 +792,14 @@ file reads), maps each anatomy element to a selector with
 the SAME rule `styles/element-unmapped` enforces (`modules/styles.mjs`'s
 `locateElementSelector`/`locateVariantSelector`), and drafts each mapped
 element's `base` and, per declared `enum` prop value, `variants`. An element
-the census cannot confidently map to a selector is simply left out of
-`styles` — never a `_scaffold` placeholder, matching the review-tier
-`styles/element-unmapped` note the audit path itself would emit for it. A
-plain CSS literal drafts as the schema's `raw(...)` escape hatch. A `var(--x)`
+the census cannot confidently map to a selector is simply left out of `styles`
+— never a `_scaffold` placeholder, matching the review-tier
+`styles/element-unmapped` note the audit path itself would emit for it. A class
+two props could own (`.sm`, for both `size: "sm"` and `gap: "sm"`) drafts no
+variant, by the rule the audit reports as `styles/variant-unmapped`
+(`isSharedSelector`); a child styled only under such a class drafts that rule
+as its `base`, which is how the audit reads it. A plain CSS literal drafts as the schema's `raw(...)`
+escape hatch. A `var(--x)`
 reference resolves to a token binding (`{token: "<id>"}`) when its
 name matches **exactly one** token in the project's own `tokens.json`
 census — the same var-name hypothesis `tokens/token-untracked` already runs,
@@ -952,7 +960,9 @@ disagree. The generated hook is
 not wired into `.claude/settings.json` automatically — its own top-of-file
 comment documents the exact `PreToolUse` and `PostToolUse` entries to add, each
 naming the hook through `$CLAUDE_PROJECT_DIR` (under a relative `--dir`) so it
-starts whichever folder the agent's shell is in. `init` (above) writes
+starts whichever folder the agent's shell is in. `dock` reads, never
+writes, that settings file: once a `PostToolUse` command there names the
+hook's path, its human output stops saying how to wire it. `init` (above) writes
 every linked stub too, through these same templates and this writer; the
 hook and the verify skill are `dock`'s alone.
 
@@ -1521,7 +1531,8 @@ as a text style's `lineHeight: {unit: "AUTO"}`, is omitted; a malformed raw
 entry (`null` in a list) is skipped with its reason, and the rest ingests.
 An easing variable holding a cubic bezier is stored as
 `cubic-bezier(x1, y1, x2, y2)`, the spelling a code `cubicBezier` token
-renders as, and both sides' points are compared rounded to four places; any
+renders as, and both sides' points are compared to within half a step of the
+fourth decimal, so a stored `0.6812` still matches a code `0.68125`; any
 other easing type (a spring, a named preset) is skipped by name, with its
 type as the reason.
 

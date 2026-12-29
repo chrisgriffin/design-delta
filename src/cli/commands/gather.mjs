@@ -43,7 +43,7 @@
  */
 
 import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
+import { isAbsolute, join, resolve } from "node:path"
 
 import { resolveConfig, resolveRunConfig } from "../../core/config.mjs"
 import { toPosixRelative } from "../../core/paths.mjs"
@@ -86,11 +86,11 @@ export async function runGather(cmdArgv, ctx) {
   // The plan names where to save each raw file, and `ingest` reads that
   // path from the working directory, so it is written relative to the working
   // directory; it sits under `paths.snapshotDir`, which resolves from the
-  // config's folder (issue #130). The same label as before when both agree.
-  const rawDir = toPosixRelative(
-    process.cwd(),
-    resolve(root, paths.snapshotDir, "raw"),
-  )
+  // config's folder (issue #130). The same label as before when both agree;
+  // an absolute `snapshotDir` stays absolute (#310).
+  const rawDir = isAbsolute(paths.snapshotDir)
+    ? join(paths.snapshotDir, "raw")
+    : toPosixRelative(process.cwd(), resolve(root, paths.snapshotDir, "raw"))
 
   // `design.files` (issue #413): config-listed files JOIN the contract-
   // derived scope — additive, never a replacement, so ADR-003's orphan-proof

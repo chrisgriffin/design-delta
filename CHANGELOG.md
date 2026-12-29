@@ -4,6 +4,62 @@ design-delta was cut from its earlier, privately developed source at 0.26.0.
 Entries start with the first release from this repo; `release-pr.yml` writes
 each one from the Conventional Commits since the previous tag.
 
+## [0.35.0](https://github.com/chrisgriffin/design-delta/compare/v0.34.0...v0.35.0) (2026-12-28)
+
+### Features
+
+* **contracts:** let a style variant declare a shadow ([#306](https://github.com/chrisgriffin/design-delta/issues/306)) ([f00d570](https://github.com/chrisgriffin/design-delta/commit/f00d570c8f774f9039f542437f04c7fec41be6b7))
+* **styles:** compare a padding, margin or gap shorthand of var() tokens side by side ([#293](https://github.com/chrisgriffin/design-delta/issues/293)) ([a578fd3](https://github.com/chrisgriffin/design-delta/commit/a578fd3a69eee73b7d882c3259bf5a077da418a3))
+* **styles:** compare a variant written on the root, as a data attribute or as a state's class ([#305](https://github.com/chrisgriffin/design-delta/issues/305)) ([e67a8b0](https://github.com/chrisgriffin/design-delta/commit/e67a8b0c8a83380ed9da804759e99117502adeb7))
+* **styles:** let a contract bind an outline's color and width ([#294](https://github.com/chrisgriffin/design-delta/issues/294)) ([f7c3c59](https://github.com/chrisgriffin/design-delta/commit/f7c3c59156483abb2b999f3926b5a32ab466f20e))
+* **styles:** report a stylesheet state or class no contract can name as unread ([#295](https://github.com/chrisgriffin/design-delta/issues/295)) ([2e31e37](https://github.com/chrisgriffin/design-delta/commit/2e31e378f4ebd6384a6e371b1d4b988e6ef8b814))
+
+### Bug Fixes
+
+* **cli:** read an absolute raw path as given in ingest ([#310](https://github.com/chrisgriffin/design-delta/issues/310)) ([ace3196](https://github.com/chrisgriffin/design-delta/commit/ace3196d93ef0b57432a672b81394724e1ee7f18))
+* **cli:** resolve paths.snapshotDir against the root, keeping an absolute one ([#310](https://github.com/chrisgriffin/design-delta/issues/310)) ([c5c1789](https://github.com/chrisgriffin/design-delta/commit/c5c1789afb0e9c01c5e03c66f0815231d197f4e9))
+* **dock:** match the wired hook path as a whole word, not a substring ([3a7074a](https://github.com/chrisgriffin/design-delta/commit/3a7074ae04031fd6a0b708b9c38d8bf56dede228))
+* **dock:** stop calling the hook inactive once settings run it ([c4b6efc](https://github.com/chrisgriffin/design-delta/commit/c4b6efcb1c6d651cb443f10dc441cb94b557689b))
+* **lint:** drop the join import the snapshot path no longer uses ([#310](https://github.com/chrisgriffin/design-delta/issues/310)) ([034c8c9](https://github.com/chrisgriffin/design-delta/commit/034c8c9efa42dd781df2fe8727ee667c2dd237f4))
+* **scaffold:** a class a boolean prop could own is no enum's variant ([#312](https://github.com/chrisgriffin/design-delta/issues/312)) ([fef1eca](https://github.com/chrisgriffin/design-delta/commit/fef1ecaa6a3254013a0755866f00caaacd5747d1))
+* **scaffold:** draft a child's base from a shared class it is styled only under ([#312](https://github.com/chrisgriffin/design-delta/issues/312)) ([b027726](https://github.com/chrisgriffin/design-delta/commit/b02772641c2b9063e265d5e0e78a91b3391de793))
+* **scaffold:** draft no style variant for a class two props share ([#312](https://github.com/chrisgriffin/design-delta/issues/312)) ([da57c9a](https://github.com/chrisgriffin/design-delta/commit/da57c9a42ebf96633f4af05de6b7f24392eab072))
+* **styles:** a state's class is not taken where another prop may own it ([#305](https://github.com/chrisgriffin/design-delta/issues/305)) ([1e60d3d](https://github.com/chrisgriffin/design-delta/commit/1e60d3d58228149b9c5fe1d4b84c43de7261df7b))
+* **styles:** an unconditional shorthand sets its longhands, so a conditional one never fills them ([#294](https://github.com/chrisgriffin/design-delta/issues/294)) ([d25e33f](https://github.com/chrisgriffin/design-delta/commit/d25e33fa551f6f8631eace399a80e549132d3ce9))
+* **styles:** read selector-unread classes and states once, in :local() and any case or prefix ([#295](https://github.com/chrisgriffin/design-delta/issues/295)) ([7045229](https://github.com/chrisgriffin/design-delta/commit/704522902681c1448cbc9ee17bd343f12f9d4dd7))
+* **styles:** read when values, bare :global and interpolated selectors in selector-unread ([#295](https://github.com/chrisgriffin/design-delta/issues/295)) ([d2b0f00](https://github.com/chrisgriffin/design-delta/commit/d2b0f0092259b65266cdb5e64fccf70fa043c59e))
+* **styles:** sweep a partial outline, reset its longhands, draft none, report a widened width ([#294](https://github.com/chrisgriffin/design-delta/issues/294)) ([04629e0](https://github.com/chrisgriffin/design-delta/commit/04629e0f4a3d1e90a20fa3d79966003ca3989bf6))
+* **tokens:** compare numbers within float32 precision at a fourth-decimal boundary ([#314](https://github.com/chrisgriffin/design-delta/issues/314)) ([e384f06](https://github.com/chrisgriffin/design-delta/commit/e384f06d830cabe6bf2ba612455f1de22fff111a))
+* **tokens:** scale the number tolerance with its unit and its size ([#314](https://github.com/chrisgriffin/design-delta/issues/314)) ([6e8d8fb](https://github.com/chrisgriffin/design-delta/commit/6e8d8fb7b375f86b5631c796c5e57245bb2d43c5))
+* **verify:** carry each gating finding's advice for the dock hook ([#283](https://github.com/chrisgriffin/design-delta/issues/283)) ([7b42505](https://github.com/chrisgriffin/design-delta/commit/7b4250567dc81873a4a3a3f2372f0dadfc018304))
+
+### Documentation
+
+* **adr:** call ADR-001's scope rule a scope rule ([#319](https://github.com/chrisgriffin/design-delta/issues/319)) ([6d8dad4](https://github.com/chrisgriffin/design-delta/commit/6d8dad4c1d4c985c729f3fcbf8712e987c4fc7fd))
+* **adr:** mark ADR-004 superseded by ADR-001 ([0707d63](https://github.com/chrisgriffin/design-delta/commit/0707d633c1011d311ea097bb3b00856c37c54e5e))
+* **adr:** say v1 shipped ADR-004's registry before ADR-001 replaced it ([15b26b0](https://github.com/chrisgriffin/design-delta/commit/15b26b09654660d7174f314b18836a9b513fb77a))
+* **config:** say an absolute snapshotDir is used as given ([#310](https://github.com/chrisgriffin/design-delta/issues/310)) ([7e2c62c](https://github.com/chrisgriffin/design-delta/commit/7e2c62c0cba7b76c9ad82ed9e53282c41d6a187f))
+* **spec:** ADR-001 calls its scope rule a scope rule ([6c3e921](https://github.com/chrisgriffin/design-delta/commit/6c3e9217e506ef9ec1a0953825a2fdc55180606e))
+* **spec:** Check a style variant written on the component's root or as a bare data attribute ([#305](https://github.com/chrisgriffin/design-delta/issues/305)) ([0e11935](https://github.com/chrisgriffin/design-delta/commit/0e11935ef44ab2dee02f39c561984c6ba7b4128a))
+* **spec:** Compare a padding, margin or gap shorthand of var() tokens side by side ([#293](https://github.com/chrisgriffin/design-delta/issues/293)) ([134f714](https://github.com/chrisgriffin/design-delta/commit/134f714a13ee966a57c36b902062b1a4341c824b))
+* **spec:** Let a style variant declare a shadow ([#306](https://github.com/chrisgriffin/design-delta/issues/306)) ([4be39c6](https://github.com/chrisgriffin/design-delta/commit/4be39c665aadd6e97e1c9102b3782675d1289cfb))
+* **spec:** Report a stylesheet state or class no contract can name as unread ([#295](https://github.com/chrisgriffin/design-delta/issues/295)) ([4592b7d](https://github.com/chrisgriffin/design-delta/commit/4592b7dcae569d300bd4c4451718cd2f42bd28b7))
+* **specs:** scaffold drafts no outline ([#294](https://github.com/chrisgriffin/design-delta/issues/294)) ([709606d](https://github.com/chrisgriffin/design-delta/commit/709606d7baa5d72fc792ac737af7ecaf076c2565))
+* **specs:** spec, plan and tasks for the outline binding ([#294](https://github.com/chrisgriffin/design-delta/issues/294)) ([941e7f8](https://github.com/chrisgriffin/design-delta/commit/941e7f8fe0461e29b0f2b125a3a9397ecf0943f5))
+* **spec:** tick the absolute snapshotDir tasks ([#310](https://github.com/chrisgriffin/design-delta/issues/310)) ([38f8577](https://github.com/chrisgriffin/design-delta/commit/38f85771cd40c1c719f0acec7f58f09aed9c1c3e))
+* **spec:** tick the selector-unread tasks ([#295](https://github.com/chrisgriffin/design-delta/issues/295)) ([c42b925](https://github.com/chrisgriffin/design-delta/commit/c42b9256e3155fa2712d2afbe8edb7d6941e0373))
+* **spec:** tick the variant selector tasks ([#305](https://github.com/chrisgriffin/design-delta/issues/305)) ([bc2821e](https://github.com/chrisgriffin/design-delta/commit/bc2821e18d8c3b90417257ecd88e53028b2f030f))
+* **spec:** tick the variant shadow tasks ([#306](https://github.com/chrisgriffin/design-delta/issues/306)) ([1cfd137](https://github.com/chrisgriffin/design-delta/commit/1cfd137b41daf31d1d6577f79ca8897fe8cd6990))
+* **spec:** use an absolute snapshotDir as given ([#310](https://github.com/chrisgriffin/design-delta/issues/310)) ([a0d9c7e](https://github.com/chrisgriffin/design-delta/commit/a0d9c7e878dc5ccf2318de0037d6d63d86a16d3e))
+* **styles:** say a shorthand part is read as one value ([#293](https://github.com/chrisgriffin/design-delta/issues/293)) ([6787744](https://github.com/chrisgriffin/design-delta/commit/6787744db0a5ff81776efbbadcf7668db401c21e))
+
+### Code Refactoring
+
+* **styles:** read declaredOnly once, one outline schema def ([#294](https://github.com/chrisgriffin/design-delta/issues/294)) ([7f00023](https://github.com/chrisgriffin/design-delta/commit/7f000234b1fd0a95c178f15a14bf8b22ec5d3c67))
+* **styles:** read shorthand parts in the census, sides in resolveCssFinest ([#293](https://github.com/chrisgriffin/design-delta/issues/293)) ([48da729](https://github.com/chrisgriffin/design-delta/commit/48da729846021b911f3b9177d4baa661c752d11b))
+* **styles:** share element class forms and root lookup with selector-unread ([#295](https://github.com/chrisgriffin/design-delta/issues/295)) ([a91bf1b](https://github.com/chrisgriffin/design-delta/commit/a91bf1bd649e9acce24890e86671800d71e55fab))
+* **styles:** variantCandidateTiers takes its props from every caller ([#305](https://github.com/chrisgriffin/design-delta/issues/305)) ([6707c29](https://github.com/chrisgriffin/design-delta/commit/6707c293f88ed1e78a67f49107764e3d075793bc))
+
 ## [0.34.0](https://github.com/chrisgriffin/design-delta/compare/v0.33.0...v0.34.0) (2026-12-26)
 
 ### Features

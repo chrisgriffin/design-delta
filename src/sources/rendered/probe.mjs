@@ -28,8 +28,8 @@
  *   focus, and those that hold one of the second.
  *   `set` says the element's own rules decide the value, rather than the
  *   browser's defaults or an ancestor. `follows` are the custom properties
- *   that move it. A border side that draws nothing has no width or color here,
- *   and an outline that draws nothing no color.
+ *   that move it. A border side or an outline that draws nothing has no width
+ *   or color here.
  */
 export function probe(selectors, base) {
   const sides = ["top", "right", "bottom", "left"]
@@ -60,6 +60,7 @@ export function probe(selectors, base) {
     "min-height",
     "max-height",
     "box-shadow",
+    "outline-width",
     "outline-color",
   ]
   // Valid nowhere, so a style that uses it falls back to its reset state.

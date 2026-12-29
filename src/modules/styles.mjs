@@ -66,15 +66,17 @@
  * VARIANT SELECTORS are even less constrained: `styleVariant` carries no
  * `codeClass`-equivalent at all. This module trusts a SHORT LIST of
  * conventions, each measured against a real design system before it was
- * added (see `variantCandidateTiers` for the list and the order): a nested
- * modifier class named for the prop+value or the value alone, a nested
- * `data-` attribute, a class named for a boolean prop, a top-level class
- * co-applied to the ROOT (the CSS-modules shape), for a prop the
- * contract marks `code: "none"` — a design-only interaction state — the
- * pseudo-class that state is realized as (`:hover`), and for a CHILD
- * element, as the fallback when its own modifier forms find nothing, the
- * child nested under the ROOT's resolved modifier (`.sm .label`, issue
- * #378). A multi-key `when`
+ * added (see `variantCandidateTiers` for the list and the order): a
+ * modifier class named for the prop+value or the value alone, a `data-`
+ * attribute (a boolean's may have no value: `[data-bleed]`), a class named
+ * for a boolean prop, a top-level class co-applied to the ROOT (the
+ * CSS-modules shape), for a prop the contract marks `code: "none"` — a
+ * design-only interaction state — the pseudo-class that state is realized as
+ * (`:hover`), or, where CSS has none, a class that says it is that state
+ * (`.hasError`), and for a CHILD element, as the fallback when its own
+ * modifier forms find nothing, the child under the ROOT's modifier (`.sm
+ * .label`, issue #378), whether or not that modifier has a rule of its own
+ * (issue #305). Nested and flat rules are read alike. A multi-key `when`
  * resolves one key at a time, nesting each step under the last. At every
  * step the match must be UNIQUE; ambiguity resolves to nothing, never to a
  * guess. When a variant cannot be located, this module reports ONE
@@ -110,8 +112,14 @@
  * of the property is declared at all, to avoid noise around ordinary partial
  * box authoring).
  *
- * `border.style` (a plain string, never a token/raw `value`) is out of scope
- * entirely — there is nothing for this checker to compare it against.
+ * A `padding`, `margin` or `gap` shorthand whose every part is a whole
+ * `var()` (`padding: var(--a) var(--b)`) is read side by side in CSS's own
+ * part order, so each side is compared like its longhand (issue #293); a
+ * shorthand with any other part stays indeterminate (`sideOf`).
+ *
+ * `border.style` and `outline.style` (plain strings, never a token/raw
+ * `value`) are out of scope entirely — there is nothing for this checker to
+ * compare them against.
  *
  * A contract `raw(...)` value is the sanctioned escape hatch (schema's own
  * words) and stays SILENT for that slot: no missing/mismatch/raw-value
@@ -205,6 +213,13 @@ export const RULES = [
       "The component's styling was not checked. Either its contract names no stylesheet in `sources.code.styles` while the code sets class names, inline styles or styles written in script, or imports a stylesheet; or the contract names a stylesheet and declares no `styles` to compare with it; or that stylesheet sets some of the declared styles through a variable or a mixin of its own language, or is written in an indented syntax, and its text does not say what they come to. A component whose page `design-delta observe` read is not reported. A component that sets no styling of its own, or only passes on what its caller gives it, is not reported.",
   },
   {
+    id: "styles/selector-unread",
+    surface: "styles",
+    defaultSeverity: "review",
+    description:
+      "A rule in a stylesheet a contract names was not checked, because no contract can name it: a selector styling a state no contract state can be written as (`:focus-within`, `:invalid`; a contract state binds only `:hover`, `:active`, `:focus`, `:focus-visible`, `:disabled` and `:checked`), or a class that no contract naming the stylesheet maps to as its root, an anatomy element or a variant of one of its props. A class is reported once, with every selector it is in. A class only inside `:not()`, `:is()`, `:where()`, `:has()` or `:global()` is not read, one inside `:local()` is, and no class is reported while a contract's root cannot be located in the stylesheet. A coverage note: a project can raise its severity in `rules`.",
+  },
+  {
     id: "styles/token-gone",
     surface: "styles",
     defaultSeverity: "warn",
@@ -259,6 +274,19 @@ function isZeroValue(token) {
 // `varsByName`/`tokenIdsByCandidate` maps.
 // ---------------------------------------------------------------------------
 
+// Issue #293: a `padding`, `margin` or `gap` shorthand whose every part is a
+// whole `var()` (the census's `parts`) says which token each side takes, so
+// `slot` reads as the `var` CSS puts on it, each part taken as one value as
+// a DTCG dimension token is; a custom property holding `4px 8px` would shift
+// the sides. Any other value is left as found.
+// Only `compareProperty` passes `sides`; scaffold still drafts it by hand.
+function sideOf(decl, slot, sides) {
+  const parts = decl.kind === "compound" && sides?.[decl.parts?.length]
+  if (!parts) return decl
+  const i = parts.findIndex(slots => slots.includes(slot))
+  return { kind: "var", varName: decl.parts[i], raw: decl.raw }
+}
+
 // Exported for `cli/commands/scaffold.mjs` (issue #236): scaffold drafts
 // `styles` in the OPPOSITE direction of this checker (from the stylesheet
 // TO a contract, rather than comparing an authored one against it), but
@@ -268,20 +296,32 @@ function isZeroValue(token) {
 // `spec/scaffold.mjs`'s pure builder rather than a second, parallel index.
 export function buildFileIndex(fileCensus) {
   const bySelector = new Map()
-  const byParent = new Map()
+  const places = new Set()
   for (const entry of fileCensus.selectors) {
     const declarations = new Map(entry.declarations.map(d => [d.property, d]))
     bySelector.set(entry.selector, { ...entry, declarations })
-    if (entry.parent !== null) {
-      if (!byParent.has(entry.parent)) byParent.set(entry.parent, [])
-      byParent.get(entry.parent).push(entry.selector)
-    }
+    for (const place of placesOf(entry.selector)) places.add(place)
   }
   const topLevelSelectors = fileCensus.selectors
     .filter(entry => entry.parent === null)
     .map(entry => entry.selector)
   const { indented } = fileCensus
-  return { bySelector, byParent, topLevelSelectors, indented }
+  return { bySelector, places, topLevelSelectors, indented }
+}
+
+// Every place a selector passes through, itself included, whether or not the
+// stylesheet has a rule for it: `.card.sm > .label` passes through `.card.sm`.
+function placesOf(selector) {
+  const places = [selector]
+  let depth = 0
+  for (let i = 0; i < selector.length; i++) {
+    const ch = selector[i]
+    if (ch === "(" || ch === "[") depth++
+    else if (ch === ")" || ch === "]") depth--
+    else if (ch === " " && depth === 0 && !/[>+~]/.test(selector[i - 1]))
+      places.push(selector.slice(0, i))
+  }
+  return places
 }
 
 // ---------------------------------------------------------------------------
@@ -294,17 +334,21 @@ export function buildFileIndex(fileCensus) {
  * @param {{bySelector: Map, topLevelSelectors: string[]}} fileIndex
  * @returns {string|null} the resolved selector, or `null` when unmapped
  */
+// The class forms an element is looked for as: `codeClass` when declared,
+// else the element's own name and its kebab-case.
+function elementClassForms(node, elementName) {
+  return node?.codeClass
+    ? [`.${node.codeClass}`]
+    : [...new Set([`.${elementName}`, `.${kebabCase(elementName)}`])]
+}
+
 export function locateElementSelector(
   node,
   elementName,
   fileIndex,
   { rootSelector = null } = {},
 ) {
-  // The class forms to look for: `codeClass` when declared, else the
-  // element's own name and its kebab-case.
-  const classes = node?.codeClass
-    ? [`.${node.codeClass}`]
-    : [...new Set([`.${elementName}`, `.${kebabCase(elementName)}`])]
+  const classes = elementClassForms(node, elementName)
 
   if (!node?.codeClass && elementName === "root") {
     if (fileIndex.bySelector.has(".root")) return ".root"
@@ -369,6 +413,29 @@ const STATE_PSEUDO_CLASSES = {
 export const pseudoClassesOf = value =>
   STATE_PSEUDO_CLASSES[kebabCase(String(value))] || []
 
+// The `data-` attribute forms of one value, in each way CSS may quote it. A
+// boolean's attribute may also be written with no value (issue #305).
+function attributeForms(parentSelector, propName, value) {
+  const values = [`="${value}"`, `='${value}'`, `=${value}`]
+  if (value === true) values.push("")
+  return [kebabCase(propName), propName].flatMap(name =>
+    values.map(text => `${parentSelector}[data-${name}${text}]`),
+  )
+}
+
+// Every selector a prop other than the one being resolved may be written as,
+// across each value it takes, read as a prop the code sets.
+function otherPropSelectors(parentSelector, name, declaration) {
+  const values =
+    declaration.type === "boolean" ? [true] : declaration.values || []
+  const asCode = { [name]: { ...declaration, code: undefined } }
+  return values.flatMap(value =>
+    variantCandidateTiers(parentSelector, name, value, asCode).flatMap(tier => [
+      ...tier,
+    ]),
+  )
+}
+
 /**
  * Candidate selectors for ONE `when` key/value under `parentSelector`, in
  * precedence tiers — each tier is tried alone, so a match in an earlier tier
@@ -377,20 +444,19 @@ export const pseudoClassesOf = value =>
  * @param {string} parentSelector
  * @param {string} propName
  * @param {string|number|boolean} value
- * @param {object|undefined} prop the contract's own prop declaration
+ * @param {object} props the contract's prop declarations
  * @returns {Set<string>[]}
  */
-function variantCandidateTiers(parentSelector, propName, value, prop) {
+function variantCandidateTiers(parentSelector, propName, value, props) {
   // A design-only axis (issue #363): `state: "hover"` is `:hover`, not
   // `.hover`. Only a `code: "none"` prop takes this route — a real boolean
   // `disabled` prop stays a class candidate, and if a stylesheet has both
   // `.root.disabled` and `.root:disabled` the class tier below is what a
   // prop-driven variant means.
-  if (prop?.code === "none") {
-    return [
-      new Set(pseudoClassesOf(value).map(name => `${parentSelector}:${name}`)),
-    ]
-  }
+  const designOnly = props[propName]?.code === "none"
+  const pseudoClasses = designOnly ? pseudoClassesOf(value) : []
+  if (pseudoClasses.length > 0)
+    return [new Set(pseudoClasses.map(name => `${parentSelector}:${name}`))]
 
   const text = String(value)
   // PROP-PREFIXED FIRST (issue #184). A value-named class is ambiguous the
@@ -429,14 +495,39 @@ function variantCandidateTiers(parentSelector, propName, value, prop) {
     ]),
   ]
 
-  // A boolean variant is a class named after the PROP, not its value
-  // (issue #363): `mb: true` is `.root.mb`, never `.root.true`.
+  // A design-only state CSS has no pseudo-class for (`state: "error"`) is
+  // written as a class code sets, `.hasError` or `.isError` (issue #305). A
+  // bare `.error` does not say it is a state, and where any form another
+  // prop may be written as is the same class (an enum's value, a boolean's
+  // own name) `.hasError` may be that prop's: neither is a candidate.
+  if (designOnly) {
+    const own = new Set(stateForms(text))
+    const shared = Object.keys(props).some(
+      name =>
+        name !== propName &&
+        otherPropSelectors(parentSelector, name, props[name]).some(selector =>
+          own.has(selector),
+        ),
+    )
+    tiers.push(
+      new Set([
+        ...(shared ? [] : own),
+        ...attributeForms(parentSelector, propName, value),
+      ]),
+    )
+    return tiers
+  }
+
+  // A boolean variant is a class or an attribute named after the PROP, not
+  // its value (issues #363, #305): `mb: true` is `.root.mb` or
+  // `.root[data-mb]`, never `.root.true`.
   if (value === true) {
     tiers.push(
       new Set([
         `${parentSelector}.${propName}`,
         `${parentSelector}.${kebabCase(propName)}`,
         ...stateForms(propName),
+        ...attributeForms(parentSelector, propName, value),
       ]),
     )
     return tiers
@@ -459,8 +550,7 @@ function variantCandidateTiers(parentSelector, propName, value, prop) {
       `${parentSelector}.${text}`,
       `${parentSelector}.${kebabCase(text)}`,
       ...stateForms(text),
-      `${parentSelector}[data-${kebabCase(propName)}="${text}"]`,
-      `${parentSelector}[data-${propName}="${text}"]`,
+      ...attributeForms(parentSelector, propName, value),
     ]),
   )
   return tiers
@@ -475,9 +565,14 @@ function variantCandidateTiers(parentSelector, propName, value, prop) {
  * found (`.root.inverse` → `.root.inverse:hover`). At every step exactly one
  * remaining key may resolve; none or more than one is unmapped.
  *
+ * A CHILD element's variant is commonly styled under the ROOT's modifier
+ * (`.sm .label`, `.card[data-size="sm"] .label`, issues #378 and #305), so
+ * when the child's own modifier forms find nothing, the root's variant is
+ * resolved and the child looked for beneath it.
+ *
  * @param {string} elementSelector the element's own resolved selector
  * @param {Record<string, string|number|boolean>} when
- * @param {{byParent: Map, bySelector: Map, topLevelSelectors?: string[]}} fileIndex
+ * @param {{bySelector: Map, places: Set<string>, topLevelSelectors: string[]}} fileIndex
  * @param {object} [options]
  * @param {object} [options.props] the contract's `props` — a `code: "none"`
  *   prop is a design-only state and resolves to a pseudo-class
@@ -494,73 +589,83 @@ export function locateVariantSelector(
   fileIndex,
   { props = {}, isRoot = false, rootSelector = null } = {},
 ) {
-  // A CHILD element's variant is commonly styled as a descendant of the
-  // ROOT's modifier (`.sm { .label { … } }` → `.sm .label`, issue #378):
-  // resolve the root's own variant for this `when`, then look for the
-  // child beneath it. The child's OWN modifier forms (below) are still
-  // tried first and win when present; the descendant form is the fallback
-  // when they find nothing.
-  const descendant = (() => {
-    if (isRoot || !rootSelector) return null
-    const rootVariant = locateVariantSelector(rootSelector, when, fileIndex, {
-      props,
-      isRoot: true,
-    })
-    if (rootVariant === null) return null
-    const candidate = `${rootVariant} ${ownClass(elementSelector)}`
-    return fileIndex.bySelector.has(candidate) ? candidate : null
-  })()
+  const rules = [...fileIndex.bySelector.keys()]
+  const topLevel = fileIndex.topLevelSelectors
+  const own = resolveWhen(
+    elementSelector,
+    when,
+    { pool: rules, topLevel: isRoot ? topLevel : [] },
+    props,
+  )
+  if (own.length > 0 || isRoot || !rootSelector) return onlyOne(own)
 
-  const remaining = new Set(Object.keys(when || {}))
-  if (remaining.size === 0) return null
-  let current = elementSelector
+  // The root's variant needs no rule of its own here: it is looked for among
+  // the places the stylesheet's selectors pass through.
+  const pool = [...fileIndex.places]
+  const rootVariant = onlyOne(
+    resolveWhen(rootSelector, when, { pool, topLevel: pool }, props),
+  )
+  if (rootVariant === null) return null
+  const child = ownClass(elementSelector)
+  const beneath = rules.filter(
+    selector =>
+      selector.startsWith(rootVariant) &&
+      selector.endsWith(child) &&
+      PLAIN_PATH.test(selector.slice(rootVariant.length, -child.length)),
+  )
+  return onlyOne(beneath)
+}
 
-  const matchOne = (pool, candidates) => {
-    const found = pool.filter(selector => candidates.has(selector))
-    return found.length === 1 ? found[0] : null
-  }
-  const resolveKey = propName => {
-    const nested = fileIndex.byParent.get(current) || []
-    const tiers = variantCandidateTiers(
-      current,
-      propName,
-      when[propName],
-      props?.[propName],
-    )
-    for (const tier of tiers) {
-      const hit = matchOne(nested, tier)
-      if (hit) return hit
-    }
-    // Top-level co-applied class: only for the root, only on the first step
-    // (a top-level class cannot nest under an already-found modifier), and
-    // never for a pseudo-class state.
-    if (
-      isRoot &&
-      current === elementSelector &&
-      props?.[propName]?.code !== "none"
-    ) {
-      const topLevel = fileIndex.topLevelSelectors || []
-      for (const tier of variantCandidateTiers("", propName, when[propName])) {
-        const hit = matchOne(topLevel, tier)
-        if (hit) return hit
-      }
-    }
-    return null
-  }
+/**
+ * Whether another of an element's variants resolves to the same selector:
+ * `size: "sm"` and `gap: "sm"`, both `.sm`, do not say which of them it is.
+ * The styles check reports such a variant unmapped and scaffold drafts none.
+ *
+ * @param {{when: object, variantSelector: string|null}} located
+ * @param {Array<{when: object, variantSelector: string|null}>} variants every
+ *   variant of the element, `located` included
+ * @returns {boolean}
+ */
+export function isSharedSelector({ when, variantSelector }, variants) {
+  return variants.some(
+    other =>
+      other.variantSelector === variantSelector &&
+      describeWhen(other.when) !== describeWhen(when),
+  )
+}
 
+const onlyOne = selectors => (selectors.length === 1 ? selectors[0] : null)
+
+// What may stand between the root's variant and the child: nothing, or plain
+// classes. A path with a condition of its own (`.head:hover`) is a narrower
+// case than the variant.
+const PLAIN_PATH = /^ (?:> )?(?:\.[\w-]+ (?:> )?)*$/
+
+// The selectors `when` resolves to from `start`, one key at a time, among
+// those of `pool`, or of `topLevel` for a class co-applied at the first step.
+// Several mean the stylesheet does not say which one it is.
+function resolveWhen(start, when, { pool, topLevel }, props) {
+  const isState = propName => props[propName]?.code === "none"
   // Deterministic order: class-shaped keys first, sorted; a design-only
   // state last, since a pseudo-class nests under the class chain
   // (`.root.inverse:hover`) and never the other way round.
-  const isState = propName => props?.[propName]?.code === "none"
-  const ordered = [...remaining].sort(
+  const ordered = Object.keys(when || {}).sort(
     (a, b) => Number(isState(a)) - Number(isState(b)) || compareEntities(a, b),
   )
-  for (const propName of ordered) {
-    const selector = resolveKey(propName)
-    if (selector === null) return descendant
-    current = selector
+  let found = []
+  for (const [i, propName] of ordered.entries()) {
+    const among = (selectors, parent) =>
+      variantCandidateTiers(parent, propName, when[propName], props)
+        .map(tier => selectors.filter(selector => tier.has(selector)))
+        .find(matches => matches.length > 0)
+    // A top-level class cannot nest under an already-found modifier, and a
+    // pseudo-class on its own is not one.
+    const coApplied = i === 0 ? topLevel.filter(s => !s.startsWith(":")) : []
+    found =
+      among(pool, i === 0 ? start : found[0]) ?? among(coApplied, "") ?? []
+    if (found.length !== 1) break
   }
-  return current
+  return found
 }
 
 function describeWhen(when) {
@@ -680,11 +785,25 @@ const CORNER_CSS_NAMES = {
 
 const GAP_CSS_NAMES = { all: "gap", row: "row-gap", column: "column-gap" }
 
+// The slots each part of a multi-part box shorthand sets, by part count, in
+// CSS's own order: top, right, bottom, left; for `gap`, row then column.
+// Physical edges map to logical slots as `edgeCssNames` already assumes
+// (horizontal-tb, left to right). One part is a whole `var()`, read as one.
+const EDGE_SIDES = {
+  2: [
+    ["blockStart", "blockEnd"],
+    ["inlineStart", "inlineEnd"],
+  ],
+  3: [["blockStart"], ["inlineStart", "inlineEnd"], ["blockEnd"]],
+  4: [["blockStart"], ["inlineEnd"], ["blockEnd"], ["inlineStart"]],
+}
+const GAP_SIDES = { 2: [["row"], ["column"]] }
+
 // Every token-bearing contract style property this checker understands, with
 // how to read it off the contract (`path`, dot-navigated) and how to find it
 // in the stylesheet (`cssNames`, keyed the same way as `fallbacks`).
-// `border.style` is deliberately absent (plain string, never a token/raw
-// `value` — see the module docblock).
+// `border.style` and `outline.style` are deliberately absent (plain strings,
+// never a token/raw `value` — see the module docblock).
 export const PROPERTY_DEFS = [
   {
     key: "padding",
@@ -692,6 +811,7 @@ export const PROPERTY_DEFS = [
     finestSlots: EDGE_FINEST,
     fallbacks: EDGE_FALLBACKS,
     cssNames: edgeCssNames("padding", prefixedEdges("padding")),
+    sides: EDGE_SIDES,
   },
   {
     key: "margin",
@@ -699,6 +819,7 @@ export const PROPERTY_DEFS = [
     finestSlots: EDGE_FINEST,
     fallbacks: EDGE_FALLBACKS,
     cssNames: edgeCssNames("margin", prefixedEdges("margin")),
+    sides: EDGE_SIDES,
   },
   {
     key: "inset",
@@ -727,6 +848,7 @@ export const PROPERTY_DEFS = [
     finestSlots: GAP_FINEST,
     fallbacks: GAP_FALLBACKS,
     cssNames: GAP_CSS_NAMES,
+    sides: GAP_SIDES,
   },
   {
     key: "border.width",
@@ -746,6 +868,29 @@ export const PROPERTY_DEFS = [
     // shorthand. See `shorthands` in resolveCssFinest: its presence makes the
     // slot INDETERMINATE, never "missing".
     shorthands: BORDER_SHORTHANDS,
+  },
+  // An outline (a focus ring) is read as a border is: `outline: 2px solid
+  // var(--c)` carries both parts, so it leaves either slot indeterminate.
+  // `declaredOnly`: an element whose contract names no outline is never swept
+  // for `binding-unexpected`, and scaffold drafts none, so a contract written
+  // before the field reads as it did (issue #294).
+  {
+    key: "outline.width",
+    path: ["outline", "width"],
+    finestSlots: SINGLE_FINEST,
+    fallbacks: SINGLE_FALLBACKS,
+    cssNames: { _value: "outline-width" },
+    shorthands: ["outline"],
+    declaredOnly: true,
+  },
+  {
+    key: "outline.color",
+    path: ["outline", "color"],
+    finestSlots: SINGLE_FINEST,
+    fallbacks: SINGLE_FALLBACKS,
+    cssNames: { _value: "outline-color" },
+    shorthands: ["outline"],
+    declaredOnly: true,
   },
   {
     key: "boxShadow",
@@ -891,13 +1036,14 @@ export function resolveContractFinest(rawValue, finestSlots, fallbacks) {
 // Exported for `cli/commands/scaffold.mjs` (issue #236) — see
 // `buildFileIndex`'s note above; this is the same box-grammar resolution
 // `compareProperty` uses, run for a selector scaffold has no contract value
-// to compare against yet.
+// to compare against yet, without `sides` (issue #293's side reading).
 export function resolveCssFinest(
   declarations,
   finestSlots,
   fallbacks,
   cssNames,
   shorthands = [],
+  sides,
 ) {
   const out = {}
   for (const slot of finestSlots) {
@@ -911,7 +1057,10 @@ export function resolveCssFinest(
           break
         }
       }
-      if (found !== undefined) break
+      if (found !== undefined) {
+        if (key === "all") found = sideOf(found, slot, sides)
+        break
+      }
     }
     // Nothing under this slot's own CSS names, but a SHORTHAND that can carry
     // it is declared (`border` for `border.color`). A multi-part value does
@@ -982,6 +1131,7 @@ export function compareProperty(
     def.fallbacks,
     def.cssNames,
     def.shorthands,
+    def.sides,
   )
 
   const anyContractSlot = def.finestSlots.some(
@@ -1032,7 +1182,7 @@ export function compareProperty(
       continue
     }
     // A COMPOUND value (`border: 1px solid var(--c)`, `padding: var(--a)
-    // var(--b)`, `calc(… var(--m) …)`) references a token but does not say
+    // 4px`, `calc(… var(--m) …)`) references a token but does not say
     // which slot it satisfies. Claiming "missing" here would be a false
     // finding on 14% of a real design system's var-using declarations;
     // claiming a match would be a guess. Stay silent for this slot.
@@ -1151,6 +1301,11 @@ function processPropertySet(base, selectorEntry, cssVarPrefix, ctx) {
   for (const def of PROPERTY_DEFS) {
     const rawValue = readPropPath(base, def.path)
     if (rawValue === undefined) {
+      if (
+        def.declaredOnly &&
+        readPropPath(base, def.path.slice(0, -1)) === undefined
+      )
+        continue
       const cssNames = Object.values(def.cssNames)
       if (cssNames.some(name => addressedCssNames.has(name))) continue
       // The unexpected direction reports a CSS name at most ONCE — the first
@@ -1325,6 +1480,13 @@ export function runStylesCheck(
       ? locateElementSelector(anatomy.root, "root", fileIndex)
       : null
 
+    const reportUnmapped = elementName =>
+      emit("styles/element-unmapped", {
+        entity: `${id}.${elementName}`,
+        message: `element "${elementName}" in "${id}" could not be confidently mapped to a selector in "${stylesPath}"`,
+        data: { element: elementName },
+      })
+
     const nodesByName = styledNodes(anatomy)
     const elementNames = [...nodesByName.keys()].sort(compareEntities)
 
@@ -1336,39 +1498,56 @@ export function runStylesCheck(
         ? ""
         : locateElementSelector(node, elementName, fileIndex, { rootSelector })
       if (elementSelector === null) {
-        emit("styles/element-unmapped", {
-          entity: `${id}.${elementName}`,
-          message: `element "${elementName}" in "${id}" could not be confidently mapped to a selector in "${stylesPath}"`,
-          data: { element: elementName },
-        })
+        reportUnmapped(elementName)
         continue
       }
 
       const elementStyles = isPlainObject(stylesByElement[elementName])
         ? stylesByElement[elementName]
         : {}
-      processPropertySet(
-        isPlainObject(elementStyles.base) ? elementStyles.base : {},
-        entryOf(elementSelector),
-        cssVarPrefix,
-        { emit, onCompared, unread, id, elementName, variantNote: "" },
+      const variants = (
+        Array.isArray(elementStyles.variants) ? elementStyles.variants : []
       )
+        .filter(
+          variant => isPlainObject(variant) && isPlainObject(variant.when),
+        )
+        .map(variant => ({
+          variant,
+          when: variant.when,
+          variantSelector: indented
+            ? ""
+            : locateVariantSelector(elementSelector, variant.when, fileIndex, {
+                props: contract.props,
+                isRoot: elementName === "root",
+                rootSelector,
+              }),
+        }))
 
-      const variants = Array.isArray(elementStyles.variants)
-        ? elementStyles.variants
-        : []
+      const base = isPlainObject(elementStyles.base) ? elementStyles.base : {}
+      // An element styled only in a variant has no rule for its base: the one
+      // found for it is the variant's (issue #305).
+      const onlyInVariant =
+        !indented &&
+        variants.some(
+          ({ variantSelector }) => variantSelector === elementSelector,
+        )
+      if (!onlyInVariant)
+        processPropertySet(base, entryOf(elementSelector), cssVarPrefix, {
+          emit,
+          onCompared,
+          unread,
+          id,
+          elementName,
+          variantNote: "",
+        })
+      else if (Object.keys(base).length > 0) reportUnmapped(elementName)
 
-      variants.forEach(variant => {
-        if (!isPlainObject(variant) || !isPlainObject(variant.when)) return
-
-        const variantSelector = indented
-          ? ""
-          : locateVariantSelector(elementSelector, variant.when, fileIndex, {
-              props: contract.props,
-              isRoot: elementName === "root",
-              rootSelector,
-            })
-        if (variantSelector === null) {
+      variants.forEach(located => {
+        const { variant, variantSelector } = located
+        if (
+          variantSelector === null ||
+          (!indented && isSharedSelector(located, variants))
+        ) {
           emit("styles/variant-unmapped", {
             entity: `${id}.${elementName}`,
             message: `variant ${describeWhen(variant.when)} of "${elementName}" in "${id}" could not be confidently mapped to a selector in "${stylesPath}"`,
@@ -1401,7 +1580,148 @@ export function runStylesCheck(
     reportUnread(emit, id, stylesPath, unread)
   }
 
+  runUnreadSelectors(
+    sortedContracts,
+    filesByPath,
+    createEmitter(findings, {
+      rulesConfig,
+      registry,
+      subjectKeys: ["class", "selector"],
+      side: "code",
+    }),
+  )
   return sortFindings(findings)
+}
+
+// ---------------------------------------------------------------------------
+// Selectors no contract can name (issue #295). Every check above starts from
+// a contract and looks for its selector, so a rule none of them looks for is
+// never read. This pass starts from the stylesheet instead.
+// ---------------------------------------------------------------------------
+
+// The states a stylesheet styles that a contract state is never written as.
+// Structural pseudo-classes (`:first-child`) are not states and stay quiet.
+const BINDABLE_STATES = new Set(Object.values(STATE_PSEUDO_CLASSES).flat())
+const STATE_NAMES = new Set([
+  ...BINDABLE_STATES,
+  ...["focus-within", "enabled", "indeterminate", "visited", "link"],
+  ...["target", "invalid", "valid", "user-invalid", "user-valid"],
+  ...["required", "optional", "read-only", "read-write", "default"],
+  ...["placeholder-shown", "autofill", "open", "popover-open", "modal"],
+  "focusring",
+])
+
+// A selector's own classes and pseudo-classes, each once, outside any
+// parentheses or brackets but `:local()`'s: `:not(.x)` and `:global(.x)` name
+// a class this rule is not about, and so does every class after a bare
+// `:global`, up to a `:local`. A state is matched lowercased, unprefixed.
+function selectorParts(selector) {
+  const stack = []
+  let global = false
+  let own = ""
+  let local = ""
+  for (let i = 0; i < selector.length; i += 1) {
+    const ch = selector[i]
+    const rest = selector.slice(i)
+    const read = stack.every(Boolean)
+    if (read && /^:global(?![(\w-])/.test(rest)) global = true
+    if (read && /^:local(?![(\w-])/.test(rest)) global = false
+    if (ch === ")" || ch === "]") stack.pop()
+    if (read && stack.every(Boolean)) {
+      own += ch
+      local += global && !stack.length ? " " : ch
+    } else local += " "
+    if (ch === "(" || ch === "[")
+      stack.push(ch === "(" && read && /:local$/.test(selector.slice(0, i)))
+  }
+  const classes = new Set(local.match(/\.-?[_a-zA-Z][\w-]*/g) ?? [])
+  const states = new Set(
+    [...own.matchAll(/(?<!:):([a-zA-Z-]+)/g)]
+      .map(m => m[1].toLowerCase())
+      .filter(name => STATE_NAMES.has(name.replace(/^-[a-z]+-/, ""))),
+  )
+  return { classes: [...classes], states: [...states] }
+}
+
+// A selector a preprocessor writes out (`.btn-#{$size}`), which the text does
+// not say the class of.
+const INTERPOLATED = /#\{|@\{/
+
+// Every class a contract could be mapped to in a stylesheet: its root's own
+// selector, each element's forms, and the variant forms of each value a prop
+// declares or a style variant's `when` names. A design-only prop's values are
+// not code's to set, so only those a `when` names count.
+function nameableClasses(contract, rootSelector, into) {
+  for (const cls of selectorParts(rootSelector).classes) into.add(cls)
+  for (const [name, node] of styledNodes(contract.anatomy ?? {}))
+    for (const cls of elementClassForms(node, name)) into.add(cls)
+  const props = contract.props ?? {}
+  const valuesOf = new Map(
+    Object.entries(props).map(([name, prop]) => [
+      name,
+      prop.code === "none"
+        ? []
+        : [...(prop.values ?? []), ...(prop.type === "boolean" ? [true] : [])],
+    ]),
+  )
+  for (const element of Object.values(contract.styles ?? {}))
+    for (const variant of element.variants ?? [])
+      for (const [name, value] of Object.entries(variant?.when ?? {})) {
+        if (!valuesOf.has(name)) valuesOf.set(name, [])
+        valuesOf.get(name).push(value)
+      }
+  for (const [propName, values] of valuesOf) {
+    for (const value of values)
+      for (const tier of variantCandidateTiers("", propName, value, props))
+        for (const form of tier)
+          for (const cls of selectorParts(form).classes) into.add(cls)
+  }
+}
+
+function runUnreadSelectors(contracts, filesByPath, emit) {
+  const byStylesheet = Map.groupBy(
+    contracts.filter(({ contract }) => contract?.sources?.code?.styles),
+    ({ contract }) => contract.sources.code.styles,
+  )
+  for (const [path, sharers] of byStylesheet) {
+    const index = filesByPath.get(path)
+    if (!index || index.indented) continue
+    const roots = sharerRoots(sharers, index)
+    // No class is read while a root is not found: element-unmapped says so.
+    const named = roots.includes(null) ? null : new Set()
+    if (named)
+      sharers.forEach(({ contract }, i) =>
+        nameableClasses(contract, roots[i], named),
+      )
+    const ownerOf = selector => selectorOwner(selector, sharers, roots, path)
+
+    const unnamed = new Map()
+    for (const selector of index.bySelector.keys()) {
+      if (INTERPOLATED.test(selector)) continue
+      const { classes, states } = selectorParts(selector)
+      const stray = named ? classes.filter(c => !named.has(c)) : []
+      for (const cls of stray) {
+        if (!unnamed.has(cls)) unnamed.set(cls, [])
+        unnamed.get(cls).push(selector)
+      }
+      const unbound = states.filter(
+        state => !BINDABLE_STATES.has(state.replace(/^-[a-z]+-/, "")),
+      )
+      if (stray.length > 0 || unbound.length === 0) continue
+      emit("styles/selector-unread", {
+        entity: ownerOf(selector),
+        message: `"${path}" styles "${selector}" in the state ${formatList(unbound.map(s => `":${s}"`))}, which no contract state can be written as, so it was not checked`,
+        data: { file: path, selector, states: unbound },
+      })
+    }
+    for (const [cls, selectors] of unnamed) {
+      emit("styles/selector-unread", {
+        entity: commonOwner(selectors.map(ownerOf), path),
+        message: `"${path}" styles the class "${cls}" (${formatList(selectors.map(s => `"${s}"`))}), which no element or variant of ${formatList(sharers.map(({ id }) => `"${id}"`))} maps to, so it was not checked`,
+        data: { file: path, class: cls, selectors },
+      })
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1545,18 +1865,26 @@ function underSelector(selector, rootSelector) {
   return next === "" || !/[\w-]/.test(next)
 }
 
-// Which contract a selector of a stylesheet several contracts name belongs
-// to: the one contract whose root selector it falls under, or null.
-function selectorOwner(selector, sharers, index) {
-  const owners = sharers.filter(({ contract }) => {
-    const rootSelector = locateElementSelector(
-      contract.anatomy?.root,
-      "root",
-      index,
-    )
-    return rootSelector !== null && underSelector(selector, rootSelector)
-  })
-  return owners.length === 1 ? owners[0].id : null
+// Each sharer's root selector in a stylesheet, null where it is not found.
+function sharerRoots(sharers, index) {
+  return sharers.map(({ contract }) =>
+    locateElementSelector(contract.anatomy?.root, "root", index),
+  )
+}
+
+// Which contract a selector of a stylesheet belongs to: its one sharer, else
+// the one whose root selector it falls under, else `fallback`.
+// The one owner every selector of a class agrees on, else the stylesheet.
+function commonOwner(owners, fallback) {
+  return new Set(owners).size === 1 ? owners[0] : fallback
+}
+
+function selectorOwner(selector, sharers, roots, fallback) {
+  if (sharers.length === 1) return sharers[0].id
+  const owners = sharers.filter(
+    (_, i) => roots[i] !== null && underSelector(selector, roots[i]),
+  )
+  return owners.length === 1 ? owners[0].id : fallback
 }
 
 /**
@@ -1607,14 +1935,13 @@ export function runShadowTokenTypeCheck(
   for (const [path, sharers] of byStylesheet) {
     const file = files.get(path)
     if (!file) continue
-    const index = sharers.length > 1 ? buildFileIndex(file) : null
+    const roots =
+      sharers.length > 1 ? sharerRoots(sharers, buildFileIndex(file)) : []
     for (const { selector, declarations } of file.selectors) {
       const shadow = declarations.find(d => d.property === "box-shadow")
       const token = shadow?.kind === "var" && colorByVar.get(shadow.varName)
       if (!token) continue
-      const entity = index
-        ? (selectorOwner(selector, sharers, index) ?? file.file)
-        : sharers[0].id
+      const entity = selectorOwner(selector, sharers, roots, file.file)
       const whose =
         entity === file.file
           ? `the stylesheet "${file.file}", which ${formatList(sharers.map(({ id }) => `"${id}"`))} name,`

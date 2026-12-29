@@ -90,6 +90,8 @@ const LONGHANDS = {
   gap: slot => [`${slot}-gap`],
   "border.width": () => SIDES.map(side => `border-${side}-width`),
   "border.color": () => SIDES.map(side => `border-${side}-color`),
+  "outline.width": only("outline-width"),
+  "outline.color": only("outline-color"),
   boxShadow: only("box-shadow"),
   background: only("background-color"),
   color: only("color"),
@@ -101,7 +103,10 @@ const LONGHANDS = {
   lineHeight: only("line-height"),
 }
 
-// Styles no contract property names; a hardcoded one is still worth seeing.
+// Styles a contract may leave unnamed; a hardcoded one is still worth seeing.
+// An outline's color is reported under the name it had before a contract
+// could bind one (issue #294), and its width, which draws nothing without a
+// style, is not reported.
 const UNDECLARABLE = {
   width: ["width"],
   minWidth: ["min-width"],
@@ -111,10 +116,19 @@ const UNDECLARABLE = {
   outlineColor: ["outline-color"],
 }
 
+// The defs checked only where a contract names them: never reported as
+// undeclared, since a contract that names none reads as it did (issue #294).
+const DECLARED_ONLY = new Set(
+  PROPERTY_DEFS.filter(({ declaredOnly }) => declaredOnly).map(
+    ({ key }) => key,
+  ),
+)
+
 // The properties an undeclared value is reported under, one spelling each.
 const REPORTED = [
   ...PROPERTY_DEFS.filter(
-    ({ key }) => !["border.width", "font"].includes(key),
+    ({ key }) =>
+      !DECLARED_ONLY.has(key) && !["border.width", "font"].includes(key),
   ).map(({ key, finestSlots }) => [key, finestSlots.flatMap(LONGHANDS[key])]),
   ...Object.entries(UNDECLARABLE),
 ]
@@ -262,19 +276,35 @@ const inState = state => {
 
 const UNASKED = "an earlier version read the page — run `design-delta observe`"
 
+// Why a line's longhands are missing: the page drew none of it. A drawn
+// outline whose width is missing was read before its width was (issue #294).
+const undrawn = (key, seen) => {
+  if (key.startsWith("border")) return "no border is drawn"
+  if (key.startsWith("outline") && !seen.has("outline-color"))
+    return "no outline is drawn"
+}
+
 /**
  * Judge one declared slot against the longhands that carry it. Every one has
  * to follow the token, except under `font`: a token there may hold only some
  * of its parts.
  *
+ * @param {string} key the contract property
+ * @param {string} cssVar the token's custom property
+ * @param {Map<string, object>} seen every style the element showed
+ * @param {string[]} longhands the ones that carry this slot
+ * @param {string[]} variables the page's custom properties
  * @returns {Array<{outcome: "bound"|"raw"|"mismatch"|"unchecked", detail?: string}>}
  */
-function judgeSlot(key, cssVar, observed, variables) {
+function judgeSlot(key, cssVar, seen, longhands, variables) {
+  const observed = longhands
+    .map(longhand => carrier(seen, longhand))
+    .filter(Boolean)
   if (observed.length === 0)
     return [
       {
         outcome: "unchecked",
-        detail: key.startsWith("border") ? "no border is drawn" : UNASKED,
+        detail: undrawn(key, seen) ?? UNASKED,
       },
     ]
   const others = observed.filter(style => !style.follows.includes(cssVar))
@@ -329,18 +359,16 @@ function judgeDeclared(
   const ending = inState(state)
   let judged = 0
   const judge = (key, slot, cssVar, longhands) => {
-    const from = seen =>
-      longhands.map(longhand => carrier(seen, longhand)).filter(Boolean)
-    const wide = judgeSlot(key, cssVar, from(styles), variables)
+    const wide = judgeSlot(key, cssVar, styles, longhands, variables)
     if (!narrow || wide.every(isBound)) return wide
     const at = [name, key, slot].join("\n")
     const said = JSON.stringify(wide)
     // In dark mode, only what the light page showed as well is the breakpoint's.
     const isWidened = state
       ? widened.get(at)?.said === said
-      : judgeSlot(key, cssVar, from(narrow), variables).every(isBound)
+      : judgeSlot(key, cssVar, narrow, longhands, variables).every(isBound)
     if (!isWidened) return wide
-    if (!state) widened.set(at, { said, name, longhands })
+    if (!state) widened.set(at, { said, name, key, longhands })
     return [{ outcome: "bound" }]
   }
 
@@ -405,9 +433,13 @@ function judgeDeclared(
 // Report each hardcoded value among an element's styles that no declared style
 // covers. `why` ends the sentence, and `scope` tells the same value in light
 // and in dark, which is one thing to fix, from another one.
-function reportFixed({ emit, news, id, state }, element, { scope, why }) {
+function reportFixed(
+  { emit, news, id, state },
+  element,
+  { scope, why, properties = REPORTED },
+) {
   const { name, styles, declared } = element
-  for (const [property, longhands] of REPORTED) {
+  for (const [property, longhands] of properties) {
     const fixed = longhands
       .filter(longhand => !declared.has(longhand))
       .map(longhand => styles.get(longhand))
@@ -537,7 +569,7 @@ function judgePage(context, contract, props, observation) {
   // A value typed into a media query is still typed in. It is judged as the
   // declared slot was, through the style that carries it, and wherever its
   // value comes from: the contract declares it.
-  for (const { name, longhands } of widened.values()) {
+  for (const { name, key, longhands } of widened.values()) {
     const styles = byProperty(
       elements.find(element => element.name === name).styles,
     )
@@ -553,6 +585,9 @@ function judgePage(context, contract, props, observation) {
       {
         scope: "",
         why: " on a wide page, though a narrow one follows the declared token",
+        // A def `REPORTED` leaves out is reported under its own name here:
+        // the contract declares it (issue #294).
+        ...(DECLARED_ONLY.has(key) ? { properties: [[key, longhands]] } : {}),
       },
     )
   }

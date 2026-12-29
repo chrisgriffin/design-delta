@@ -1859,6 +1859,85 @@ describe("runTokensCheck — durations (#447)", () => {
 })
 
 // ---------------------------------------------------------------------------
+// Issue #314 — a number whose fifth decimal is 5 rounds to different strings
+// on each side: the code's `0.68125` against a design tool's float32
+// `0.6812499761581421`, or the `0.6812` a provider stores once rounded.
+// ---------------------------------------------------------------------------
+
+describe("runTokensCheck — float32 precision is not a mismatch (#314)", () => {
+  const designSide = findings => findings.filter(f => f.side === "design")
+  const check = (cssValue, value, $type, units) =>
+    designSide(
+      runTokensCheck(
+        tokenCensus([{ id: "acme.motion.x", cssValue, $type }]),
+        varCensus([]),
+        units
+          ? config({ design: { provider: "x", options: { units } } })
+          : config(),
+        designTokenCensus([{ name: "motion/x", value }]),
+      ),
+    ).map(f => f.ruleId)
+
+  it.each([
+    ["a length", "0.68125px", "0.6812499761581421", "dimension"],
+    [
+      "a length, as a provider stores it rounded",
+      "0.68125px",
+      "0.6812",
+      "dimension",
+    ],
+    ["a duration", "0.68125ms", "0.6812499761581421ms", "duration"],
+    [
+      "each cubic-bezier point",
+      "cubic-bezier(0.68125, 0.00125, 0.31875, 1)",
+      "cubic-bezier(0.6812499761581421, 0.0012499999720603228, 0.3187499940395355, 1)",
+      "cubicBezier",
+    ],
+  ])("float32: %s matches", (_, cssValue, value, $type) => {
+    expect(check(cssValue, value, $type)).toEqual([])
+  })
+
+  it.each([
+    ["rem", "0.06875rem", "0.0688", "dimension"],
+    ["s", "123.45ms", "0.1235", "duration"],
+  ])(
+    "float32: a variable declared `%s` matches, its rounding scaled with it",
+    (unit, cssValue, value, $type) => {
+      expect(check(cssValue, value, $type, { motion: unit })).toEqual([])
+    },
+  )
+
+  it("float32: a number above 1024 matches within its own float32 step", () => {
+    expect(check("1234.56px", "1234.5601", "dimension")).toEqual([])
+  })
+
+  it.each([
+    ["a length", "0.6812px", "0.6814", "dimension"],
+    ["a duration", "0.6812ms", "0.6814ms", "duration"],
+    [
+      "one cubic-bezier point",
+      "cubic-bezier(0.6812, 0, 0.2, 1)",
+      "cubic-bezier(0.6814, 0, 0.2, 1)",
+      "cubicBezier",
+    ],
+  ])(
+    "float32 tolerance: %s beyond it is still a mismatch",
+    (_, cssValue, value, $type) => {
+      expect(check(cssValue, value, $type)).toEqual([
+        "tokens/design-token-mismatch",
+      ])
+    },
+  )
+
+  it("float32 tolerance leaves colors at one step per channel", () => {
+    expect(check("#000000", "#010101", "color")).toEqual([])
+    expect(check("#000000", "#020202", "color")).toEqual([
+      "tokens/design-token-mismatch",
+    ])
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Issue #404 — per-mode comparison. The code side declares one token per mode
 // (`acme/light.*`, `acme/dark.*`); a design variable carries one value per
 // mode in `values`. Measured against a consumer project before these were

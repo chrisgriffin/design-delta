@@ -19,7 +19,7 @@
  */
 
 import { mkdirSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 
 import { resolvePaths, resolveRunConfig } from "../../core/config.mjs"
 import { packageVersion } from "../../core/version.mjs"
@@ -129,9 +129,10 @@ export async function runObserve(cmdArgv, ctx) {
   })
 
   const path = join(resolvePaths(config).snapshotDir, RENDERED_FILE)
-  mkdirSync(dirname(join(root, path)), { recursive: true })
+  const file = resolve(root, path)
+  mkdirSync(dirname(file), { recursive: true })
   writeFileSync(
-    join(root, path),
+    file,
     `${JSON.stringify({ schemaVersion: 1, engineVersion: packageVersion(), dark: darkTheme(config), stylesheets, imported, interactions: INTERACTIONS, components }, null, 2)}\n`,
   )
 

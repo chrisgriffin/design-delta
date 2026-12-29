@@ -937,6 +937,28 @@ describe("design-delta scaffold — styles (issue #236)", () => {
     )
   })
 
+  it("drafts no base for an element styled only in a variant (#305)", async () => {
+    await withSyntheticProject(
+      customComponents([
+        {
+          name: "icon-button",
+          dir: "icon-button",
+          tsx: STYLED_ICON_BUTTON_TSX,
+          styles: `.acmeIconButton { &.lg { .span { color: red; } } }
+`,
+          contract: undefined,
+        },
+      ]),
+      async project => {
+        await scaffoldJson(project, "IconButton")
+        expect(readDraft(project, "icon-button").styles).toEqual({
+          span: { variants: [{ when: { size: "lg" }, color: "raw(red)" }] },
+        })
+        expectValidContracts(project)
+      },
+    )
+  })
+
   it("omits styles, never writes `{}`, when a style file exists but no element drafts anything", async () => {
     await withSyntheticProject(
       customComponents([
