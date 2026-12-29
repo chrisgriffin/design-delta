@@ -70,9 +70,9 @@ left structural debt that a feature-at-a-time approach can no longer pay down:
 - Evaluate [component-contracts](https://github.com/nvillapiano/component-contracts)
   as a replacement for the `*.component.yml` spec format.
 
-### North Star and scope test (amended 2026-08-30)
+### Scope rule and its test (amended 2026-08-30)
 
-**North Star: find drift.** design-delta exists to report where Figma, code,
+**Scope rule: find drift.** design-delta exists to report where Figma, code,
 and the contract disagree — and, secondarily, to lint the structure,
 nomenclature, and best practices the contract and token schema define, since
 a lint violation is drift against the contract before it becomes drift
@@ -105,10 +105,10 @@ schema states is a general linter's job, not this engine's.
 
 ### Roadmap note
 
-The engine's earlier North Star was to stay a boring, deterministic engine
+The engine's earlier scope rule was to stay a boring, deterministic engine
 without growing its surface. This ADR redirects it: the rewrite grows the
 surface deliberately (init wizard, progress UX, spec-first model), and
-accepting this ADR amends the North Star. What does **not**
+accepting this ADR amends the scope rule. What does **not**
 change: deterministic, read-only audit path; zero-to-few runtime deps; nothing
 consumer-specific hardcoded in the engine.
 
@@ -694,7 +694,7 @@ MVP is done:
 3. Add the import-graph layering test (D4) and wire the new dirs into CI.
 4. Port the synthetic-project fixture harness to a test entry (it will grow
    per phase).
-5. Amend the North Star per this ADR (same PR series).
+5. Amend the scope rule per this ADR (same PR series).
 
 **Exit:** `design-delta2 --help` works; layering test green; ADR merged.
 
