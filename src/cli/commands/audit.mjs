@@ -847,23 +847,36 @@ export async function runAudit(cmdArgv, ctx) {
     // has to match it (issue #453). Found the way `runComponentsCheck` does.
     const componentFor = componentLookup(census.components)
     const bindingEntries = []
+    const bound = []
     for (const { id, contract } of contractsResult.contracts) {
       const bindingFile = designProvider.bindingPath(contract, config)
       if (!bindingFile) continue
+      const component = componentFor(contract)
+      bound.push({
+        id,
+        bindingFile,
+        contract,
+        apiView: contractApiView(contract),
+        namedExport: component?.namedExport === true,
+        exportName: component?.exportName,
+      })
+    }
+    for (const { id, bindingFile, contract, apiView, ...exported } of bound) {
       const committedPath = join(root, bindingFile)
       const committed = existsSync(committedPath)
         ? readFileSync(committedPath, "utf8")
         : null
-      const component = componentFor(contract)
+      // Every other contract this file binds is rendered into it too, so
+      // their findings agree on what the file holds (issue #315).
+      const shared = bound.filter(
+        other => other.bindingFile === bindingFile && other.id !== id,
+      )
       const status = designProvider.bindingStatus(
         contract,
         config,
-        contractApiView(contract),
+        apiView,
         committed,
-        {
-          namedExport: component?.namedExport === true,
-          exportName: component?.exportName,
-        },
+        { ...exported, shared },
       )
       if (status.applicable && status.status !== "match")
         bindingEntries.push({

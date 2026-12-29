@@ -4,7 +4,7 @@
  * exports, and the parts of a namespace. Story files hold none.
  */
 
-import { existsSync, readdirSync } from "node:fs"
+import { existsSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import {
@@ -557,6 +557,43 @@ describe("the commands", () => {
     expect((await run("scaffold", "--uncontracted")).stdout).toBe(
       "no uncontracted components found\n",
     )
+  })
+
+  it("clears every finding of a shared binding file once one finding's expected is written (#315)", async () => {
+    const contract = (title, nodeId) => ({
+      schemaVersion: 1,
+      id: title.toLowerCase(),
+      title,
+      sources: {
+        code: { path: "ui/card.tsx" },
+        design: { fileKey: "TestFileKey000000000001", nodeId },
+      },
+      codegen: { exampleContent: title },
+      anatomy: { root: { type: "container", element: "section" } },
+      props: {},
+    })
+    project({
+      "ui/card.tsx": PARTS,
+      "contracts/card.contract.json": contract("Card", "1:2"),
+      "contracts/card-header.contract.json": contract("CardHeader", "3:4"),
+    })
+    writeJsonUnder(root, "design-delta.json", {
+      paths: { componentsDir: "ui", contractsDir: "contracts" },
+      conventions: { codeConnectSuffix: ".figma.tsx" },
+      design: { provider: "figma" },
+    })
+    const bindings = async () =>
+      (await audit()).findings.filter(f =>
+        f.ruleId.startsWith("components/binding-file-"),
+      )
+    const before = await bindings()
+    expect(before.map(f => [f.ruleId, f.entity])).toEqual([
+      ["components/binding-file-missing", "card"],
+      ["components/binding-file-missing", "cardheader"],
+    ])
+    expect(before[0].data.expected).toBe(before[1].data.expected)
+    writeFileSync(join(root, "ui/card.figma.tsx"), before[0].data.expected)
+    expect(await bindings()).toEqual([])
   })
 
   it("says a contract's component is missing beside one nobody could read", async () => {
