@@ -16,6 +16,6 @@ ADR-001 names its scope rule with a term that reads as a product vision. The sec
 
 ## Success criteria
 
-- [ ] `docs/adr/ADR-001-modular-rewrite.md` says "scope rule" in the five places it said "North Star", and each sentence still says the same thing.
-- [ ] No link in the repo points at the old heading's anchor.
-- [ ] **Runnable:** `! git grep -niE 'north[ -]?star' -- . ':!CHANGELOG.md'` exits 0. It exits 1 on `develop` today.
+- [x] `docs/adr/ADR-001-modular-rewrite.md` says "scope rule" in the five places it said "North Star", and each sentence still says the same thing.
+- [x] No link in the repo points at the old heading's anchor.
+- [x] **Runnable:** `! git grep -niE 'north[ -]?star' -- . ':!CHANGELOG.md'` exits 0. It exits 1 on `develop` today.
