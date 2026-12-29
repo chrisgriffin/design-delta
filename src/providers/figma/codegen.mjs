@@ -647,12 +647,25 @@ ${renderConnect(model)}
 const importedName = model =>
   `${model.exportName ? `${model.exportName} as ` : ""}${model.componentName}`
 
-function renderConnect(model, body) {
+// `target` is how the committed file names the component (`Dialog.Root`),
+// and `variant` its committed per-variant key, both kept on a re-render.
+function renderConnect(
+  model,
+  { body, target = model.componentName, variant } = {},
+) {
   const propsBlock = renderPropsBlock(model.props)
   const exampleBlock =
-    body === undefined ? renderExample(model) : `  example: ${body},`
-  const inner = propsBlock ? `${propsBlock}\n${exampleBlock}` : exampleBlock
-  return `figma.connect(${model.componentName}, ${JSON.stringify(model.designTarget)}, {
+    body === undefined
+      ? renderExample({ ...model, componentName: target })
+      : `  example: ${body},`
+  const inner = [
+    variant === undefined ? null : `  variant: ${variant},`,
+    propsBlock,
+    exampleBlock,
+  ]
+    .filter(Boolean)
+    .join("\n")
+  return `figma.connect(${target}, ${JSON.stringify(model.designTarget)}, {
 ${inner}
 })`
 }
@@ -662,11 +675,13 @@ ${inner}
  * that exports several components has one, so what any of their findings says
  * the file should hold is every one of their connect calls, rendered once and
  * in contract-id order, whichever contract asks. One model renders exactly as
- * `renderCodeConnect` does. `kept` is what of the committed file no render
- * owns (`committedParts`), carried into it so writing it loses nothing.
+ * `renderCodeConnect` does. `kept` is the committed file (`committedParts`):
+ * each contract's committed calls, every one of them, stay as written where
+ * they already match its render and are re-rendered where not, and what no
+ * render owns is carried in, so writing it loses nothing.
  *
  * @param {object[]} models from `buildCodeConnectModel`, every one `ok`
- * @param {{bodies: Map<string, string>, imports: string[], calls: string[]}} [kept]
+ * @param {ReturnType<typeof committedParts>} [kept]
  * @returns {string}
  */
 function renderSharedCodeConnect(models, kept) {
@@ -683,24 +698,30 @@ function renderSharedCodeConnect(models, kept) {
     }),
     " */",
   ].join("\n")
-  const imports = [...renderSharedImports(ordered), ...(kept?.imports ?? [])]
-  const calls = [
-    ...ordered.map(m =>
-      renderConnect(
-        m,
-        m.example.kind === "authored"
-          ? kept?.bodies.get(m.componentName)
-          : undefined,
-      ),
-    ),
-    ...(kept?.calls ?? []),
-  ]
+  // A component's committed calls go to its contracts in order; the last of
+  // them takes every call left, one connected once per variant.
+  const queues = new Map(
+    [...(kept?.owned ?? [])].map(([name, entries]) => [name, [...entries]]),
+  )
+  const last = new Map(ordered.map(m => [m.componentName, m]))
+  const imported = []
+  const calls = ordered.flatMap(m => {
+    const queue = queues.get(m.componentName) ?? []
+    const entries =
+      last.get(m.componentName) === m ? queue.splice(0) : queue.splice(0, 1)
+    if (!entries.length || entries.some(e => e.target === m.componentName))
+      imported.push(m)
+    return entries.length
+      ? entries.map(entry => kept.callFor(m, entry))
+      : [renderConnect(m)]
+  })
+  const imports = [...renderSharedImports(imported), ...(kept?.imports ?? [])]
   return `${header}
 import figma from "@figma/code-connect"
 
 ${imports.join("\n")}
 
-${calls.join("\n\n")}
+${[...calls, ...(kept?.calls ?? [])].join("\n\n")}
 `
 }
 
@@ -730,40 +751,88 @@ function renderSharedImports(models) {
 }
 
 /**
- * What a committed shared binding file holds that no contract renders
- * (issue #315): each authored contract's example body, every import but the
- * ones the render writes, and every connect call for a component no contract
- * here titles (a contract that failed to load, a component with none). Each
- * is kept as written, so the shared `expected` loses nothing on the page.
+ * A committed shared binding file, read for its render (issue #315): every
+ * connect call a contract here owns, by its title, whether the call names it
+ * (`Card`) or a namespace import's member (`Dialog.Root`); every import but
+ * the ones the render writes; and every call no contract owns (one that
+ * failed to load, a component with none), kept as written. `callFor` is the
+ * text one owned call becomes: as written when it already compares equal to
+ * the contract's render, which keeps what the compare ignores (a hand-supplied
+ * string attribute, a toggle's branch value), else that render.
  */
 function committedParts(ts, committed, models) {
   const file = parseBinding(ts, committed)
-  const owned = new Set(models.map(m => m.componentName))
-  const bodies = new Map()
+  const names = new Set(models.map(m => m.componentName))
+  const namespaces = new Map()
+  const importText = []
   const imports = []
+  const owned = new Map()
   const calls = []
   for (const statement of file.statements) {
-    if (ts.isImportDeclaration(statement)) {
-      const text = keptImport(ts, file, statement, owned)
-      if (text) imports.push(text)
-      continue
-    }
+    if (!ts.isImportDeclaration(statement)) continue
+    importText.push(statement.getText(file))
+    const bindings = statement.importClause?.namedBindings
+    if (bindings && ts.isNamespaceImport(bindings))
+      namespaces.set(bindings.name.text, statement.moduleSpecifier.text)
+    const text = keptImport(ts, file, statement, names)
+    if (text) imports.push(text)
+  }
+  const ownerOf = target => {
+    if (target && ts.isIdentifier(target))
+      return names.has(target.text) ? target.text : undefined
+    if (
+      !target ||
+      !ts.isPropertyAccessExpression(target) ||
+      !ts.isIdentifier(target.expression)
+    )
+      return undefined
+    const from = namespaces.get(target.expression.text)
+    return models.find(
+      m =>
+        from !== undefined &&
+        stripKnownExtension(from) === m.importPath &&
+        (m.exportName ?? m.componentName) === target.name.text,
+    )?.componentName
+  }
+  for (const statement of file.statements) {
     const call = statement.expression
     if (!call || !isFigmaCall(ts, call, "connect")) continue
-    const target = call.arguments[0]?.getText(file)
-    if (!owned.has(target)) calls.push(statement.getText(file))
-    else if (!bodies.has(target)) {
-      const options = [...call.arguments]
-        .reverse()
-        .find(ts.isObjectLiteralExpression)
-      const example = options?.properties.find(
-        p => ts.isPropertyAssignment(p) && keyText(ts, p.name) === "example",
-      )
-      // The first call is the one compared; one with no example keeps none.
-      bodies.set(target, example?.initializer.getText(file))
+    const owner = ownerOf(call.arguments[0])
+    if (owner === undefined) {
+      calls.push(statement.getText(file))
+      continue
     }
+    const options = [...call.arguments]
+      .reverse()
+      .find(ts.isObjectLiteralExpression)
+    const field = name =>
+      options?.properties
+        .find(p => ts.isPropertyAssignment(p) && keyText(ts, p.name) === name)
+        ?.initializer.getText(file)
+    const entries = owned.get(owner) ?? []
+    entries.push({
+      text: statement.getText(file),
+      target: call.arguments[0].getText(file),
+      variant: field("variant"),
+      body: field("example"),
+    })
+    owned.set(owner, entries)
   }
-  return { bodies, imports, calls }
+  const callFor = (model, entry) => {
+    const authored = model.example.kind === "authored"
+    const rendered = renderConnect(model, {
+      body: authored ? entry.body : undefined,
+      target: entry.target,
+      variant: entry.variant,
+    })
+    const reduce = text =>
+      comparableBindingSource(`${importText.join("\n")}\n${text}\n`, ts, {
+        maskExample: authored,
+        component: entry.target,
+      })
+    return reduce(rendered) === reduce(entry.text) ? entry.text : rendered
+  }
+  return { imports, owned, calls, callFor }
 }
 
 // An import as written, less the component names the render imports itself;

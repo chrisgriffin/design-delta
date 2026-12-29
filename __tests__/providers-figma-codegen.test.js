@@ -1936,7 +1936,7 @@ describe("bindingStatus — a shared binding file (#315)", () => {
     expect(status(card, all, text).expected).toBe(text)
   })
 
-  it("keeps every import form a shared binding file writes, and each component's first call (#315)", () => {
+  it("keeps every import form a shared binding file writes, and every call of each component (#315)", () => {
     const committed = [
       'import figma from "@figma/code-connect"',
       'import "./card.css"',
@@ -1971,10 +1971,121 @@ describe("bindingStatus — a shared binding file (#315)", () => {
     ])
       expect(text).toContain(kept)
     // The first call names CardHeader and carries no example: the scaffold.
-    expect(text).not.toContain("second")
+    // The second is kept too, re-rendered around its authored body.
+    expect(text).toContain("<CardHeader>second</CardHeader>")
+    expect(text.match(/figma\.connect\(CardHeader,/g)).toHaveLength(2)
     // Any other statement is drift, as in a file one contract uses.
     expect(text).not.toContain("extra")
     expect(text).toContain("AUTHORED — replace this scaffold by hand")
+  })
+
+  it("keeps a sibling's matching call as written, its hand-supplied attribute included (#315)", () => {
+    const labelled = part("CardHeader", "3:4")
+    const both = [card, labelled]
+    const written = status(card, both, null).expected.replace(
+      "<CardHeader size={size}>",
+      '<CardHeader size={size} label="Title">',
+    )
+    expect(written).toContain('label="Title"')
+    expect(status(labelled, both, written).status).toBe("match")
+    for (const c of both)
+      expect(status(c, both, written).expected).toContain('label="Title"')
+    // A stale call is still re-rendered, a matching sibling's kept beside it.
+    const stale = written.replace('"sm": "sm",', '"xs": "xs",')
+    expect(status(card, both, stale).status).toBe("stale")
+    expect(status(card, both, stale).expected).toBe(written)
+  })
+
+  it("keeps every per-variant call of a component in a shared binding file (#315)", () => {
+    const committed = [
+      'import figma from "@figma/code-connect"',
+      'import { Card, CardHeader } from "./card"',
+      'import * as Icons from "./icons"',
+      'import * as Parts from "./card"',
+      'figma.connect(Card, "https://example.invalid/1", {',
+      '  variant: { Type: "Primary" },',
+      "  example: () => <Card>primary</Card>,",
+      "})",
+      'figma.connect(Card, "https://example.invalid/2", {',
+      '  variant: { Type: "Secondary" },',
+      "  example: () => <Card>secondary</Card>,",
+      "})",
+      'figma.connect(Icons.Card, "https://example.invalid/3", {})',
+      'figma.connect(Parts.Other, "https://example.invalid/4", {})',
+      "",
+    ].join("\n")
+    const both = [card, header]
+    const text = status(header, both, committed).expected
+    expect(text.match(/figma\.connect\(Card,/g)).toHaveLength(2)
+    expect(text).toContain('variant: { Type: "Primary" },')
+    expect(text).toContain('variant: { Type: "Secondary" },')
+    // Another module's member of the same name is not this Card.
+    expect(text).toContain(
+      'figma.connect(Icons.Card, "https://example.invalid/3", {})',
+    )
+    expect(tsxSyntaxErrors(text)).toEqual([])
+    for (const c of both) expect(status(c, both, text).status).toBe("match")
+    expect(status(card, both, text).expected).toBe(text)
+  })
+
+  it("owns a namespace-form connect call, and neither duplicates nor re-imports it (#315)", () => {
+    const dialog = (title, exportName, nodeId) => ({
+      contract: baseContract({
+        id: title.toLowerCase(),
+        title,
+        sources: {
+          code: { path: "ui/dialog.tsx" },
+          design: { fileKey: "TestFileKey000000000001", nodeId },
+        },
+      }),
+      exportName,
+    })
+    const root = dialog("DialogRoot", "Root", "1:2")
+    const trigger = dialog("DialogTrigger", "Trigger", "3:4")
+    const of = ({ contract, exportName }, committed) =>
+      bindingStatus(contract, config, {}, committed, {
+        namedExport: true,
+        exportName,
+        shared: [root, trigger]
+          .filter(other => other.contract !== contract)
+          .map(other => ({ ...other, apiView: {}, namedExport: true })),
+      })
+    const url = node =>
+      `https://www.figma.com/design/TestFileKey000000000001?node-id=${node}`
+    const committed = [
+      'import figma from "@figma/code-connect"',
+      'import * as Dialog from "./dialog"',
+      `figma.connect(Dialog.Root, "${url("1-2")}", {`,
+      "  example: () => <Dialog.Root>root</Dialog.Root>,",
+      "})",
+      `figma.connect(Dialog.Trigger, "${url("9-9")}", {`,
+      "  example: () => <Dialog.Trigger>trigger</Dialog.Trigger>,",
+      "})",
+      'figma.connect("https://example.invalid/bare", {})',
+      "figma.connect()",
+      'figma.connect(Local.Root, "https://example.invalid/local", {})',
+      'figma.connect(Dialog.Close, "https://example.invalid/close", {})',
+      "",
+    ].join("\n")
+    const text = of(trigger, committed).expected
+    expect(text.match(/figma\.connect\(Dialog\.Root,/g)).toHaveLength(1)
+    expect(text.match(/figma\.connect\(Dialog\.Trigger,/g)).toHaveLength(1)
+    expect(text).not.toMatch(/figma\.connect\(Dialog(Root|Trigger),/)
+    expect(text).not.toContain("as DialogRoot")
+    expect(text).not.toContain("as DialogTrigger")
+    expect(text).toContain('import * as Dialog from "./dialog"')
+    expect(text).toContain(`"${url("3-4")}"`)
+    // A call no contract owns stays as written, whatever it names.
+    for (const call of [
+      "bare",
+      "figma.connect()",
+      "Local.Root",
+      "Dialog.Close",
+    ])
+      expect(text).toContain(call)
+    expect(tsxSyntaxErrors(text)).toEqual([])
+    expect(of(root, committed).expected).toBe(text)
+    for (const c of [root, trigger]) expect(of(c, text).status).toBe("match")
   })
 
   it("imports a component once in a shared binding file that two contracts title alike (#315)", () => {
