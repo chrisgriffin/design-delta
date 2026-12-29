@@ -5,7 +5,7 @@
  * both shapes.
  */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 
 import { runMain, withSyntheticProject } from "./helpers/cli-capture.mjs"
@@ -33,10 +33,12 @@ const UNPARSEABLE = "{ not json"
 // A directory outside every project root, for an absolute `snapshotDir`.
 const outside = useTempRoot("dd-snapshot-dir-")
 
-// Each shape: the `snapshotDir` the config names, and where it lands.
+// Each shape: the `snapshotDir` the config names, and where it lands. A
+// relative one resolves against the working directory, which names the temp
+// root by its real path even when the OS temp directory is a link (#321).
 const SHAPES = [
   ["absolute", () => outside.root, () => outside.root],
-  ["relative", () => "snap", root => join(root, "snap")],
+  ["relative", () => "snap", root => join(realpathSync(root), "snap")],
 ]
 
 // `fn(project, dir)` in a figma project whose `snapshotDir` is `given`;
@@ -48,83 +50,86 @@ const inShape = (given, at, fn, overrides = {}) =>
     ...overrides,
   })
 
-describe.each(SHAPES)("a %s paths.snapshotDir (#310)", (shape, given, at) => {
-  it("is where ingest writes the census", async () => {
-    await inShape(given, at, async (project, dir) => {
-      writeJsonUnder(project.root, "raw.json", RAW_ENVELOPE)
-      const { code, stdout } = await runMain(["ingest", "raw.json", "--json"])
-      expect(code).toBe(0)
-      const written = join(dir, "design-components.json")
-      expect(JSON.parse(readFileSync(written, "utf8")).components).toEqual([
-        expect.objectContaining({ name: "Eyebrow" }),
-      ])
-      expect(JSON.parse(stdout).snapshotPath).toBe(
-        shape === "absolute" ? written : "snap/design-components.json",
-      )
-      if (shape === "absolute")
-        expect(existsSync(join(project.root, outside.root.slice(1)))).toBe(
-          false,
+describe.each(SHAPES)(
+  "a %s paths.snapshotDir (#310, #321)",
+  (shape, given, at) => {
+    it("is where ingest writes the census", async () => {
+      await inShape(given, at, async (project, dir) => {
+        writeJsonUnder(project.root, "raw.json", RAW_ENVELOPE)
+        const { code, stdout } = await runMain(["ingest", "raw.json", "--json"])
+        expect(code).toBe(0)
+        const written = join(dir, "design-components.json")
+        expect(JSON.parse(readFileSync(written, "utf8")).components).toEqual([
+          expect.objectContaining({ name: "Eyebrow" }),
+        ])
+        expect(JSON.parse(stdout).snapshotPath).toBe(
+          shape === "absolute" ? written : "snap/design-components.json",
         )
+        if (shape === "absolute")
+          expect(existsSync(join(project.root, outside.root.slice(1)))).toBe(
+            false,
+          )
+      })
     })
-  })
 
-  it("is where gather plans the raw files", async () => {
-    await inShape(given, at, async (_project, dir) => {
-      const { code, stdout } = await runMain(["gather", "--tokens"])
-      expect(code).toBe(0)
-      const rawDir = shape === "absolute" ? join(dir, "raw") : "snap/raw"
-      expect(JSON.parse(stdout).targets.map(t => t.outputPath)).toEqual([
-        `${rawDir}/${SYNTHETIC_FILE_KEYS.components}-variables.json`,
-        `${rawDir}/${SYNTHETIC_FILE_KEYS.components}-text-styles.json`,
-      ])
+    it("is where gather plans the raw files", async () => {
+      await inShape(given, at, async (_project, dir) => {
+        const { code, stdout } = await runMain(["gather", "--tokens"])
+        expect(code).toBe(0)
+        const rawDir = shape === "absolute" ? join(dir, "raw") : "snap/raw"
+        expect(JSON.parse(stdout).targets.map(t => t.outputPath)).toEqual([
+          `${rawDir}/${SYNTHETIC_FILE_KEYS.components}-variables.json`,
+          `${rawDir}/${SYNTHETIC_FILE_KEYS.components}-text-styles.json`,
+        ])
+      })
     })
-  })
 
-  it("is where ingest reads the raw file gather planned", async () => {
-    await inShape(given, at, async () => {
-      const plan = JSON.parse((await runMain(["gather"])).stdout)
-      const [{ outputPath }] = plan.targets
-      writeJsonUnder("/", resolve(outputPath), RAW_ENVELOPE)
-      const { code, stderr } = await runMain(["ingest", outputPath])
-      expect(stderr).toBe("")
-      expect(code).toBe(0)
+    it("is where ingest reads the raw file gather planned", async () => {
+      await inShape(given, at, async () => {
+        const plan = JSON.parse((await runMain(["gather"])).stdout)
+        const [{ outputPath }] = plan.targets
+        writeJsonUnder("/", resolve(outputPath), RAW_ENVELOPE)
+        const { code, stderr } = await runMain(["ingest", outputPath])
+        expect(stderr).toBe("")
+        expect(code).toBe(0)
+      })
     })
-  })
 
-  it("is where audit reads the design census", async () => {
-    await inShape(given, at, async (_project, dir) => {
-      const file = join(dir, "design-tokens.json")
-      writeFileSync(file, UNPARSEABLE)
-      const { stdout } = await runMain(["audit", "--tokens", "--json"])
-      expect(stdout).toContain(`${file} could not be parsed`)
-    })
-  })
-
-  it("is where snapshot reads the design census", async () => {
-    await inShape(given, at, async (_project, dir) => {
-      const file = join(dir, "design-components.json")
-      writeFileSync(file, UNPARSEABLE)
-      const { stderr } = await runMain(["snapshot"])
-      expect(stderr).toContain(
-        `designHash not recorded — ${file} could not be parsed`,
-      )
-    })
-  })
-
-  it("is where lint reads the design census", async () => {
-    await inShape(
-      given,
-      at,
-      async (_project, dir) => {
+    it("is where audit reads the design census", async () => {
+      await inShape(given, at, async (_project, dir) => {
         const file = join(dir, "design-tokens.json")
         writeFileSync(file, UNPARSEABLE)
-        const { stdout } = await runMain(["lint", "--json"])
+        const { stdout } = await runMain(["audit", "--tokens", "--json"])
         expect(stdout).toContain(`${file} could not be parsed`)
-      },
-      { lint: { designNames: { variablePattern: "^[a-z]" } } },
-    )
-  })
-})
+      })
+    })
+
+    it("is where snapshot reads the design census", async () => {
+      await inShape(given, at, async (_project, dir) => {
+        const file = join(dir, "design-components.json")
+        writeFileSync(file, UNPARSEABLE)
+        const { stderr } = await runMain(["snapshot"])
+        expect(stderr).toContain(
+          `designHash not recorded — ${file} could not be parsed`,
+        )
+      })
+    })
+
+    it("is where lint reads the design census", async () => {
+      await inShape(
+        given,
+        at,
+        async (_project, dir) => {
+          const file = join(dir, "design-tokens.json")
+          writeFileSync(file, UNPARSEABLE)
+          const { stdout } = await runMain(["lint", "--json"])
+          expect(stdout).toContain(`${file} could not be parsed`)
+        },
+        { lint: { designNames: { variablePattern: "^[a-z]" } } },
+      )
+    })
+  },
+)
 
 // A browser that opens every page and finds the token the contract asks for.
 const DRIVER = `module.exports = { chromium: { launch: async () => ({
