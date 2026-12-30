@@ -372,10 +372,12 @@ function cannotRun(reason) {
 // (an npm workspace's root). With none, npx would download the newest one
 // from the registry and run it unseen (#317), so the hook starts nothing.
 function installed() {
-  for (let dir = process.cwd(); ; dir = dirname(dir)) {
-    if (existsSync(join(dir, "node_modules/design-delta/package.json"))) return true
+  let dir = process.cwd()
+  while (!existsSync(join(dir, "node_modules/design-delta/package.json"))) {
     if (dirname(dir) === dir) return false
+    dir = dirname(dir)
   }
+  return true
 }
 if (!installed()) {
   block(
