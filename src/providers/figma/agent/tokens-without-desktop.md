@@ -6,14 +6,20 @@ for one case only: the tokens plan names `figma_get_variables` and
 `use_figma`. Those two read through a plugin in the Figma desktop app;
 `use_figma` reads the same file without it. Both calls below only read.
 
-**Variables**, one file at a time, with the target's `fileKey`:
+**Variables**, one target at a time: the call for the target's `fileKey`, with
+`args` set to that target's `page` and `pageSize`:
 
 ```js
-const [from, to] = [0, 100]
+const args = { page: 1, pageSize: 100 }
 const { variables } = figma
 const collections = await variables.getLocalVariableCollectionsAsync()
 const all = await variables.getLocalVariablesAsync()
 const isAlias = value => value?.type === "VARIABLE_ALIAS"
+// Mode names pair as ingest pairs them: "Dark" is "dark".
+const fold = name =>
+  String(name)
+    .replace(/[-_\s]/g, "")
+    .toLowerCase()
 
 // What an alias comes to in the mode of this name, or in the target's default.
 async function resolve(value, mode) {
@@ -23,15 +29,17 @@ async function resolve(value, mode) {
     const home = await variables.getVariableCollectionByIdAsync(
       target.variableCollectionId,
     )
-    const same = home?.modes.find(m => m.name === mode)?.modeId
+    const same = home?.modes.find(m => fold(m.name) === fold(mode))?.modeId
     const [first] = Object.keys(target.valuesByMode)
     value = target.valuesByMode[same ?? home?.defaultModeId ?? first]
   }
   return isAlias(value) ? undefined : value
 }
 
+const from = (args.page - 1) * args.pageSize
+const totalPages = Math.max(1, Math.ceil(all.length / args.pageSize))
 const read = []
-for (const v of all.slice(from, to)) {
+for (const v of all.slice(from, from + args.pageSize)) {
   const { modes } = collections.find(c => c.id === v.variableCollectionId)
   const resolvedValuesByMode = {}
   for (const { modeId, name } of modes)
@@ -50,7 +58,12 @@ for (const v of all.slice(from, to)) {
   })
 }
 return {
-  total: all.length,
+  pagination: {
+    currentPage: args.page,
+    totalPages,
+    hasNextPage: args.page < totalPages,
+    totalItems: all.length,
+  },
   data: {
     variables: read,
     variableCollections: collections.map(c => ({
@@ -81,9 +94,12 @@ return {
 }
 ```
 
-- **A long answer is cut**, at about 20 KB. Read the variables in slices by
-  changing `from` and `to`, and join their `variables` lists in one file. The
-  joined list has to be `total` long.
+- **Each target is one page**, saved whole at its own `outputPath`, as the
+  answer came back: never join pages by hand. The answer says which page of
+  how many it is, so the skill's step 6 can name a page not gathered. With
+  page 1 saved, `gather --tokens` names a target for every other page.
+- **A long answer is cut**, at about 20 KB. A page the session cannot pass
+  through whole is not saved; skip that target and report it (step 5).
 - **`resolvedValuesByMode` is not optional.** Without it `ingest` drops a
   variable whose alias goes through a library file to another alias there.
 - **`key` is not optional.** `ingest` finds a library's variable by it. A color

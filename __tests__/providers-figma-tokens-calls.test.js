@@ -11,6 +11,7 @@ import { join } from "node:path"
 import { buildTokenGatherPlan } from "../src/providers/figma/agent/plan.mjs"
 import {
   censusTokensFromRaw,
+  combineVariablePages,
   indexTokens,
 } from "../src/providers/figma/normalize.mjs"
 
@@ -90,13 +91,13 @@ const byId = id =>
     v => v.id === id || id.startsWith(`VariableID:${v.key}/`),
   ) ?? null
 
-const figmaWith = (collections, variables) => ({
+const figmaWith = (collections, variables, homes = [theme, library]) => ({
   variables: {
     getLocalVariableCollectionsAsync: async () => collections,
     getLocalVariablesAsync: async () => variables,
     getVariableByIdAsync: async id => byId(id),
     getVariableCollectionByIdAsync: async id =>
-      [theme, library].find(c => c.id === id) ?? null,
+      homes.find(c => c.id === id) ?? null,
   },
   getLocalTextStylesAsync: async () => [
     {
@@ -110,6 +111,15 @@ const figmaWith = (collections, variables) => ({
     },
   ],
 })
+
+const ARGS = "const args = { page: 1, pageSize: 100 }"
+
+/** The variables call for a target with these args, as a session runs it. */
+const variablesFor = ({ page, pageSize }) =>
+  VARIABLES.replace(
+    ARGS,
+    `const args = { page: ${page}, pageSize: ${pageSize} }`,
+  )
 
 /** What a session gets back from one of the page's calls. */
 async function run(code, figma) {
@@ -145,7 +155,11 @@ describe("#329 Figma's tokens read with use_figma", () => {
     })
     const values = Object.fromEntries(tokens.map(t => [t.name, t.values]))
 
-    expect(payload.total).toBe(LOCAL.length)
+    expect(payload.pagination).toMatchObject({
+      currentPage: 1,
+      totalPages: 1,
+      totalItems: LOCAL.length,
+    })
     expect(values["size/md"]).toEqual({ light: 16, dark: 20 })
     expect(values["bg/scrim"]).toEqual({
       light: "#000000E6",
@@ -158,6 +172,67 @@ describe("#329 Figma's tokens read with use_figma", () => {
     const gone = data.variables.find(v => v.name === "size/gone")
 
     expect(gone.resolvedValuesByMode.light?.value).toBeUndefined()
+  })
+
+  it("answers the target's page, so ingest names a page not gathered", async () => {
+    const many = Array.from({ length: 260 }, (_, i) =>
+      variable(`2:${i}`, `space/${i}`, "FLOAT", theme, { "1:0": i, "1:1": i }),
+    )
+    const plan = buildTokenGatherPlan(["abc"], "raw", {
+      readRaw: () => ({
+        payload: { pagination: { currentPage: 1, totalPages: 3 } },
+      }),
+    })
+    const pages = plan.targets.filter(t => t.tool === "figma_get_variables")
+    const envelopes = []
+    for (const target of pages)
+      envelopes.push({
+        rawPath: target.outputPath,
+        envelope: {
+          provider: "figma",
+          fileKey: "abc",
+          tool: target.tool,
+          payload: await run(
+            variablesFor(target.args),
+            figmaWith([theme], many),
+          ),
+        },
+      })
+
+    expect(VARIABLES).toContain(ARGS)
+    expect(pages.map(t => t.args.page)).toEqual([1, 2, 3])
+    expect(
+      envelopes.map(e => e.envelope.payload.pagination.totalPages),
+    ).toEqual([3, 3, 3])
+
+    const whole = combineVariablePages(envelopes)
+    expect(whole.skipped).toEqual([])
+    const names = whole.list[0].envelope.payload.data.variables.map(v => v.name)
+    expect(new Set(names).size).toBe(260)
+
+    const short = combineVariablePages([envelopes[0], envelopes[2]])
+    expect(short.skipped).toHaveLength(1)
+    expect(short.skipped[0].reason).toContain("page(s) 2 of 3")
+  })
+
+  it("pairs an alias's modes by folded name, as ingest does", async () => {
+    const Library = {
+      ...library,
+      modes: [
+        { modeId: "9:0", name: "Light" },
+        { modeId: "9:1", name: "Dark" },
+      ],
+    }
+    const { data } = await run(
+      VARIABLES,
+      figmaWith([theme], LOCAL, [theme, Library]),
+    )
+    const md = data.variables.find(v => v.name === "size/md")
+
+    expect(md.resolvedValuesByMode).toEqual({
+      light: { value: 16 },
+      dark: { value: 20 },
+    })
   })
 
   it("returns text styles ingest reads", async () => {
