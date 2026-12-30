@@ -19,6 +19,6 @@ The repo keeps its own `.prettierrc`, a copy of the shared settings that lacks `
 
 ## Success criteria
 
-- [ ] Prettier reads its settings from `@chrisgriffinio/config/prettier`, named in `package.json`, and `.prettierrc` is gone.
-- [ ] The reformat changes no word: only line breaks, table padding and blockquote markers move, and `action.yml` parses to the same YAML as before.
-- [ ] **Runnable:** `grep -q '"prettier": "@chrisgriffinio/config/prettier"' package.json && test ! -e .prettierrc && npx prettier --check .` exits 0. It exits 1 on `develop` today.
+- [x] Prettier reads its settings from `@chrisgriffinio/config/prettier`, named in `package.json`, and `.prettierrc` is gone.
+- [x] The reformat changes no word: only line breaks, table padding and blockquote markers move, and `action.yml` parses to the same YAML as before.
+- [x] **Runnable:** `grep -q '"prettier": "@chrisgriffinio/config/prettier"' package.json && test ! -e .prettierrc && npx prettier --check .` exits 0. It exits 1 on `develop` today.

@@ -1,13 +1,8 @@
 # Figma's tokens without the desktop app
 
-The refresh skill (`skills/design-delta-refresh/SKILL.md`, step 4) sends you here
-for one case only: the tokens plan names `figma_get_variables` and
-`figma_get_text_styles`, the session has neither, and it does have Figma's own
-`use_figma`. Those two read through a plugin in the Figma desktop app;
-`use_figma` reads the same file without it. Both calls below only read.
+The refresh skill (`skills/design-delta-refresh/SKILL.md`, step 4) sends you here for one case only: the tokens plan names `figma_get_variables` and `figma_get_text_styles`, the session has neither, and it does have Figma's own `use_figma`. Those two read through a plugin in the Figma desktop app; `use_figma` reads the same file without it. Both calls below only read.
 
-**Variables**, one target at a time: the call for the target's `fileKey`, with
-`args` set to that target's `page` and `pageSize`:
+**Variables**, one target at a time: the call for the target's `fileKey`, with `args` set to that target's `page` and `pageSize`:
 
 ```js
 const args = { page: 1, pageSize: 100 }
@@ -94,18 +89,8 @@ return {
 }
 ```
 
-- **Each target is one page**, saved whole at its own `outputPath`, as the
-  answer came back: never join pages by hand. The answer says which page of
-  how many it is, so the skill's step 6 can name a page not gathered. With
-  page 1 saved, `gather --tokens` names a target for every other page.
-- **A long answer is cut**, at about 20 KB. A page the session cannot pass
-  through whole is not saved; skip that target and report it (step 5).
-- **`resolvedValuesByMode` is not optional.** Without it `ingest` drops a
-  variable whose alias goes through a library file to another alias there.
-- **`key` is not optional.** `ingest` finds a library's variable by it. A color
-  with its own opacity comes back as `{ color, opacity }`; leave it so,
-  `ingest` works the pair out. If it says one half points at a variable no
-  gathered file carries, add that library's file to `design.files`.
-- **The envelope** is the skill's step 5's, at the target's `outputPath`: `tool` is the name
-  the plan gives, because that is how `ingest` knows the shape, and
-  `"providerVersion": "use_figma"` records how it was read. Then step 6.
+- **Each target is one page**, saved whole at its own `outputPath`, as the answer came back: never join pages by hand. The answer says which page of how many it is, so the skill's step 6 can name a page not gathered. With page 1 saved, `gather --tokens` names a target for every other page.
+- **A long answer is cut**, at about 20 KB. A page the session cannot pass through whole is not saved; skip that target and report it (step 5).
+- **`resolvedValuesByMode` is not optional.** Without it `ingest` drops a variable whose alias goes through a library file to another alias there.
+- **`key` is not optional.** `ingest` finds a library's variable by it. A color with its own opacity comes back as `{ color, opacity }`; leave it so, `ingest` works the pair out. If it says one half points at a variable no gathered file carries, add that library's file to `design.files`.
+- **The envelope** is the skill's step 5's, at the target's `outputPath`: `tool` is the name the plan gives, because that is how `ingest` knows the shape, and `"providerVersion": "use_figma"` records how it was read. Then step 6.

@@ -1,8 +1,6 @@
 name: "design-delta"
 description: >-
-  Runs `design-delta verify` as a CI gate, with an optional SARIF upload so
-  findings annotate the PR diff via GitHub code scanning, a job summary, and
-  the finding counts and health score as outputs.
+  Runs `design-delta verify` as a CI gate, with an optional SARIF upload so findings annotate the PR diff via GitHub code scanning, a job summary, and the finding counts and health score as outputs.
 author: chrisgriffin
 branding:
   icon: eye
@@ -11,29 +9,22 @@ branding:
 inputs:
   working-directory:
     description: >-
-      The directory every command runs in, relative to the workspace: set it
-      to the package a monorepo audits. `config-path`, `sarif-path` and
-      `dock-dir` are relative to it.
+      The directory every command runs in, relative to the workspace: set it to the package a monorepo audits. `config-path`, `sarif-path` and `dock-dir` are relative to it.
     required: false
     default: "."
   config-path:
     description: >-
-      Path to the project's design-delta config, passed as `verify`'s
-      `--config`. Leave unset to use the CLI's own default
-      (`design-delta.json`).
+      Path to the project's design-delta config, passed as `verify`'s `--config`. Leave unset to use the CLI's own default (`design-delta.json`).
     required: false
     default: ""
   fail-on:
     description: >-
-      Severity threshold passed to `verify --fail-on`
-      (`error` | `warn` | `review` | `none`).
+      Severity threshold passed to `verify --fail-on` (`error` | `warn` | `review` | `none`).
     required: false
     default: "error"
   sarif:
     description: >-
-      When `"true"`, also runs `design-delta report --format sarif` and
-      uploads the result via `github/codeql-action/upload-sarif`, before the
-      `verify` gate runs — so the annotations land even on a failing run.
+      When `"true"`, also runs `design-delta report --format sarif` and uploads the result via `github/codeql-action/upload-sarif`, before the `verify` gate runs — so the annotations land even on a failing run.
     required: false
     default: "false"
   sarif-path:
@@ -42,18 +33,12 @@ inputs:
     default: "drift-report.sarif"
   check-skills:
     description: >-
-      When `"true"`, also runs `design-delta dock --check` before `verify`,
-      failing the run when a Claude Code skill stub `dock`/`init` generated,
-      or the design-delta section `dock` writes into `AGENTS.md`, is missing
-      or out of date with the installed design-delta. `verify`
-      still runs when it fails, so one run shows both verdicts.
+      When `"true"`, also runs `design-delta dock --check` before `verify`, failing the run when a Claude Code skill stub `dock`/`init` generated, or the design-delta section `dock` writes into `AGENTS.md`, is missing or out of date with the installed design-delta. `verify` still runs when it fails, so one run shows both verdicts.
     required: false
     default: "false"
   dock-dir:
     description: >-
-      The directory `check-skills` checks, passed as `dock --check`'s
-      `--dir`: set it to the `--dir` the project ran `dock` with. Leave unset
-      to use the CLI's own default (`.claude`).
+      The directory `check-skills` checks, passed as `dock --check`'s `--dir`: set it to the `--dir` the project ran `dock` with. Leave unset to use the CLI's own default (`.claude`).
     required: false
     default: ""
 
@@ -75,8 +60,7 @@ outputs:
     value: ${{ steps.verify.outputs.finding-count }}
   health-score:
     description: >-
-      The health score, 0-100, as `verify --json` reports it; empty when the
-      verify step did not run or reported none.
+      The health score, 0-100, as `verify --json` reports it; empty when the verify step did not run or reported none.
     value: ${{ steps.verify.outputs.health-score }}
 
 runs:

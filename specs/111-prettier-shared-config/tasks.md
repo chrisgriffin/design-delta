@@ -6,9 +6,9 @@
 
 ## Phase 2: change
 
-- [ ] T002 Add `"prettier": "@chrisgriffinio/config/prettier"` to `package.json`; delete `.prettierrc`
-- [ ] T003 `npx prettier --write .`; confirm no word changes and `action.yml` parses to the same YAML
+- [x] T002 Add `"prettier": "@chrisgriffinio/config/prettier"` to `package.json`; delete `.prettierrc`
+- [x] T003 `npx prettier --write .`; confirm no word changes and `action.yml` parses to the same YAML
 
 ## Phase 3: surfaces
 
-- [ ] T004 `docs/testing.md` and `CLAUDE.md` — confirm no stale line about `.prettierrc`
+- [x] T004 `docs/testing.md` and `CLAUDE.md` — confirm no stale line about `.prettierrc`
