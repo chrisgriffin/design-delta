@@ -76,6 +76,7 @@
       "optional": true
     }
   },
+  "prettier": "@chrisgriffinio/config/prettier",
   "devDependencies": {
     "@chrisgriffinio/config": "^1.3.0",
     "conventional-changelog-cli": "^5.0.0",

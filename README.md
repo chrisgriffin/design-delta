@@ -111,18 +111,18 @@ To add one, see the [provider contract](./docs/provider-contract.md). React is t
 
 The package ships skills for Claude Code. `init` and `dock` link them into your project, so upgrading the package updates the ones already linked. A skill added in a new release is linked only once you run `dock` again. `design-delta dock --check` fails when a link is missing or out of date. Agents other than Claude Code read `AGENTS.md`, so `dock` also writes a design-delta section into yours, between two markers it alone rewrites.
 
-| Skill                                                                      | What it does                                                         |
-| -------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| [`design-delta`](./skills/design-delta/SKILL.md)                           | Runs and reads an audit, and picks the right skill for the task      |
-| [`design-delta-adopt`](./skills/design-delta-adopt/SKILL.md)               | Sets up a project that has never used it, through to CI              |
-| [`design-delta-author`](./skills/design-delta-author/SKILL.md)             | Writes a contract, and asks when the API is unclear                  |
-| [`design-delta-build`](./skills/design-delta-build/SKILL.md)               | Builds the component from its contract                               |
-| [`design-delta-build-design`](./skills/design-delta-build-design/SKILL.md) | Builds it in the design tool                                         |
-| [`design-delta-docs`](./skills/design-delta-docs/SKILL.md)                 | Writes its documentation page                                        |
-| [`design-delta-token`](./skills/design-delta-token/SKILL.md)               | Adds, renames, deprecates or removes a token                         |
-| [`design-delta-refresh`](./skills/design-delta-refresh/SKILL.md)           | Updates the design snapshot                                          |
-| [`design-delta-resolve`](./skills/design-delta-resolve/SKILL.md)           | Fixes what code can fix, and hands you the rest through `decide`     |
-| [`design-delta-doctor`](./skills/design-delta-doctor/SKILL.md)             | Tests the engine against a real project. For maintainers, not linked |
+| Skill | What it does |
+| --- | --- |
+| [`design-delta`](./skills/design-delta/SKILL.md) | Runs and reads an audit, and picks the right skill for the task |
+| [`design-delta-adopt`](./skills/design-delta-adopt/SKILL.md) | Sets up a project that has never used it, through to CI |
+| [`design-delta-author`](./skills/design-delta-author/SKILL.md) | Writes a contract, and asks when the API is unclear |
+| [`design-delta-build`](./skills/design-delta-build/SKILL.md) | Builds the component from its contract |
+| [`design-delta-build-design`](./skills/design-delta-build-design/SKILL.md) | Builds it in the design tool |
+| [`design-delta-docs`](./skills/design-delta-docs/SKILL.md) | Writes its documentation page |
+| [`design-delta-token`](./skills/design-delta-token/SKILL.md) | Adds, renames, deprecates or removes a token |
+| [`design-delta-refresh`](./skills/design-delta-refresh/SKILL.md) | Updates the design snapshot |
+| [`design-delta-resolve`](./skills/design-delta-resolve/SKILL.md) | Fixes what code can fix, and hands you the rest through `decide` |
+| [`design-delta-doctor`](./skills/design-delta-doctor/SKILL.md) | Tests the engine against a real project. For maintainers, not linked |
 
 To use the skills without linking them into a project, install them as a Claude Code plugin from this repo's marketplace file, [`.claude-plugin/marketplace.json`](./.claude-plugin/marketplace.json). The plugin carries every skill above except `design-delta-doctor`. The skills drive the `design-delta` CLI, so the project still needs the package. The plugin follows this repo's default branch, which can be ahead of the version a project installed; the stubs `init` and `dock` write always match the installed version.
 
