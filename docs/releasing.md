@@ -18,6 +18,10 @@ the public npm registry, at a `vX.Y.Z` tag with a GitHub Release.
 5. The maintainer's GitHub App merges `main` back into `develop`, with no PR.
    Only when that merge conflicts does it open one, from a
    `sync/main-to-develop-*` branch, for a human to resolve and merge.
+   The App's token has no `workflows` permission, so GitHub refuses a
+   merge-back that changes a file under `.github/workflows/`: no PR opens,
+   the App retries it every 20 minutes, and a human merges `main` into
+   `develop` by hand.
 
 Both files are thin stubs calling the shared release workflows in the
 public `chrisgriffin/workflows` repo.
