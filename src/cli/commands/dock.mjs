@@ -236,8 +236,10 @@ function yamlQuoted(value) {
  * It runs only a `design-delta` the project installed, in its root or a
  * folder above as in an npm workspace (#317): with none, `npx` would download
  * the newest from the registry and run it unseen, so the hook starts nothing
- * and, after an edit, exits 2 saying how to install one. Where one is
- * installed it tells `npx` not to install either (`npm_config_yes=false`).
+ * and, after an edit, exits 2 saying how to install one; with no baseline it
+ * marks the baseline unchecked, so the first checked run reports all drift
+ * once instead of recording that edit's. Where one is installed it tells
+ * `npx` not to install either (`npm_config_yes=false`).
  *
  * It runs from the project root whatever the agent's shell is in (#232): from
  * a subfolder, verify loaded no contract and the baseline was recorded there.
@@ -379,7 +381,13 @@ function installed() {
   }
   return true
 }
+// An edit it could not check, with no baseline yet, leaves this entry as the
+// baseline: a run before the next edit then records nothing, and the first
+// checked run reports all the drift once, as with no baseline, rather than
+// recording what the unchecked edit added.
+const UNCHECKED = "unchecked: an edit was made with design-delta not installed"
 if (!installed()) {
+  if (!beforeEdit && !emptyWhenMissing && !existsSync(BASELINE)) save([UNCHECKED])
   block(
     "design-delta is not installed in this project, so this edit was not checked.",
     "Install it with 'npm install --save-dev design-delta' and the next edit is checked.",
@@ -489,7 +497,7 @@ if (text !== null) {
       BASELINE + " is not a list of findings; delete it to record the current drift as the baseline.",
     )
   }
-  baseline = new Set(keys)
+  baseline = keys.includes(UNCHECKED) ? null : new Set(keys)
 }
 
 if (baseline === null) {

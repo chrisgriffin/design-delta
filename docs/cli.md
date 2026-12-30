@@ -938,7 +938,8 @@ writes no usable JSON, or the baseline is unreadable, never passing
 silently; it runs only a `design-delta` installed in the project or a folder
 above it, as in an npm workspace, never one `npx` would download: with none
 installed it starts nothing, and after an edit exits 2 saying the edit was not
-checked and how to install one; it runs from the project root it was written into, whichever
+checked and how to install one, and with no baseline yet marks it so the first
+checked run reports all the drift once rather than recording it; it runs from the project root it was written into, whichever
 subfolder the agent's shell is in, found from the path it was run by so a
 symlinked folder keeps its place, except under a `--dir` absolute or outside
 the project, where it runs from the shell's folder), a

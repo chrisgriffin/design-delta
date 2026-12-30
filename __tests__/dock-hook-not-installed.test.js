@@ -85,3 +85,22 @@ describe("the dock hook with design-delta installed (#317)", () => {
     expect(existsSync(started())).toBe(true)
   })
 })
+
+describe("the dock hook once design-delta is installed after an unchecked edit (#317)", () => {
+  it("reports the drift of edits it could not check, never baselining it", () => {
+    const root = project("app")
+    expect(hook(root).status).toBe(2)
+
+    installEngine(root)
+    writeUnder(
+      temp.root,
+      ".bin/npx",
+      `#!/bin/sh\necho '{"ok": false, "findings": {"gating": [{"ruleId": "r", "entity": "badge", "message": "added unchecked"}]}}'\n`,
+    )
+    expect(hook(root, ["--before-edit"]).status).toBe(0)
+    const after = hook(root)
+    expect(after.status).toBe(2)
+    expect(after.stderr).toContain("added unchecked")
+    expect(hook(root).status).toBe(0)
+  })
+})
