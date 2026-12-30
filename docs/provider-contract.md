@@ -238,6 +238,11 @@ never silence.
 - **The provider never does network I/O.** The gather path is a printed plan
   an agent executes; the provider only interprets raw payloads and validates
   snapshots. The audit path stays read-only end to end.
+- **A stand-in for a tool the plan names ships with the provider.** Where a
+  session can have the design tool but not the tool a plan names, the provider
+  can carry a Markdown page in `src/providers/<name>/agent/` with the exact
+  calls that return the same shape. The refresh skill looks there and nowhere
+  else, and a test runs the calls (`tokens-without-desktop.md` is the first).
 - **Vendor vocabulary stops at the provider.** Raw payload field names,
   address shapes, name separators — all normalized inside
   `src/providers/<name>/` before anything crosses the boundary

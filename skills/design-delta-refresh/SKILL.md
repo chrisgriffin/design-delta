@@ -128,6 +128,13 @@ returns it in a different shape. `ingest` normalizes the shape the plan's
 tool returns, so a substituted response is either skipped or, worse, read as
 a design system with those parts missing.
 
+The one exception is a substitute the provider itself ships. Before reporting a
+pass as one you cannot run, list
+`node_modules/design-delta/src/providers/<provider>/agent/` (`<provider>` is the
+plan's `provider`): a Markdown file there names the tools it stands in for, the
+tool it needs, and the exact calls, whose answers have the shape `ingest` reads.
+Follow it as written, and say in the report that the pass was read that way.
+
 ### 5. Run the plan, and save each response whole
 
 For every target in the plan:
@@ -320,7 +327,8 @@ separately.
 - Never edit a snapshot file by hand. It is written by `ingest` and by
   nothing else.
 - Never save part of a response, or anything derived from one.
-- Never call a tool the plan did not name in place of one it did.
+- Never call a tool the plan did not name in place of one it did, except
+  with the calls the provider ships for that, exactly as written (step 4).
 - Never report a snapshot as refreshed for a pass that did not run, or for a
   file `ingest` skipped.
 - Never call a snapshot current because an audit ran against it.
