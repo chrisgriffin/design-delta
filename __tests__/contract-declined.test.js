@@ -52,6 +52,16 @@ function withContract(changes) {
   return { ...structuredClone(ICON), ...changes }
 }
 
+// ICON with the gated bolt bound to a color of its own as well as the root.
+function inkedBolt() {
+  return withContract({
+    styles: {
+      root: { base: { color: { token: "color.ink" } } },
+      bolt: { base: { color: { token: "color.ink" } } },
+    },
+  })
+}
+
 function check(css, contracts, hooks) {
   const census = {
     files: [{ file: "icon.css", selectors: censusStylesheetText(css) }],
@@ -170,12 +180,7 @@ describe("#326 a part drawn for some values of a prop", () => {
   })
 
   it("#326 a value-gated node is found under the root's modifier for its value", () => {
-    const contract = withContract({
-      styles: {
-        root: { base: { color: { token: "color.ink" } } },
-        bolt: { base: { color: { token: "color.ink" } } },
-      },
-    })
+    const contract = inkedBolt()
     const css = `.icon {
   color: var(--color-ink);
   &.storm .bolt { color: var(--color-ink); }
@@ -202,13 +207,32 @@ describe("#326 a part drawn for some values of a prop", () => {
     )
   })
 
-  it("#326 a value-gated node stays unmapped where its value has no modifier", () => {
-    const contract = withContract({
-      styles: {
-        root: { base: { color: { token: "color.ink" } } },
-        bolt: { base: { color: { token: "color.ink" } } },
-      },
+  it("#326 a value-gated node's own rule is any plain path under the root", () => {
+    // The gate only adds where to look: with a rule of its own, the node is
+    // located as if it had none, and the modifier's rule is never its base.
+    const ungated = withContract({
+      anatomy: { ...ICON.anatomy, bolt: { type: "vector" } },
+      styles: inkedBolt().styles,
     })
+    const own = [
+      ".icon .bolt",
+      ".icon > .bolt",
+      ".icon .frame .bolt",
+      ".icon > .frame > .bolt",
+    ]
+    for (const selector of own) {
+      const css = `.icon { color: var(--color-ink); }
+${selector} { color: var(--color-ink); }
+.icon.storm .bolt { opacity: 0.5; }
+`
+      const ruleIds = contract => check(css, [contract]).map(f => f.ruleId)
+      expect(ruleIds(inkedBolt())).not.toContain("styles/binding-missing")
+      expect(ruleIds(inkedBolt())).toEqual(ruleIds(ungated))
+    }
+  })
+
+  it("#326 a value-gated node stays unmapped where its value has no modifier", () => {
+    const contract = inkedBolt()
     const css = `.icon { color: var(--color-ink); }
 .legend .bolt { color: var(--color-ink); }
 .key .bolt { color: var(--color-ink); }

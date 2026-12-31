@@ -644,9 +644,17 @@ function locateGatedSelector(node, elementName, fileIndex, options) {
   if (!rootSelector || !isPlainObject(gate) || !Array.isArray(gate.values))
     return null
   const classes = elementClassForms(node, elementName)
+  // Its own place is the class alone or any plain path beneath the root
+  // (`.icon .bolt`, `.icon > .frame .bolt`), never one through a modifier.
   const ownRule = cls =>
     fileIndex.bySelector.has(cls) ||
-    fileIndex.bySelector.has(`${rootSelector} ${cls}`)
+    [...fileIndex.bySelector.keys()].some(
+      selector =>
+        selector.startsWith(rootSelector) &&
+        selector.endsWith(cls) &&
+        selector.length > rootSelector.length + cls.length &&
+        PLAIN_PATH.test(selector.slice(rootSelector.length, -cls.length)),
+    )
   if (classes.some(ownRule)) return null
   const found = gate.values.flatMap(
     value =>
