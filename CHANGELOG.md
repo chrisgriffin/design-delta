@@ -4,6 +4,48 @@ design-delta was cut from its earlier, privately developed source at 0.26.0.
 Entries start with the first release from this repo; `release-pr.yml` writes
 each one from the Conventional Commits since the previous tag.
 
+## [0.36.0](https://github.com/chrisgriffin/design-delta/compare/v0.35.0...v0.36.0) (2026-12-31)
+
+### Features
+
+* **contracts:** a part drawn for some prop values, a class left out on purpose ([d564723](https://github.com/chrisgriffin/design-delta/commit/d564723836511ff7c2cbce09a26687430a3b7b8e))
+* **tokens:** match a gradient token with the CSS gradient its stops ship in ([91163c1](https://github.com/chrisgriffin/design-delta/commit/91163c149c9d2360471d3811bc14b5d3bc0d2b1c))
+
+### Bug Fixes
+
+* **cli:** never let the dock hook download a design-delta the project did not install ([b241996](https://github.com/chrisgriffin/design-delta/commit/b241996123e4ac676793db7ad9968afd760a3569))
+* **cli:** report drift from edits the dock hook could not check once it can ([ac49cb6](https://github.com/chrisgriffin/design-delta/commit/ac49cb6c96e23732381699bc795662894f82609f))
+* **contracts:** refuse an underscored declined class, map a gated node only past its own rules ([5519f4d](https://github.com/chrisgriffin/design-delta/commit/5519f4d201084fba787d77b16b4c8de09567edd9))
+* **contracts:** treat any plain path under the root as a gated node's own rule ([636f476](https://github.com/chrisgriffin/design-delta/commit/636f476cedb2382ab8b084ad063963aa63c73e20))
+* **deps:** override glob onto 15.0.14 or later ([da9f5bb](https://github.com/chrisgriffin/design-delta/commit/da9f5bb1fd205fb5b5faabe011beb363b087d3fa))
+* **figma:** keep every committed call a shared binding file's contracts own ([42532a3](https://github.com/chrisgriffin/design-delta/commit/42532a35d31dbdbf413abeff49a0358e2680a368))
+* **figma:** page the use_figma variables call and fold its mode names ([11c0ce1](https://github.com/chrisgriffin/design-delta/commit/11c0ce1679827b984e6125a12767489cfa051795))
+* **figma:** render one expected for every contract a binding file shares ([2e58c76](https://github.com/chrisgriffin/design-delta/commit/2e58c766882ffde1d974bd07d4f7c517dbb830a6))
+* **test:** recycle a Jest worker before it runs out of heap ([38af27c](https://github.com/chrisgriffin/design-delta/commit/38af27c9cca646f12d831d3a1320c4070bc8adb3))
+* **tokens:** drop a gradient's first argument only when it is its prelude ([2acb10d](https://github.com/chrisgriffin/design-delta/commit/2acb10d138ec79820a191fb829a3fc36ef0da81c))
+
+### Documentation
+
+* **figma:** ship the calls that read Figma's tokens without the desktop app ([76de4fa](https://github.com/chrisgriffin/design-delta/commit/76de4fa26ce12448dcea175e375d21f472431983))
+* **releasing:** say the App's merge-back is refused when it changes a workflow ([ea24cd7](https://github.com/chrisgriffin/design-delta/commit/ea24cd7410b4ba2c4b459e9e3e4fd7be1f7341ad))
+* **spec:** 326 a part drawn for some prop values, a class left out on purpose ([54a24f0](https://github.com/chrisgriffin/design-delta/commit/54a24f042086e6eea498080640905890eee3b827))
+* **spec:** 326 tick the tasks ([31264fa](https://github.com/chrisgriffin/design-delta/commit/31264faa8ae1b1d236c504ebb78be21691f5e978))
+* **spec:** 328 gradient inside its CSS function ([34e06f5](https://github.com/chrisgriffin/design-delta/commit/34e06f531f486c20f5bd5aa67498a1380a5bc1ba))
+* **spec:** 328 tick the tasks ([ea820cb](https://github.com/chrisgriffin/design-delta/commit/ea820cb372b8a88c1492cdab3717e94d58236c92))
+* **spec:** add 298-config-from-npm spec, plan and tasks ([ea4afa0](https://github.com/chrisgriffin/design-delta/commit/ea4afa0db821d1d36d22019f9cb7ad2413c5721b))
+
+### Code Refactoring
+
+* **styles:** share the root-modifier child lookup, one class pattern ([92bf1f4](https://github.com/chrisgriffin/design-delta/commit/92bf1f48e6a096dde8d3289ba089740c7cbdf815))
+* **test:** share the temp root and one npx stub in the [#317](https://github.com/chrisgriffin/design-delta/issues/317) hook test ([d26433b](https://github.com/chrisgriffin/design-delta/commit/d26433b58278da6f25e5e66dfc71db312e9c01ed))
+* **tokens:** one alias-dropping return, no regex state, one gradient fixture ([5f5bde7](https://github.com/chrisgriffin/design-delta/commit/5f5bde7daf0a16edfdf4e5d038c13fef8d3459ab))
+
+### Build System
+
+* **deps-dev:** bump js-yaml from 4.3.2 to 4.3.3 ([84fba51](https://github.com/chrisgriffin/design-delta/commit/84fba51ee88d3be916d3ebfaa073c99b511ee2b0))
+* **deps-dev:** bump minimatch from 11.0.10 to 11.0.31 ([22632ac](https://github.com/chrisgriffin/design-delta/commit/22632ac2c6e6174704e36eb862789524a7dd6510))
+* **deps:** install the shared configs from npm as @chrisgriffinio/config ([d887be7](https://github.com/chrisgriffin/design-delta/commit/d887be78557cecdfeafab74c9099116e63e365db))
+
 ## [0.35.0](https://github.com/chrisgriffin/design-delta/compare/v0.34.0...v0.35.0) (2026-12-28)
 
 ### Features
