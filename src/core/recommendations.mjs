@@ -135,7 +135,13 @@ const RULE_OVERRIDES = {
     options: ["change-contract", "fix-code", "accept", "waive", "track"],
     recommended: "change-contract",
     reason:
-      "If the rule styles a part or a variant of the component, name it in the contract (an element's `codeClass`, a prop value, a state) and it is checked from then on. Delete it if nothing renders it, and accept it if it is styled on purpose outside the contract.",
+      "If the rule styles a part or a variant of the component, name it in the contract (an element's `codeClass`, a prop value, a state) and it is checked from then on. Delete it if nothing renders it, and accept it if it is styled on purpose outside the contract; a class no contract can describe can instead be named in the contract's `declinedClasses`, with the reason.",
+  },
+  "styles/declined-class-gone": {
+    options: ["change-contract"],
+    recommended: "change-contract",
+    reason:
+      "The stylesheet no longer has the class, so the reason the contract gives for leaving it out stands for nothing: remove the entry, or name the class the stylesheet uses now.",
   },
   "styles/rendered-undeclared-value": {
     recommended: "fix-code",

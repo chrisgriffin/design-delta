@@ -982,6 +982,9 @@ export async function runAudit(cmdArgv, ctx) {
   // Contract bindings compared with a stylesheet: at zero, nothing was graded
   // however many declarations the stylesheets hold (#216).
   let styleBindingsCount = 0
+  // A class a contract leaves out on purpose (issue #326): not a finding,
+  // and listed with the exempted ones so it never reads as checked.
+  const declinedFindings = []
   const readsPages = Boolean(config.rendered) && scopes.styles
   let renderedSkipped =
     readsPages && stagedScope ? STAGED_RENDERED_REASON : null
@@ -1017,7 +1020,10 @@ export async function runAudit(cmdArgv, ctx) {
       contractsResult.contracts,
       styleCensus,
       config,
-      { onCompared: () => (styleBindingsCount += 1) },
+      {
+        onCompared: () => (styleBindingsCount += 1),
+        onDeclined: finding => declinedFindings.push(finding),
+      },
     )
     styleCensus = {
       ...styleCensus,
@@ -1262,8 +1268,8 @@ export async function runAudit(cmdArgv, ctx) {
 
   const {
     findings: afterExemptions,
-    exempted,
-    decided,
+    exempted: exemptedByConfig,
+    decided: decidedByConfig,
   } = applyExemptions(
     [
       ...componentFindings,
@@ -1292,6 +1298,11 @@ export async function runAudit(cmdArgv, ctx) {
         ),
     },
   )
+  const declined = declinedFindings.filter(
+    finding => !stagedSkipped.has(finding.ruleId),
+  )
+  const decided = [...decidedByConfig, ...declined]
+  const exempted = exemptedByConfig + declined.length
   const sortedFindings = sortFindings(afterExemptions)
 
   // `isNew` (issue #243) — read-only against `state.json` if present. An

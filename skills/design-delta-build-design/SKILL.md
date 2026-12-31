@@ -86,7 +86,7 @@ Every statement in the contract that the design side is compared on becomes some
 | an `anatomy` node | a layer named the node's name, or its `designLayer` when it has one, under its parent's layer, in `children` order |
 | a node's `type` | a layer of that kind (`container`, `text`, a shape, `instance`, …), made the way the sibling makes that kind |
 | a node's `instanceOf` | an instance of that component's design counterpart, the one its contract's `sources.design` addresses. With none, leave the node unbuilt and report it: that component comes first, from its own contract |
-| a node's `presentIf` | a layer whose visibility the named flag property controls, the way the sibling does it |
+| a node's `presentIf` | a layer whose visibility the named flag property controls, the way the sibling does it; with `values`, a layer shown only in the variants for those values of that property |
 | a node's `content` naming a prop | a text layer showing that text property, the way the sibling does it |
 | a node's `element`, `attributes`, `codeClass` | nothing: they are the code side's |
 | `anatomy.$variants` | nothing extra: rendered shapes are how the code branches, and the design side is compared on the base anatomy |
@@ -95,7 +95,7 @@ Every statement in the contract that the design side is compared on becomes some
 | a `styles` variant entry | that binding in every variant its `when` names, including a `when` that names a `code: "none"` axis |
 | `subcomponents` | nothing here: a subcomponent carries no design address of its own, so the audit compares none |
 | `sources` | `sources.design` is the component's address (step 5); `sources.code` is the code side's |
-| `id`, `$schema`, `schemaVersion`, `status`, `description`, `intent`, `codegen` | nothing in the design component |
+| `id`, `$schema`, `schemaVersion`, `status`, `description`, `intent`, `codegen`, `declinedClasses` | nothing in the design component |
 
 **A variant set is compared through one variant.** When the component is a set of variants, the audit compares the anatomy against the first variant by name, and assumes the others share its layers. Give every variant the same layer structure, and change only what the contract's variant entries change.
 

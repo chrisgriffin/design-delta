@@ -217,7 +217,14 @@ export const RULES = [
     surface: "styles",
     defaultSeverity: "review",
     description:
-      "A rule in a stylesheet a contract names was not checked, because no contract can name it: a selector styling a state no contract state can be written as (`:focus-within`, `:invalid`; a contract state binds only `:hover`, `:active`, `:focus`, `:focus-visible`, `:disabled` and `:checked`), or a class that no contract naming the stylesheet maps to as its root, an anatomy element or a variant of one of its props. A class is reported once, with every selector it is in. A class only inside `:not()`, `:is()`, `:where()`, `:has()` or `:global()` is not read, one inside `:local()` is, and no class is reported while a contract's root cannot be located in the stylesheet. A coverage note: a project can raise its severity in `rules`.",
+      "A rule in a stylesheet a contract names was not checked, because no contract can name it: a selector styling a state no contract state can be written as (`:focus-within`, `:invalid`; a contract state binds only `:hover`, `:active`, `:focus`, `:focus-visible`, `:disabled` and `:checked`), or a class that no contract naming the stylesheet maps to as its root, an anatomy element or a variant of one of its props. A class is reported once, with every selector it is in. A class only inside `:not()`, `:is()`, `:where()`, `:has()` or `:global()` is not read, one inside `:local()` is, and no class is reported while a contract's root cannot be located in the stylesheet. A class a contract sharing the stylesheet names in `declinedClasses` is not reported: the audit lists it under its decisions, with the contract's reason. A coverage note: a project can raise its severity in `rules`.",
+  },
+  {
+    id: "styles/declined-class-gone",
+    surface: "styles",
+    defaultSeverity: "warn",
+    description:
+      "A contract's `declinedClasses` names a class the stylesheet it names does not have, so the reason it gives for leaving the class out no longer describes anything. Remove the entry, or name the class the stylesheet now uses. Not reported beside a selector a preprocessor writes out (`.btn-#{$size}`), whose classes the text does not say.",
   },
   {
     id: "styles/token-gone",
@@ -599,21 +606,67 @@ export function locateVariantSelector(
   )
   if (own.length > 0 || isRoot || !rootSelector) return onlyOne(own)
 
-  // The root's variant needs no rule of its own here: it is looked for among
-  // the places the stylesheet's selectors pass through.
+  const beneath = beneathRootVariant(rootSelector, when, fileIndex, props, [
+    ownClass(elementSelector),
+  ])
+  return beneath === null ? null : onlyOne(beneath)
+}
+
+// The selectors of a child class beneath the root's variant for `when`, or
+// null when that variant is not one place. The root's variant needs no rule
+// of its own: it is looked for among the places the selectors pass through.
+function beneathRootVariant(rootSelector, when, fileIndex, props, classes) {
   const pool = [...fileIndex.places]
   const rootVariant = onlyOne(
     resolveWhen(rootSelector, when, { pool, topLevel: pool }, props),
   )
   if (rootVariant === null) return null
-  const child = ownClass(elementSelector)
-  const beneath = rules.filter(
+  return [...fileIndex.bySelector.keys()].filter(
     selector =>
       selector.startsWith(rootVariant) &&
-      selector.endsWith(child) &&
-      PLAIN_PATH.test(selector.slice(rootVariant.length, -child.length)),
+      classes.some(
+        cls =>
+          selector.endsWith(cls) &&
+          PLAIN_PATH.test(selector.slice(rootVariant.length, -cls.length)),
+      ),
   )
-  return onlyOne(beneath)
+}
+
+// A node drawn only for some values of a prop (issue #326) is often styled
+// only under the root's modifier for them (`.icon.storm .bolt`), so it is
+// looked for there when it has no rule of its own, top level or under the
+// root: two of those are an ambiguity, never a reason to look elsewhere. One
+// place found is the node's; two, under two of its values, do not say which
+// is its base.
+function locateGatedSelector(node, elementName, fileIndex, options) {
+  const { rootSelector, props = {} } = options
+  const gate = node?.presentIf
+  if (!rootSelector || !isPlainObject(gate) || !Array.isArray(gate.values))
+    return null
+  const classes = elementClassForms(node, elementName)
+  // Its own place is the class alone or any plain path beneath the root
+  // (`.icon .bolt`, `.icon > .frame .bolt`), never one through a modifier.
+  const ownRule = cls =>
+    fileIndex.bySelector.has(cls) ||
+    [...fileIndex.bySelector.keys()].some(
+      selector =>
+        selector.startsWith(rootSelector) &&
+        selector.endsWith(cls) &&
+        selector.length > rootSelector.length + cls.length &&
+        PLAIN_PATH.test(selector.slice(rootSelector.length, -cls.length)),
+    )
+  if (classes.some(ownRule)) return null
+  const found = gate.values.flatMap(
+    value =>
+      beneathRootVariant(
+        rootSelector,
+        { [gate.prop]: value },
+        fileIndex,
+        props,
+        classes,
+      ) ?? [],
+  )
+  return onlyOne([...new Set(found)])
 }
 
 /**
@@ -1426,15 +1479,18 @@ function reportUnread(emit, id, stylesPath, styles) {
  *   `sources/styles.mjs`'s `censusStyles(...)` result (only `.files` is
  *   read; a caller decides what a failed census means for the run)
  * @param {object} [config] the project's (unresolved) config
- * @param {{onCompared?: () => void}} [hooks] `onCompared` is called once per
- *   declared binding compared with a selector the stylesheet has
+ * @param {{onCompared?: () => void, onDeclined?: (finding: object) => void}} [hooks]
+ *   `onCompared` is called once per declared binding compared with a
+ *   selector the stylesheet has; `onDeclined` once per
+ *   `styles/selector-unread` a contract's `declinedClasses` covers, with the
+ *   finding and its `decision`, in place of returning it
  * @returns {object[]} findings, in `core/findings.mjs`'s deterministic order
  */
 export function runStylesCheck(
   contracts,
   styleCensus,
   config = {},
-  { onCompared = () => {} } = {},
+  { onCompared = () => {}, onDeclined = () => {} } = {},
 ) {
   const {
     rules: rulesConfig,
@@ -1496,7 +1552,13 @@ export function runStylesCheck(
 
       const elementSelector = indented
         ? ""
-        : locateElementSelector(node, elementName, fileIndex, { rootSelector })
+        : (locateElementSelector(node, elementName, fileIndex, {
+            rootSelector,
+          }) ??
+          locateGatedSelector(node, elementName, fileIndex, {
+            rootSelector,
+            props: contract.props,
+          }))
       if (elementSelector === null) {
         reportUnmapped(elementName)
         continue
@@ -1580,16 +1642,28 @@ export function runStylesCheck(
     reportUnread(emit, id, stylesPath, unread)
   }
 
-  runUnreadSelectors(
-    sortedContracts,
-    filesByPath,
-    createEmitter(findings, {
+  const emitterInto = into =>
+    createEmitter(into, {
       rulesConfig,
       registry,
       subjectKeys: ["class", "selector"],
       side: "code",
-    }),
-  )
+    })
+  // A declined class's finding goes to `onDeclined`, with its decision.
+  const decisionFor = reason => ({
+    kind: "waived",
+    reason,
+    issue: null,
+    exemption: "declinedClasses",
+  })
+  runUnreadSelectors(sortedContracts, filesByPath, {
+    emit: emitterInto(findings),
+    emitDeclined: reason =>
+      emitterInto({
+        push: finding =>
+          onDeclined({ ...finding, decision: decisionFor(reason) }),
+      }),
+  })
   return sortFindings(findings)
 }
 
@@ -1610,6 +1684,9 @@ const STATE_NAMES = new Set([
   ...["placeholder-shown", "autofill", "open", "popover-open", "modal"],
   "focusring",
 ])
+
+// A class in a selector's text.
+const CLASS_NAME = /\.-?[_a-zA-Z][\w-]*/g
 
 // A selector's own classes and pseudo-classes, each once, outside any
 // parentheses or brackets but `:local()`'s: `:not(.x)` and `:global(.x)` name
@@ -1634,7 +1711,7 @@ function selectorParts(selector) {
     if (ch === "(" || ch === "[")
       stack.push(ch === "(" && read && /:local$/.test(selector.slice(0, i)))
   }
-  const classes = new Set(local.match(/\.-?[_a-zA-Z][\w-]*/g) ?? [])
+  const classes = new Set(local.match(CLASS_NAME) ?? [])
   const states = new Set(
     [...own.matchAll(/(?<!:):([a-zA-Z-]+)/g)]
       .map(m => m[1].toLowerCase())
@@ -1678,7 +1755,44 @@ function nameableClasses(contract, rootSelector, into) {
   }
 }
 
-function runUnreadSelectors(contracts, filesByPath, emit) {
+// The classes a contract leaves out on purpose (issue #326), with reasons.
+const declinedOf = contract =>
+  Object.entries(
+    isPlainObject(contract.declinedClasses) ? contract.declinedClasses : {},
+  )
+
+// Each class the sharers of a stylesheet leave out, with the reason the
+// first sharer by id that names it gives.
+function declinedBy(sharers) {
+  const declined = new Map()
+  for (const { contract } of sharers)
+    for (const [name, reason] of declinedOf(contract))
+      if (!declined.has(`.${name}`)) declined.set(`.${name}`, reason)
+  return declined
+}
+
+// A declined class the stylesheet has no selector with, which would leave a
+// reason standing for nothing. A selector a preprocessor writes out may make
+// it, so none is reported beside one.
+function reportDeclinedGone(sharers, index, path, emit) {
+  if (!sharers.some(({ contract }) => declinedOf(contract).length)) return
+  const selectors = [...index.bySelector.keys()]
+  if (selectors.some(selector => INTERPOLATED.test(selector))) return
+  const present = new Set(
+    selectors.flatMap(selector => selector.match(CLASS_NAME) ?? []),
+  )
+  for (const { id, contract } of sharers)
+    for (const [name] of declinedOf(contract)) {
+      if (present.has(`.${name}`)) continue
+      emit("styles/declined-class-gone", {
+        entity: id,
+        message: `contract "${id}" leaves the class "${name}" out in \`declinedClasses\`, but "${path}" has no selector with it`,
+        data: { file: path, class: `.${name}` },
+      })
+    }
+}
+
+function runUnreadSelectors(contracts, filesByPath, { emit, emitDeclined }) {
   const byStylesheet = Map.groupBy(
     contracts.filter(({ contract }) => contract?.sources?.code?.styles),
     ({ contract }) => contract.sources.code.styles,
@@ -1686,6 +1800,8 @@ function runUnreadSelectors(contracts, filesByPath, emit) {
   for (const [path, sharers] of byStylesheet) {
     const index = filesByPath.get(path)
     if (!index || index.indented) continue
+    const declined = declinedBy(sharers)
+    reportDeclinedGone(sharers, index, path, emit)
     const roots = sharerRoots(sharers, index)
     // No class is read while a root is not found: element-unmapped says so.
     const named = roots.includes(null) ? null : new Set()
@@ -1715,11 +1831,16 @@ function runUnreadSelectors(contracts, filesByPath, emit) {
       })
     }
     for (const [cls, selectors] of unnamed) {
-      emit("styles/selector-unread", {
+      const reason = declined.get(cls)
+      const finding = {
         entity: commonOwner(selectors.map(ownerOf), path),
         message: `"${path}" styles the class "${cls}" (${formatList(selectors.map(s => `"${s}"`))}), which no element or variant of ${formatList(sharers.map(({ id }) => `"${id}"`))} maps to, so it was not checked`,
         data: { file: path, class: cls, selectors },
-      })
+      }
+      // A declined class is not checked all the same: a decision, kept
+      // visible with its reason.
+      if (reason === undefined) emit("styles/selector-unread", finding)
+      else emitDeclined(reason)("styles/selector-unread", finding)
     }
   }
 }

@@ -122,6 +122,18 @@
       },
       "description": "Prop combinations that must never be produced. Each entry is a partial configuration — an AND over only the named props, other props irrelevant — and a match is a finding. Every named prop must be a declared `enum` prop and every value one of that prop's own values; an empty entry is rejected, since 'every combination is invalid' is not an intent this field can express. Checked on the DESIGN side only, by `components/variant-combinations-mismatch`: a component's code-side props are a TYPE (an enum of possible values per prop), never an enumeration of which COMBINATIONS actually get rendered together, so a static code extractor has no signal to check this against — a design tool's component set genuinely enumerates its variants, and does. Requires a bindings gather; see docs/contract-authoring-guide.md for the matching semantics."
     },
+    "declinedClasses": {
+      "type": "object",
+      "description": "Classes of the stylesheet `sources.code.styles` names that this contract leaves out on purpose, each with the reason it cannot describe them (a class on wrappers drawn only for some children). `styles/selector-unread` does not report a class named here: the audit lists it under its decisions with the reason, so it still reads as not checked. A class named here that the stylesheet no longer has is `styles/declined-class-gone`. Written without the leading dot. A class starting with `_` cannot be named: a `_` key is a comment everywhere in a contract, dropped once it loads.",
+      "propertyNames": {
+        "pattern": "^(?!_)-?[_a-zA-Z][\\w-]*$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      }
+    },
     "subcomponents": {
       "type": "object",
       "description": "Internal components rolled up into this one that are NOT independently usable and have no design-tool symbol of their own. Anatomy references them via `instanceOf: \"#/subcomponents/<Name>\"`. They conform against their own code and styles, not the parent's. Rare — 1 of 41 in the v1 corpus — so it must not complicate the common path.",
@@ -440,8 +452,32 @@
           ]
         },
         "presentIf": {
-          "type": "string",
-          "description": "Name of the prop that conditionally renders this node."
+          "description": "When this node is drawn at all: the name of the prop that conditionally renders it, or `{ prop, values }` for a node drawn only when an `enum` or `boolean` prop takes one of `values` (`{ \"prop\": \"condition\", \"values\": [\"storm\"] }`). Either form keeps `anatomy/node-missing` from reporting the node's absence; with `values`, the style check also looks for the node under the root's modifier for each value (`.icon.storm .bolt`).",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "required": ["prop", "values"],
+              "additionalProperties": false,
+              "properties": {
+                "prop": {
+                  "type": "string",
+                  "description": "The prop whose value decides whether the node is drawn."
+                },
+                "values": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": ["string", "number", "boolean"]
+                  },
+                  "description": "The values of `prop` the node is drawn for, each one the prop takes."
+                }
+              }
+            }
+          ]
         },
         "codeClass": {
           "type": "string",

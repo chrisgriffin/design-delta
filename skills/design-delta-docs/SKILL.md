@@ -84,9 +84,10 @@ Go down the contract. Every construct below has one place on the page, and nothi
 | a `design` marker on a prop | nothing. It describes the design tool's side. A project whose pages carry a design-name column gets `design.name` there, and nothing else |
 | `codegen.className`, `codegen.domPassthrough` | one line under the props table each: that the component accepts a `className`, and which element's native props pass through |
 | `codegen.exampleContent`, `codegen.example` | nothing. They shape a generated binding file, not the component |
+| `declinedClasses` | nothing. They name stylesheet classes the audit leaves out, not anything the component offers |
 | `anatomy` | the anatomy section: every node from `root` down, nested in `children` order, each with its name, its `type` and its `element` |
 | a node's `content` | what the node renders: the literal text, or the prop a `$prop` binding names |
-| a node's `presentIf` | that the node renders only when that prop is set |
+| a node's `presentIf` | that the node renders only when that prop is set, or, with `values`, only when the prop takes one of them |
 | a node's `instanceOf` | the component rendered there, linked to its page where it has one. `#/subcomponents/<Name>` is shown as `<Name>`, linked to that subcomponent's subsection on this page |
 | a node's `attributes` | each attribute and its literal value, on that node. This is the accessibility surface the contract pins, and all of it that the page may state |
 | a node's `codeClass`, `designLayer` | nothing, unless siblings' pages list class names |

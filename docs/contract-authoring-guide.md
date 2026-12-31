@@ -344,7 +344,7 @@ Beyond `container` (an element wrapping other content) and the plain string lite
 
 - `children` — child node names, in render order, each name declared elsewhere in this `anatomy` block.
 - `attributes` — DOM attributes the node must carry, with their literal values: `{ "role": "button", "aria-label": "Close", "type": "button" }`. This is where a contract pins its accessibility surface. Only what you declare is checked — the code setting attributes you didn't name is not drift — and a value the code computes is `review`, never an `error`; a spread onto the element makes every declared attribute `review`, since anything may arrive through it. A bare boolean attribute is `"true"`. Names are the DOM's (`for`, `tabindex`, `class`), whatever spelling the framework uses for them in code.
-- `presentIf` — the prop name that conditionally renders this node at all.
+- `presentIf` — when this node is drawn at all: the name of a prop that conditionally renders it, or `{ "prop": "condition", "values": ["storm"] }` for a node drawn only when an `enum` or `boolean` prop takes one of `values`. Each value must be one the prop takes, or the contract does not load (`invalid-present-if-value`). Either form keeps `anatomy/node-missing` from reporting the node's absence, so list the node under its parent's `children` as usual. With `values`, the style check also looks for the node under the root's modifier for each value (`.icon.storm .bolt`) when it has no place of its own; two such places, under two of its values, leave it unmapped.
 - `designLayer` — the design-tool layer name, when it differs from the node's own name (tool-neutral naming — v1 named this field after its one design tool). This is what the design side of `anatomy/*` looks the node up by; without it the node's own name is used, folded for case and separators (`iconLeft` finds a layer named `Icon Left`). Declare it only when the two genuinely differ by more than that.
 
 ## Style properties and the token/raw grammar
@@ -378,6 +378,16 @@ A component with no stylesheet to name, such as one styled with utility classes,
 The page answers for anything a browser can draw, as long as its tokens reach it as CSS custom properties. With neither a stylesheet nor a page, `styles/styling-unread` says the styling was not checked. It also names each declared style that a mixin or a variable sets, until the page is read.
 
 A rule in that stylesheet no contract can name is not checked either, and `styles/selector-unread` says so: a state no contract state is written as (`:focus-within`), or a class no element or variant of the contract maps to.
+
+A class the contract cannot describe, such as one on wrappers each drawn only when `children` holds something for it, is named in `declinedClasses` with the reason, written without the leading dot:
+
+```json
+"declinedClasses": {
+  "container": "on up to two wrappers, each drawn only when children holds something for it"
+}
+```
+
+`styles/selector-unread` does not report a class named there by any contract sharing the stylesheet. The audit lists it under its decisions instead, with the reason, and counts it as exempted, so it still reads as not checked. A reason is required. A class whose name starts with `_` cannot be named, since a `_` key is a comment everywhere in a contract, so the contract does not load. A class named there that the stylesheet no longer has is `styles/declined-class-gone`, so the list cannot go stale; beside a selector a preprocessor writes out (`.btn-#{$size}`) that check stays quiet, since the text does not say which classes it makes.
 
 ## `sources`
 

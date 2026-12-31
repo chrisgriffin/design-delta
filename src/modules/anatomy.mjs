@@ -46,7 +46,8 @@
  * silenced individually, each for a reason specific to it (never guessed
  * past):
  *
- *   - **`presentIf`**: a contract node marked `presentIf` is, by the
+ *   - **`presentIf`**: a contract node marked `presentIf` — a prop's name,
+ *     or `{prop, values}` for some of its values (issue #326) — is, by the
  *     contract's OWN admission, conditionally rendered. A resolvable
  *     component (by definition, no conditional anywhere) either always
  *     renders it or never does — which says nothing about whether the
