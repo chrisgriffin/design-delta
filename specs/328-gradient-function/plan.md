@@ -22,7 +22,7 @@ Read the stops out of an emitted gradient function on the actual side of `tokens
 | --- | --- | --- |
 | bare stops | match | gradient: `#f00 0%, #00f 100%` |
 | angle / `to right` / shape / `from` | dropped, match | gradient: it.each |
-| first argument is a color | kept as a stop | gradient: `#000 0%, …` raises |
+| first argument is a color, a bare word included | kept as a stop | gradient: `#000 0%, …`, `currentcolor 0%, …` raise |
 | gradient plus another layer | compared whole | gradient: `…, #fff` raises |
 | opacity extension | every stop | gradient: opacity test |
 | aliased translucent stop | alphas multiply | gradient: translucent test |
