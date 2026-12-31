@@ -62,6 +62,8 @@ Write the file at `sources.code.path`, and the one at `sources.code.styles` when
 | `codeClass` | that class on that element, and a rule for it in the stylesheet: the audit reports a node it finds no rule for (`styles/element-unmapped`) |
 | `content: { "$prop": "x" }` | that element renders prop `x` |
 | `presentIf: "x"` | that element renders only when prop `x` is set |
+| `presentIf: { "prop": "x", "values": [...] }` | that element renders only when prop `x` takes one of those values |
+| `declinedClasses` | nothing in code: classes the contract leaves out on purpose, each with its reason; keep each one in the stylesheet, or the audit reports the entry (`styles/declined-class-gone`) |
 | `attributes` | each attribute, with that literal value, on that element |
 | `instanceOf` | the named component rendered at that place; read its contract for how to call it |
 | `anatomy.$variants` | one rendered branch per variant, each with the root element it declares |

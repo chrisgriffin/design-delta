@@ -56,6 +56,7 @@ export const PILE_RULES = {
   "components/intent-stale": "contract",
   "lint/contract-name-case": "contract",
   "lint/contract-enum-invalid": "contract",
+  "styles/declined-class-gone": "contract",
 
   "coverage/design-only": "design",
   "coverage/design-missing": "design",
