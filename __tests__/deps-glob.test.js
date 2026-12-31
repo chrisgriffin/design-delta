@@ -8,8 +8,10 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { compareVersions } from "../src/core/version.mjs"
+
 const ROOT = join(import.meta.dirname, "..")
-const FLOOR = [15, 0, 14]
+const FLOOR = "15.0.14"
 
 const lock = JSON.parse(readFileSync(join(ROOT, "package-lock.json"), "utf8"))
 
@@ -17,20 +19,12 @@ const globs = Object.entries(lock.packages)
   .filter(([path]) => /(^|\/)node_modules\/glob$/.test(path))
   .map(([path, { version }]) => ({ path, version }))
 
-const atLeast = (version, floor) => {
-  const parts = version.split(/[.-]/).slice(0, 3).map(Number)
-  for (let i = 0; i < 3; i++) {
-    if (parts[i] !== floor[i]) return parts[i] > floor[i]
-  }
-  return true
-}
-
 describe("glob in the lockfile (#338)", () => {
   it("resolves at least one glob, so the check below is not vacuous", () => {
     expect(globs.length).toBeGreaterThan(0)
   })
 
-  it.each(globs)("$path is $version, at or past 15.0.14", ({ version }) => {
-    expect(atLeast(version, FLOOR)).toBe(true)
+  it.each(globs)(`$path is $version, at or past ${FLOOR}`, ({ version }) => {
+    expect(compareVersions(version, FLOOR)).toBeGreaterThanOrEqual(0)
   })
 })
