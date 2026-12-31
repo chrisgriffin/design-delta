@@ -24,6 +24,16 @@ import {
 const RULE = "tokens/emitted-value-mismatch"
 const PREFIX = "--acme-"
 
+// The config the opacity-extension describes (#649, #328) share.
+const OPACITY_CONFIG = {
+  conventions: { cssVarPrefix: PREFIX, opacityExtension: "acme.opacity" },
+  paths: {
+    tokensFile: "tokens.json",
+    componentsDir: "ui",
+    styleRoots: ["theme"],
+  },
+}
+
 // ---------------------------------------------------------------------------
 // canonicalCssValue
 // ---------------------------------------------------------------------------
@@ -477,14 +487,7 @@ describe(`${RULE} — an opacity extension on a token with modes (#649)`, () => 
   })
   afterEach(() => rmSync(root, { recursive: true, force: true }))
 
-  const config = {
-    conventions: { cssVarPrefix: PREFIX, opacityExtension: "acme.opacity" },
-    paths: {
-      tokensFile: "tokens.json",
-      componentsDir: "ui",
-      styleRoots: ["theme"],
-    },
-  }
+  const config = OPACITY_CONFIG
 
   const findings = lightValue =>
     modeFindings(root, config, "border-alpha", ["#e7e1d51a", lightValue])
@@ -537,14 +540,7 @@ describe(`${RULE} — a gradient inside its CSS function (#328)`, () => {
   })
   afterEach(() => rmSync(root, { recursive: true, force: true }))
 
-  const config = {
-    conventions: { cssVarPrefix: PREFIX, opacityExtension: "acme.opacity" },
-    paths: {
-      tokensFile: "tokens.json",
-      componentsDir: "ui",
-      styleRoots: ["theme"],
-    },
-  }
+  const config = OPACITY_CONFIG
 
   async function findings(glow, haze = "#ff000080 0%, #0000ff80 100%") {
     writeFileSync(
