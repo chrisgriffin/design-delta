@@ -233,6 +233,14 @@ function yamlQuoted(value) {
  * JSON, a `verify` too old to list `findings.gating`, or an unreadable
  * baseline each exit 2 saying the edit was not checked.
  *
+ * It runs only a `design-delta` the project installed, in its root or a
+ * folder above as in an npm workspace (#317): with none, `npx` would download
+ * the newest from the registry and run it unseen, so the hook starts nothing
+ * and, after an edit, exits 2 saying how to install one; with no baseline it
+ * marks the baseline unchecked, so the first checked run reports all drift
+ * once instead of recording that edit's. Where one is installed it tells
+ * `npx` not to install either (`npm_config_yes=false`).
+ *
  * It runs from the project root whatever the agent's shell is in (#232): from
  * a subfolder, verify loaded no contract and the baseline was recorded there.
  * The root is found from the path the hook was run by (`process.argv[1]`,
@@ -317,7 +325,7 @@ process.chdir(resolve(dirname(process.argv[1]), ${toRoot}))
 
 import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { dirname${outside ? "" : ", resolve"} } from "node:path"
+import { dirname, join${outside ? "" : ", resolve"} } from "node:path"
 ${fromRoot}
 // The drift this hook does not block on: what existed before the first edit.
 // Machine-local; add it to your .gitignore. Delete it to re-record.
@@ -362,10 +370,36 @@ function cannotRun(reason) {
   )
 }
 
+// The design-delta this project installed, in its root or a folder above
+// (an npm workspace's root). With none, npx would download the newest one
+// from the registry and run it unseen (#317), so the hook starts nothing.
+function installed() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, "node_modules/design-delta/package.json"))) {
+    if (dirname(dir) === dir) return false
+    dir = dirname(dir)
+  }
+  return true
+}
+// An edit it could not check, with no baseline yet, leaves this entry as the
+// baseline: a run before the next edit then records nothing, and the first
+// checked run reports all the drift once, as with no baseline, rather than
+// recording what the unchecked edit added.
+const UNCHECKED = "unchecked: an edit was made with design-delta not installed"
+if (!installed()) {
+  if (!beforeEdit && !emptyWhenMissing && !existsSync(BASELINE)) save([UNCHECKED])
+  block(
+    "design-delta is not installed in this project, so this edit was not checked.",
+    "Install it with 'npm install --save-dev design-delta' and the next edit is checked.",
+  )
+}
+
 // verify --json lists every gating finding, so its output grows with the
 // project: the default 1 MB buffer would cut a large report off mid-JSON.
+// npm_config_yes=false: npx runs the installed one and never installs one.
 const result = spawnSync("npx", ["design-delta", "verify", "--json"], {
   encoding: "utf8",
+  env: { ...process.env, npm_config_yes: "false" },
   maxBuffer: 512 * 1024 * 1024,
 })
 if (result.error?.code === "ENOBUFS") {
@@ -463,7 +497,7 @@ if (text !== null) {
       BASELINE + " is not a list of findings; delete it to record the current drift as the baseline.",
     )
   }
-  baseline = new Set(keys)
+  baseline = keys.includes(UNCHECKED) ? null : new Set(keys)
 }
 
 if (baseline === null) {
