@@ -154,7 +154,7 @@
         },
         "opacityExtension": {
           "$ref": "#/$defs/stringValue",
-          "description": "The `$extensions` key on a color token that holds a reference to its opacity token (e.g. \"acme.opacity\") — DTCG cannot alias a color and change its alpha, so a project that needs translucency expresses it as this pair. No default: the key is the project's own vendor-prefixed name. Absent means the engine reads no opacity extension, and such a color censuses at its own alpha."
+          "description": "The `$extensions` key on a color or gradient token that holds a reference to its opacity token (e.g. \"acme.opacity\") — DTCG cannot alias a color and change its alpha, so a project that needs translucency expresses it as this pair. No default: the key is the project's own vendor-prefixed name. Absent means the engine reads no opacity extension, and such a color censuses at its own alpha. On a gradient, the opacity applies to every stop."
         },
         "opacityScale": {
           "type": "number",

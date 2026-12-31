@@ -32,6 +32,8 @@
  * string compare reported 238 such false mismatches on a real design system.
  * A token's modes share one var and the engine cannot map a selector
  * (`[data-theme="dark"]`) to a mode, so agreement with ANY mode is silence.
+ * A `gradient` token holds stops only, so the stops inside an emitted
+ * gradient function count as its value too (#328).
  *
  * ---------------------------------------------------------------------------
  * THE MAPPING — token id ↔ custom-property name (read this before touching
@@ -323,7 +325,7 @@ export const RULES = [
     // syntax it does not know yet should cost a warning, not a red `verify`.
     defaultSeverity: "warn",
     description:
-      "A token's var is declared in a stylesheet under `paths.styleRoots` with a value that matches none of the token's values, in any mode — the build's output disagrees with tokens.json. Colors, `rem` and `var()` references are compared after canonicalization; a font stack may append fallbacks. Raised only when `paths.styleRoots` is configured and every root exists; silent when either side keeps an unresolvable `var()`.",
+      "A token's var is declared in a stylesheet under `paths.styleRoots` with a value that matches none of the token's values, in any mode — the build's output disagrees with tokens.json. Colors, `rem` and `var()` references are compared after canonicalization; a font stack may append fallbacks, and a gradient's stops may sit inside a `linear-gradient()`, `radial-gradient()` or `conic-gradient()`, after its angle or shape. Raised only when `paths.styleRoots` is configured and every root exists; silent when either side keeps an unresolvable `var()`.",
   },
   {
     id: "tokens/token-untracked",
@@ -1433,6 +1435,41 @@ function comparableForms(value, declaredByName) {
   ]
 }
 
+const GRADIENT_FUNCTION = /^(?:repeating-)?(?:linear|radial|conic)-gradient\(/
+
+// What a gradient's first argument starts with when it is its angle, shape or
+// position rather than a stop: a stop always starts with its color, and a
+// color may be a bare word (`currentcolor`), so only these are dropped.
+const GRADIENT_PRELUDE =
+  /^(?:(?:to|from|at|in|circle|ellipse|closest-side|closest-corner|farthest-side|farthest-corner)\b|calc\(|-?\d*\.?\d+[a-z%]*(?:\s|$))/
+
+// A canonical form a `gradient` token can equal (#328): the token holds the
+// stops only, so a build wraps them in the function and may lead with its
+// angle or shape (`90deg`, `circle at center`). Both the arguments and, when
+// the first is that prelude, the arguments after it; the form itself when it
+// is not one whole gradient function.
+function gradientStopForms(form) {
+  const open = GRADIENT_FUNCTION.exec(form)
+  if (!open || !form.endsWith(")")) return [form]
+  const args = []
+  let depth = 0
+  let start = open[0].length
+  for (let i = start; i < form.length - 1; i++) {
+    if (form[i] === "(") depth++
+    else if (form[i] === ")" && --depth < 0)
+      return [form] // closes early
+    else if (form[i] === "," && depth === 0) {
+      args.push(form.slice(start, i).trim())
+      start = i + 1
+    }
+  }
+  args.push(form.slice(start, -1).trim())
+  const forms = [form, args.join(", ")]
+  if (args.length > 1 && GRADIENT_PRELUDE.test(args[0]))
+    forms.push(args.slice(1).join(", "))
+  return forms
+}
+
 // CSS's two absolute weight keywords, as the numbers they compute to.
 const WEIGHT_KEYWORDS = { normal: "400", bold: "700" }
 
@@ -1934,7 +1971,9 @@ export function runTokensCheck(
         matched[0].$type === "fontWeight"
           ? forms => forms.map(form => WEIGHT_KEYWORDS[form] ?? form)
           : forms => forms
-      const actual = weight(comparableForms(value, declaredByName))
+      let actual = weight(comparableForms(value, declaredByName))
+      if (matched[0].$type === "gradient")
+        actual = actual.flatMap(gradientStopForms)
       const expectedValues = [...new Set(matched.flatMap(tokenCssValues))]
       const expected = weight(
         expectedValues.flatMap(css => comparableForms(css, declaredByName)),
