@@ -141,6 +141,12 @@ describe("#326 a class a contract leaves out on purpose", () => {
     expect(finding.message).toContain('"gone"')
   })
 
+  it("#326 a selector with no class does not trip the gone check", () => {
+    const contract = withContract({ declinedClasses: { container: "why" } })
+    const css = `${CSS}svg { color: var(--color-ink); }\n`
+    expect(about(check(css, [contract]), GONE)).toEqual([])
+  })
+
   it("#326 the gone check still runs while the root cannot be located", () => {
     const contract = withContract({
       anatomy: { root: { type: "container", codeClass: "missing" } },
@@ -192,6 +198,27 @@ describe("#326 a part drawn for some values of a prop", () => {
       styles: contract.styles,
     })
     expect(check(css, [byName]).map(f => f.ruleId)).toContain(
+      "styles/element-unmapped",
+    )
+  })
+
+  it("#326 a value-gated node stays unmapped where its value has no modifier", () => {
+    const contract = withContract({
+      styles: {
+        root: { base: { color: { token: "color.ink" } } },
+        bolt: { base: { color: { token: "color.ink" } } },
+      },
+    })
+    const css = `.icon { color: var(--color-ink); }
+.legend .bolt { color: var(--color-ink); }
+.key .bolt { color: var(--color-ink); }
+`
+    expect(check(css, [contract]).map(f => f.ruleId)).toContain(
+      "styles/element-unmapped",
+    )
+    // A contract read with no props at all is not a crash.
+    const { props: _props, ...bare } = contract
+    expect(check(css, [bare]).map(f => f.ruleId)).toContain(
       "styles/element-unmapped",
     )
   })

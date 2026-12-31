@@ -606,21 +606,30 @@ export function locateVariantSelector(
   )
   if (own.length > 0 || isRoot || !rootSelector) return onlyOne(own)
 
-  // The root's variant needs no rule of its own here: it is looked for among
-  // the places the stylesheet's selectors pass through.
+  const beneath = beneathRootVariant(rootSelector, when, fileIndex, props, [
+    ownClass(elementSelector),
+  ])
+  return beneath === null ? null : onlyOne(beneath)
+}
+
+// The selectors of a child class beneath the root's variant for `when`, or
+// null when that variant is not one place. The root's variant needs no rule
+// of its own: it is looked for among the places the selectors pass through.
+function beneathRootVariant(rootSelector, when, fileIndex, props, classes) {
   const pool = [...fileIndex.places]
   const rootVariant = onlyOne(
     resolveWhen(rootSelector, when, { pool, topLevel: pool }, props),
   )
   if (rootVariant === null) return null
-  const child = ownClass(elementSelector)
-  const beneath = rules.filter(
+  return [...fileIndex.bySelector.keys()].filter(
     selector =>
       selector.startsWith(rootVariant) &&
-      selector.endsWith(child) &&
-      PLAIN_PATH.test(selector.slice(rootVariant.length, -child.length)),
+      classes.some(
+        cls =>
+          selector.endsWith(cls) &&
+          PLAIN_PATH.test(selector.slice(rootVariant.length, -cls.length)),
+      ),
   )
-  return onlyOne(beneath)
 }
 
 // A node drawn only for some values of a prop (issue #326) is often styled
@@ -632,25 +641,18 @@ function locateGatedSelector(node, elementName, fileIndex, options) {
   const gate = node?.presentIf
   if (!rootSelector || !isPlainObject(gate) || !Array.isArray(gate.values))
     return null
-  const pool = [...fileIndex.places]
   const classes = elementClassForms(node, elementName)
-  const found = new Set()
-  for (const value of gate.values) {
-    const when = { [gate.prop]: value }
-    const rootVariant = onlyOne(
-      resolveWhen(rootSelector, when, { pool, topLevel: pool }, props),
-    )
-    if (rootVariant === null) continue
-    for (const selector of fileIndex.bySelector.keys())
-      for (const cls of classes)
-        if (
-          selector.startsWith(rootVariant) &&
-          selector.endsWith(cls) &&
-          PLAIN_PATH.test(selector.slice(rootVariant.length, -cls.length))
-        )
-          found.add(selector)
-  }
-  return onlyOne([...found])
+  const found = gate.values.flatMap(
+    value =>
+      beneathRootVariant(
+        rootSelector,
+        { [gate.prop]: value },
+        fileIndex,
+        props,
+        classes,
+      ) ?? [],
+  )
+  return onlyOne([...new Set(found)])
 }
 
 /**
@@ -1626,7 +1628,6 @@ export function runStylesCheck(
     reportUnread(emit, id, stylesPath, unread)
   }
 
-  const declined = []
   const emitterInto = into =>
     createEmitter(into, {
       rulesConfig,
@@ -1634,16 +1635,21 @@ export function runStylesCheck(
       subjectKeys: ["class", "selector"],
       side: "code",
     })
-  const emitDeclinedFinding = emitterInto(declined)
+  // A declined class's finding goes to `onDeclined`, with its decision.
+  const decisionFor = reason => ({
+    kind: "waived",
+    reason,
+    issue: null,
+    exemption: "declinedClasses",
+  })
   runUnreadSelectors(sortedContracts, filesByPath, {
     emit: emitterInto(findings),
-    emitDeclined: (ruleId, finding, decision) => {
-      const at = declined.length
-      emitDeclinedFinding(ruleId, finding)
-      if (declined.length > at) declined[at] = { ...declined[at], decision }
-    },
+    emitDeclined: reason =>
+      emitterInto({
+        push: finding =>
+          onDeclined({ ...finding, decision: decisionFor(reason) }),
+      }),
   })
-  for (const finding of sortFindings(declined)) onDeclined(finding)
   return sortFindings(findings)
 }
 
@@ -1664,6 +1670,9 @@ const STATE_NAMES = new Set([
   ...["placeholder-shown", "autofill", "open", "popover-open", "modal"],
   "focusring",
 ])
+
+// A class in a selector's text.
+const CLASS_NAME = /\.-?[_a-zA-Z][\w-]*/g
 
 // A selector's own classes and pseudo-classes, each once, outside any
 // parentheses or brackets but `:local()`'s: `:not(.x)` and `:global(.x)` name
@@ -1688,7 +1697,7 @@ function selectorParts(selector) {
     if (ch === "(" || ch === "[")
       stack.push(ch === "(" && read && /:local$/.test(selector.slice(0, i)))
   }
-  const classes = new Set(local.match(/\.-?[_a-zA-Z][\w-]*/g) ?? [])
+  const classes = new Set(local.match(CLASS_NAME) ?? [])
   const states = new Set(
     [...own.matchAll(/(?<!:):([a-zA-Z-]+)/g)]
       .map(m => m[1].toLowerCase())
@@ -1732,15 +1741,19 @@ function nameableClasses(contract, rootSelector, into) {
   }
 }
 
-// The classes the sharers of a stylesheet leave out on purpose (issue #326),
-// each with the reason the first sharer by id that names it gives.
+// The classes a contract leaves out on purpose (issue #326), with reasons.
+const declinedOf = contract =>
+  Object.entries(
+    isPlainObject(contract.declinedClasses) ? contract.declinedClasses : {},
+  )
+
+// Each class the sharers of a stylesheet leave out, with the reason the
+// first sharer by id that names it gives.
 function declinedBy(sharers) {
   const declined = new Map()
   for (const { contract } of sharers)
-    for (const [name, reason] of Object.entries(
-      isPlainObject(contract.declinedClasses) ? contract.declinedClasses : {},
-    ))
-      if (!declined.has(`.${name}`)) declined.set(`.${name}`, { reason })
+    for (const [name, reason] of declinedOf(contract))
+      if (!declined.has(`.${name}`)) declined.set(`.${name}`, reason)
   return declined
 }
 
@@ -1748,15 +1761,14 @@ function declinedBy(sharers) {
 // reason standing for nothing. A selector a preprocessor writes out may make
 // it, so none is reported beside one.
 function reportDeclinedGone(sharers, index, path, emit) {
+  if (!sharers.some(({ contract }) => declinedOf(contract).length)) return
   const selectors = [...index.bySelector.keys()]
   if (selectors.some(selector => INTERPOLATED.test(selector))) return
   const present = new Set(
     selectors.flatMap(selector => selector.match(CLASS_NAME) ?? []),
   )
   for (const { id, contract } of sharers)
-    for (const name of Object.keys(
-      isPlainObject(contract.declinedClasses) ? contract.declinedClasses : {},
-    )) {
+    for (const [name] of declinedOf(contract)) {
       if (present.has(`.${name}`)) continue
       emit("styles/declined-class-gone", {
         entity: id,
@@ -1765,8 +1777,6 @@ function reportDeclinedGone(sharers, index, path, emit) {
       })
     }
 }
-
-const CLASS_NAME = /\.-?[_a-zA-Z][\w-]*/g
 
 function runUnreadSelectors(contracts, filesByPath, { emit, emitDeclined }) {
   const byStylesheet = Map.groupBy(
@@ -1807,23 +1817,16 @@ function runUnreadSelectors(contracts, filesByPath, { emit, emitDeclined }) {
       })
     }
     for (const [cls, selectors] of unnamed) {
-      const leftOut = declined.get(cls)
+      const reason = declined.get(cls)
       const finding = {
         entity: commonOwner(selectors.map(ownerOf), path),
         message: `"${path}" styles the class "${cls}" (${formatList(selectors.map(s => `"${s}"`))}), which no element or variant of ${formatList(sharers.map(({ id }) => `"${id}"`))} maps to, so it was not checked`,
         data: { file: path, class: cls, selectors },
       }
-      if (!leftOut) {
-        emit("styles/selector-unread", finding)
-        continue
-      }
-      // Not checked all the same: a decision, kept visible with its reason.
-      emitDeclined("styles/selector-unread", finding, {
-        kind: "waived",
-        reason: leftOut.reason,
-        issue: null,
-        exemption: "declinedClasses",
-      })
+      // A declined class is not checked all the same: a decision, kept
+      // visible with its reason.
+      if (reason === undefined) emit("styles/selector-unread", finding)
+      else emitDeclined(reason)("styles/selector-unread", finding)
     }
   }
 }
