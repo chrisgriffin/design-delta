@@ -1437,10 +1437,16 @@ function comparableForms(value, declaredByName) {
 
 const GRADIENT_FUNCTION = /^(?:repeating-)?(?:linear|radial|conic)-gradient\(/
 
+// What a gradient's first argument starts with when it is its angle, shape or
+// position rather than a stop: a stop always starts with its color, and a
+// color may be a bare word (`currentcolor`), so only these are dropped.
+const GRADIENT_PRELUDE =
+  /^(?:(?:to|from|at|in|circle|ellipse|closest-side|closest-corner|farthest-side|farthest-corner)\b|calc\(|-?\d*\.?\d+[a-z%]*(?:\s|$))/
+
 // A canonical form a `gradient` token can equal (#328): the token holds the
 // stops only, so a build wraps them in the function and may lead with its
 // angle or shape (`90deg`, `circle at center`). Both the arguments and, when
-// the first holds no color, the arguments after it; the form itself when it
+// the first is that prelude, the arguments after it; the form itself when it
 // is not one whole gradient function.
 function gradientStopForms(form) {
   const open = GRADIENT_FUNCTION.exec(form)
@@ -1459,7 +1465,7 @@ function gradientStopForms(form) {
   }
   args.push(form.slice(start, -1).trim())
   const forms = [form, args.join(", ")]
-  if (args.length > 1 && !args[0].match(CSS_COLOR))
+  if (args.length > 1 && GRADIENT_PRELUDE.test(args[0]))
     forms.push(args.slice(1).join(", "))
   return forms
 }

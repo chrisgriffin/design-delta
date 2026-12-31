@@ -577,6 +577,8 @@ describe(`${RULE} — a gradient inside its CSS function (#328)`, () => {
     "linear-gradient(#000 0%, #f00 0%, #00f 100%)",
     "linear-gradient(90deg, #ff0000 0%, #0000ff 100%), #fff",
     "linear-gradient(#f00 0%), linear-gradient(#00f 100%)",
+    "linear-gradient(currentcolor 0%, #f00 0%, #00f 100%)",
+    "radial-gradient(canvas, #f00 0%, #00f 100%)",
   ])("still raises for another color or position: %s", async css => {
     const list = await findings(css)
     expect(list.map(f => f.entity)).toEqual(["--acme-glow"])
