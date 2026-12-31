@@ -565,6 +565,7 @@ describe(`${RULE} — a gradient inside its CSS function (#328)`, () => {
     "linear-gradient(#f00 0%, #00f 100%)",
     "radial-gradient(circle at center, #f00 0%, #00f 100%)",
     "conic-gradient(from 45deg, #f00 0%, #00f 100%)",
+    "linear-gradient(calc(45deg + 45deg), #f00 0%, #00f 100%)",
     "#f00 0%, #00f 100%",
   ])("raises nothing for the same stops emitted as %s", async css => {
     expect(await findings(css)).toEqual([])
@@ -575,6 +576,7 @@ describe(`${RULE} — a gradient inside its CSS function (#328)`, () => {
     "linear-gradient(90deg, #ff0000 0%, #0000ff 50%)",
     "linear-gradient(#000 0%, #f00 0%, #00f 100%)",
     "linear-gradient(90deg, #ff0000 0%, #0000ff 100%), #fff",
+    "linear-gradient(#f00 0%), linear-gradient(#00f 100%)",
   ])("still raises for another color or position: %s", async css => {
     const list = await findings(css)
     expect(list.map(f => f.entity)).toEqual(["--acme-glow"])
@@ -593,6 +595,29 @@ describe(`${RULE} — a gradient inside its CSS function (#328)`, () => {
     )
     expect(opaque.map(f => f.entity)).toEqual(["--acme-haze"])
   })
+
+  it.each([[[]], [[{ position: 0 }]]])(
+    "keeps the not-a-color diagnostic for a gradient of %j",
+    async value => {
+      writeFileSync(
+        join(root, "tokens.json"),
+        JSON.stringify({
+          acme: {
+            opacity: { 50: { $type: "number", $value: 0.5 } },
+            glow: {
+              $type: "gradient",
+              $value: value,
+              $extensions: { "acme.opacity": "{acme.opacity.50}" },
+            },
+          },
+        }),
+      )
+      const { diagnostics } = await censusTokens(config, { root })
+      expect(diagnostics.map(d => d.message)).toContain(
+        '"acme.glow" carries a "acme.opacity" extension but its own value is not a color — no opacity applied',
+      )
+    },
+  )
 
   it("multiplies a gradient's opacity into a stop that aliases a translucent color", async () => {
     const { tokens } = await censusTokens(config, { root })
