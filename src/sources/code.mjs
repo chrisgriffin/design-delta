@@ -717,39 +717,32 @@ function resolveOpacityExtension(token, tokensSet, { key, scale }, mode) {
 
 // The same token with its extension's opacity multiplied into the color's
 // own alpha — a new object, never a mutation of Terrazzo's own token.
-// A gradient's opacity applies to every stop (#328), and its stops' alias
-// links go too, so each stop renders at the alpha multiplied here.
+// A gradient's opacity applies to every stop (#328).
 function withOpacity(token, alpha) {
   const scale = color =>
     isPlainObject(color) && Array.isArray(color.components)
       ? { ...color, alpha: (color.alpha ?? 1) * alpha }
       : null
   const value = token.$value
+  let scaled
   if (token.$type === "gradient" && Array.isArray(value)) {
     const stops = value.map(stop => {
       const color = scale(stop?.color)
       return color && { ...stop, color }
     })
-    if (stops.length === 0 || stops.includes(null)) return null
-    return {
-      ...token,
-      $value: stops,
-      aliasOf: undefined,
-      aliasChain: undefined,
-      partialAliasOf: undefined,
-    }
-  }
-  const color = scale(value)
-  if (!color) return null
+    if (stops.length > 0 && !stops.includes(null)) scaled = stops
+  } else scaled = scale(value)
+  if (!scaled) return null
   return {
     ...token,
-    $value: color,
+    $value: scaled,
     // `cssValue` resolves through `transformAlias` when a token aliases
-    // another, which would hand back the TARGET's value and lose the alpha
-    // applied here — this token's value is its own now, so the alias links
-    // are dropped for that one call (the census entry keeps them).
+    // another (or a stop does), which would hand back the TARGET's value and
+    // lose the alpha applied here — this token's value is its own now, so the
+    // alias links are dropped for that one call (the census entry keeps them).
     aliasOf: undefined,
     aliasChain: undefined,
+    partialAliasOf: undefined,
   }
 }
 

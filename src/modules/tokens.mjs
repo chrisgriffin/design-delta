@@ -1459,8 +1459,7 @@ function gradientStopForms(form) {
   }
   args.push(form.slice(start, -1).trim())
   const forms = [form, args.join(", ")]
-  CSS_COLOR.lastIndex = 0
-  if (args.length > 1 && !CSS_COLOR.test(args[0]))
+  if (args.length > 1 && !args[0].match(CSS_COLOR))
     forms.push(args.slice(1).join(", "))
   return forms
 }
@@ -1966,11 +1965,9 @@ export function runTokensCheck(
         matched[0].$type === "fontWeight"
           ? forms => forms.map(form => WEIGHT_KEYWORDS[form] ?? form)
           : forms => forms
-      const stops =
-        matched[0].$type === "gradient"
-          ? forms => forms.flatMap(gradientStopForms)
-          : forms => forms
-      const actual = stops(weight(comparableForms(value, declaredByName)))
+      let actual = weight(comparableForms(value, declaredByName))
+      if (matched[0].$type === "gradient")
+        actual = actual.flatMap(gradientStopForms)
       const expectedValues = [...new Set(matched.flatMap(tokenCssValues))]
       const expected = weight(
         expectedValues.flatMap(css => comparableForms(css, declaredByName)),

@@ -521,6 +521,16 @@ describe(`${RULE} — a gradient inside its CSS function (#328)`, () => {
             $value: stops,
             $extensions: { "acme.opacity": "{acme.opacity.50}" },
           },
+          red: {
+            $type: "color",
+            $value: { colorSpace: "srgb", components: [1, 0, 0] },
+            $extensions: { "acme.opacity": "{acme.opacity.50}" },
+          },
+          veil: {
+            $type: "gradient",
+            $value: [{ ...stops[0], color: "{acme.red}" }, stops[1]],
+            $extensions: { "acme.opacity": "{acme.opacity.50}" },
+          },
         },
       }),
     )
@@ -585,27 +595,9 @@ describe(`${RULE} — a gradient inside its CSS function (#328)`, () => {
   })
 
   it("multiplies a gradient's opacity into a stop that aliases a translucent color", async () => {
-    writeFileSync(
-      join(root, "tokens.json"),
-      JSON.stringify({
-        acme: {
-          opacity: { 50: { $type: "number", $value: 0.5 } },
-          red: {
-            $type: "color",
-            $value: { colorSpace: "srgb", components: [1, 0, 0] },
-            $extensions: { "acme.opacity": "{acme.opacity.50}" },
-          },
-          haze: {
-            $type: "gradient",
-            $value: [{ ...stops[0], color: "{acme.red}" }, stops[1]],
-            $extensions: { "acme.opacity": "{acme.opacity.50}" },
-          },
-        },
-      }),
-    )
     const { tokens } = await censusTokens(config, { root })
-    const haze = tokens.find(t => t.id === "acme.haze")
-    expect(canonicalCssValue(haze.cssValue)).toBe(
+    const veil = tokens.find(t => t.id === "acme.veil")
+    expect(canonicalCssValue(veil.cssValue)).toBe(
       canonicalCssValue("rgb(100% 0% 0% / 0.25) 0%, #0000ff80 100%"),
     )
   })
