@@ -124,9 +124,9 @@
     },
     "declinedClasses": {
       "type": "object",
-      "description": "Classes of the stylesheet `sources.code.styles` names that this contract leaves out on purpose, each with the reason it cannot describe them (a class on wrappers drawn only for some children). `styles/selector-unread` does not report a class named here: the audit lists it under its decisions with the reason, so it still reads as not checked. A class named here that the stylesheet no longer has is `styles/declined-class-gone`. Written without the leading dot.",
+      "description": "Classes of the stylesheet `sources.code.styles` names that this contract leaves out on purpose, each with the reason it cannot describe them (a class on wrappers drawn only for some children). `styles/selector-unread` does not report a class named here: the audit lists it under its decisions with the reason, so it still reads as not checked. A class named here that the stylesheet no longer has is `styles/declined-class-gone`. Written without the leading dot. A class starting with `_` cannot be named: a `_` key is a comment everywhere in a contract, dropped once it loads.",
       "propertyNames": {
-        "pattern": "^-?[_a-zA-Z][\\w-]*$"
+        "pattern": "^(?!_)-?[_a-zA-Z][\\w-]*$"
       },
       "additionalProperties": {
         "type": "string",

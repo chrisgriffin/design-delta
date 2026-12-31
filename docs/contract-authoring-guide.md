@@ -387,7 +387,7 @@ A class the contract cannot describe, such as one on wrappers each drawn only wh
 }
 ```
 
-`styles/selector-unread` does not report a class named there by any contract sharing the stylesheet. The audit lists it under its decisions instead, with the reason, and counts it as exempted, so it still reads as not checked. A reason is required. A class named there that the stylesheet no longer has is `styles/declined-class-gone`, so the list cannot go stale; beside a selector a preprocessor writes out (`.btn-#{$size}`) that check stays quiet, since the text does not say which classes it makes.
+`styles/selector-unread` does not report a class named there by any contract sharing the stylesheet. The audit lists it under its decisions instead, with the reason, and counts it as exempted, so it still reads as not checked. A reason is required. A class whose name starts with `_` cannot be named, since a `_` key is a comment everywhere in a contract, so the contract does not load. A class named there that the stylesheet no longer has is `styles/declined-class-gone`, so the list cannot go stale; beside a selector a preprocessor writes out (`.btn-#{$size}`) that check stays quiet, since the text does not say which classes it makes.
 
 ## `sources`
 

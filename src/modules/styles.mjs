@@ -634,14 +634,20 @@ function beneathRootVariant(rootSelector, when, fileIndex, props, classes) {
 
 // A node drawn only for some values of a prop (issue #326) is often styled
 // only under the root's modifier for them (`.icon.storm .bolt`), so it is
-// looked for there when no other place is its own. One place found is the
-// node's; two, under two of its values, do not say which is its base.
+// looked for there when it has no rule of its own, top level or under the
+// root: two of those are an ambiguity, never a reason to look elsewhere. One
+// place found is the node's; two, under two of its values, do not say which
+// is its base.
 function locateGatedSelector(node, elementName, fileIndex, options) {
   const { rootSelector, props = {} } = options
   const gate = node?.presentIf
   if (!rootSelector || !isPlainObject(gate) || !Array.isArray(gate.values))
     return null
   const classes = elementClassForms(node, elementName)
+  const ownRule = cls =>
+    fileIndex.bySelector.has(cls) ||
+    fileIndex.bySelector.has(`${rootSelector} ${cls}`)
+  if (classes.some(ownRule)) return null
   const found = gate.values.flatMap(
     value =>
       beneathRootVariant(

@@ -223,6 +223,30 @@ describe("#326 a part drawn for some values of a prop", () => {
     )
   })
 
+  it("#326 a value-gated node with two places of its own stays unmapped", () => {
+    const contract = withContract({
+      anatomy: {
+        root: { type: "container", codeClass: "icon", children: ["boltIcon"] },
+        boltIcon: {
+          type: "vector",
+          presentIf: { prop: "condition", values: ["storm"] },
+        },
+      },
+      styles: {
+        root: { base: { color: { token: "color.ink" } } },
+        boltIcon: { base: { color: { token: "color.ink" } } },
+      },
+    })
+    const css = `.icon { color: var(--color-ink); }
+.boltIcon { color: var(--color-ink); }
+.bolt-icon { color: var(--color-ink); }
+.icon.storm .boltIcon { color: var(--color-ink); }
+`
+    expect(check(css, [contract]).map(f => f.ruleId)).toContain(
+      "styles/element-unmapped",
+    )
+  })
+
   it("#326 the anatomy check never reports a value-gated node missing", () => {
     const root = makeTempRoot("dd-declined-anatomy-")
     try {
@@ -313,6 +337,11 @@ describe("#326 the loader reads both", () => {
     const contract = withContract({})
     contract.anatomy.bolt.presentIf = { prop: "ghost", values: ["x"] }
     expect(codes(load(contract))).toEqual(["unknown-present-if-prop"])
+  })
+
+  it("#326 rejects a declined class whose name starts with an underscore", () => {
+    const result = load(withContract({ declinedClasses: { _internal: "why" } }))
+    expect(result.ok).toBe(false)
   })
 
   it("#326 rejects a declined class with no reason", () => {
