@@ -293,6 +293,19 @@ export function Link(props: { variant: "link"; href: string } | { variant: "butt
     })
   })
 
+  it("keeps a method beside an arm that gives it no type", () => {
+    writeUnder(
+      temp.root,
+      "Act.tsx",
+      `export function Act(props: { variant: "a"; run(): void } | { variant: "b"; run?: undefined }) { return null }`,
+    )
+    const { component } = extractComponent(join(temp.root, "Act.tsx"))
+    expect(component.props.find(prop => prop.name === "run")).toMatchObject({
+      type: "function",
+      required: false,
+    })
+  })
+
   it("counts a length beside a number", () => {
     expect(uncomparable("{ w: number | `${number}px` }")).toEqual(["w"])
   })

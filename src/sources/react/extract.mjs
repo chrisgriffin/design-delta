@@ -812,6 +812,18 @@ function referenceIsWalkable(ts, checker, nameNode) {
   )
 }
 
+// An arm that says a key carries nothing (`never`, `undefined`, `null`, or an
+// alias of one) makes the key optional there; it is no type of its own. With
+// strict null checks off, no union keeps such a member, so one type says it.
+function admitsNoValue(ts, checker, typeNode) {
+  if (!typeNode) return false
+  const { Never, Undefined, Null, Void } = ts.TypeFlags
+  return Boolean(
+    checker.getTypeFromTypeNode(typeNode).flags &
+    (Never | Undefined | Null | Void),
+  )
+}
+
 /**
  * A discriminated union used as an intersection arm (issue #381):
  *
@@ -832,17 +844,6 @@ function referenceIsWalkable(ts, checker, nameNode) {
  * cannot see into means the key set is unknown, and the union is skipped
  * whole, as before.
  */
-// An arm that says a key carries nothing (`never`, `undefined`, `null`, or an
-// alias of one) makes the key optional there; it is no type of its own.
-function admitsNoValue(ts, checker, typeNode) {
-  if (!typeNode) return false
-  const { Never, Undefined, Null, Void } = ts.TypeFlags
-  const type = checker.getTypeFromTypeNode(typeNode)
-  const members = type.isUnion() ? type.types : [type]
-  return members.every(
-    member => member.flags & (Never | Undefined | Null | Void),
-  )
-}
 
 function collectPropsFromUnion(ts, checker, unionNode, propsMap, walk) {
   const memberMaps = []
