@@ -22,12 +22,12 @@ type ∈ boolean | string | number | enum | slot | function | unknown
 
 - `values` — present only when `type: "enum"`, the canonical values in code casing.
 - `type: "slot"` — arbitrary renderable content (React's `ReactNode`, roughly). A claim, made only for a type that says so.
-- `type: "unknown"` — the type could not be resolved (an unresolvable import, a path alias with no tsconfig, …), or it is one the vocabulary has no word for (an object type, `boolean | "indeterminate"`). **Not `"slot"`** — the parity check declines the comparison for an unknown-typed prop rather than inventing a mismatch against whatever the contract declares.
+- `type: "unknown"` — the type could not be resolved (an unresolvable import, a path alias with no tsconfig, …), or it is one the vocabulary has no word for (an object type, `boolean | "indeterminate"`). **Not `"slot"`** — the parity check declines the comparison for an unknown-typed prop rather than inventing a mismatch against whatever the contract declares. Which of the two it was is the envelope's `uncomparableProps`, below.
 
 **Per-component envelope** (`extractComponent`):
 
 ```
-{ ok: true,  component: {file, props, name?, namedExport, partialProps?}, diagnostics: [] }
+{ ok: true,  component: {file, props, name?, namedExport, partialProps?, uncomparableProps?}, diagnostics: [] }
 { ok: false, componentConfirmed: true,  component: null, diagnostics: [...] }  // component found, props unreadable
 { ok: false, componentConfirmed: false, component: null, diagnostics: [...] }  // no component here at all
 ```
@@ -35,6 +35,8 @@ type ∈ boolean | string | number | enum | slot | function | unknown
 `name` is the declaration's own exported identifier when one was read, and `namedExport` says whether it is a NAMED export (`export const X`, `export function X`) rather than the file's default export — what a generated import of the component has to match.
 
 `partialProps: true` says some part of the props type could not be read — a third-party or unresolvable type, a mapped type — so a prop missing from `props` may still exist. The parity check then never reports a contracted prop as missing from code; absence is evidence only when every part was read. Present only when true.
+
+`uncomparableProps` names the `unknown` props whose type WAS read and is only one the vocabulary has no word for: a ref, a `Date`, an array, an object. The parity check lists them in one `prop-types-not-compared` diagnostic per contract; an `unknown` prop it does not name could not be found, and is a `components/prop-type-unresolved` finding. A type built from a name that was not found (`Missing[]`, `keyof typeof missing`) is not in the list, whatever the compiler made of it. It sits beside `props` rather than in it because `props` is what `codeHash` hashes. Present only when it names something.
 
 **Which component.** A file can export more than one function. Both readers take an optional `title` (the whole-set forms a `titles` map from file label to one title or several) and census the export carrying that name, never simply the first one in the file, or else the default export, never another export under another name; with no title, the one named after the file. A titled miss is `no-component-found`, naming the components the file does export. The CLI passes each contract's `title`, keyed by its `sources.code.path`, in `audit` and `snapshot` alike; a file two contracts name under different titles is read once for each, and each entry carries its `title`.
 

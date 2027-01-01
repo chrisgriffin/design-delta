@@ -930,6 +930,33 @@ const isStringLike = (ts, type) =>
       ts.TypeFlags.TemplateLiteral),
   )
 
+// Whether a name the type is written with was not found: a type reference,
+// `typeof` query or `import()` type the checker can only call `any`. What it
+// then makes of the whole says nothing about the code: `keyof typeof missing`
+// reads as every possible key. Looks through the project's own aliases.
+function namesUnfoundType(ts, checker, typeNode, seen = new Set()) {
+  if (seen.has(typeNode)) return false
+  seen.add(typeNode)
+  const isReference = ts.isTypeReferenceNode(typeNode)
+  if (
+    (isReference ||
+      ts.isTypeQueryNode(typeNode) ||
+      ts.isImportTypeNode(typeNode)) &&
+    checker.getTypeFromTypeNode(typeNode).flags & ts.TypeFlags.Any
+  )
+    return true
+  const unfound = node => namesUnfoundType(ts, checker, node, seen)
+  const declarations = isReference
+    ? firstPartyDeclarations(ts, checker, typeNode.typeName)
+    : null
+  return (
+    (declarations ?? [])
+      .filter(ts.isTypeAliasDeclaration)
+      .some(alias => unfound(alias.type)) ||
+    Boolean(ts.forEachChild(typeNode, unfound))
+  )
+}
+
 /**
  * Map one prop's type node to the contract's vocabulary
  * (`boolean|string|number|enum|slot|function`), with `values` for a union of
@@ -943,7 +970,9 @@ const isStringLike = (ts, type) =>
  * says so (`ReactNode` and its kin). A type this classifier does not know is
  * `unknown`, never `slot` (issue #131): calling `boolean | "indeterminate"`
  * a slot turned a type nobody classified into a confident
- * `prop-type-mismatch`.
+ * `prop-type-mismatch`. `uncomparable: true` beside it says the type WAS
+ * read and the vocabulary has no word for it (a ref, a `Date`, an array, an
+ * object); without it the type could not be found (issue #341).
  */
 function classifyPropType(ts, checker, typeNode) {
   if (!typeNode) return { type: "unknown" }
@@ -993,7 +1022,10 @@ function classifyPropType(ts, checker, typeNode) {
   // all land here. Reported as "unknown" so the parity check declines the
   // comparison instead of inventing a finding, the same way the token and
   // style checks stay silent on what they could not resolve.
-  return { type: "unknown" }
+  return type.flags & ts.TypeFlags.Any ||
+    namesUnfoundType(ts, checker, typeNode)
+    ? { type: "unknown" }
+    : { type: "unknown", uncomparable: true }
 }
 
 /**
@@ -1003,6 +1035,7 @@ function classifyPropType(ts, checker, typeNode) {
  * deduplicated. All the same scalar → that scalar. Anything else is
  * `unknown` — two members disagreeing on a prop's kind is a shape this
  * vocabulary cannot express, and a parity check declines rather than picks.
+ * It is `uncomparable` only when every member's own type was read.
  */
 function classifyAlternatives(ts, checker, typeNodes) {
   const classified = typeNodes.map(node => classifyPropType(ts, checker, node))
@@ -1014,8 +1047,11 @@ function classifyAlternatives(ts, checker, typeNodes) {
     return { type: "enum", values }
   }
   const kinds = new Set(classified.map(c => c.type))
-  if (kinds.size === 1) return { type: classified[0].type }
-  return { type: "unknown" }
+  if (kinds.size === 1 && !kinds.has("unknown"))
+    return { type: classified[0].type }
+  return classified.every(c => c.type !== "unknown" || c.uncomparable)
+    ? { type: "unknown", uncomparable: true }
+    : { type: "unknown" }
 }
 
 // ---------------------------------------------------------------------------
@@ -1045,10 +1081,13 @@ function classifyAlternatives(ts, checker, typeNodes) {
  * @param {string} [options.title] the PascalCase title of the contract that
  *   names this file: the export under that name is the component, never the
  *   first one in the file (issue #131, `find.mjs`)
- * @returns {{ok: boolean, componentConfirmed?: boolean, component: {file: string, props: object[], name?: string, namedExport: boolean, partialProps?: true}|null, diagnostics: object[]}}
+ * @returns {{ok: boolean, componentConfirmed?: boolean, component: {file: string, props: object[], name?: string, namedExport: boolean, partialProps?: true, uncomparableProps?: string[]}|null, diagnostics: object[]}}
  *   `partialProps` is set when some arm of the props type could not be read
  *   (a third-party or unresolvable type, a mapped type), so a prop absent
  *   from `props` may still exist (issue #131)
+ *   `uncomparableProps` names the `unknown` props whose type was read but is
+ *   one the vocabulary has no word for (issue #341); an `unknown` prop it
+ *   does not name has a type that could not be found
  *   `component.name` is the component's own exported identifier when a
  *   declaration could resolve one (issue #321) — absent when it could not,
  *   never a filename-derived guess
@@ -1212,6 +1251,7 @@ function readComponent({ ts, file, program, sourceFile }, title) {
   if (wrapper || !target.paramTypeNode) walk.partial = true
   const defaults = collectDefaults(ts, target.bindingPattern)
 
+  const uncomparableProps = []
   const props = [...propsMap.entries()]
     .map(([name, member]) => {
       const classified = member.fixed
@@ -1219,6 +1259,7 @@ function readComponent({ ts, file, program, sourceFile }, title) {
         : member.alternatives
           ? classifyAlternatives(ts, checker, member.alternatives)
           : classifyPropType(ts, checker, member.typeNode)
+      if (classified.uncomparable) uncomparableProps.push(name)
       const prop = { name, type: classified.type }
       if (classified.values) prop.values = classified.values
       if (defaults.has(name)) prop.default = defaults.get(name)
@@ -1237,6 +1278,12 @@ function readComponent({ ts, file, program, sourceFile }, title) {
       // unresolvable type, a mapped type — so a prop missing from `props`
       // may still exist (issue #131). Present only when true.
       ...(walk.partial ? { partialProps: true } : {}),
+      // The `unknown` props whose type was read but has no word in the
+      // vocabulary (issue #341). Beside `props` rather than in it: `props` is
+      // what `codeHash` hashes, and nothing about the code differs.
+      ...(uncomparableProps.length > 0
+        ? { uncomparableProps: uncomparableProps.sort(compareStrings) }
+        : {}),
     },
     diagnostics: [],
   }

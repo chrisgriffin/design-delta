@@ -45,7 +45,8 @@
  *     `side: "design"` — not a special case here, a consequence of the input
  *     shape. Likewise `components/prop-type-unresolved` — a design provider's
  *     own type vocabulary always resolves to a known contract type or is
- *     skipped, never "unknown".
+ *     skipped, never "unknown". On the code side it means the type could not
+ *     be FOUND; one that was read but has no contract word is a diagnostic.
  *
  * ENUM PARITY is EXACT and case-sensitive (ADR-001 D1's carried-forward
  * lesson: `Size`/`SM` vs `size`/`sm` is drift, never a near-match) — compared
@@ -198,7 +199,7 @@ export const RULES = [
     surface: "components",
     defaultSeverity: "review",
     description:
-      "A prop's type could not be resolved in code, so the contract's declared type was neither confirmed nor contradicted. Code-only: the design provider's own type vocabulary always resolves or is skipped, never \"unknown\".",
+      "A prop's type could not be resolved in code, so the contract's declared type was neither confirmed nor contradicted. A type that resolved but that a contract has no word for (an array, a date, an object) is not this finding: the run lists it under its diagnostics as `prop-types-not-compared`. Code-only: the design provider's own type vocabulary always resolves or is skipped, never \"unknown\".",
   },
   {
     id: "components/enum-values-mismatch",
@@ -813,6 +814,9 @@ function checkVariantCombinations(id, contract, apiView, designEntry, emit) {
  *   `checkDesignProps` for a MATCHED entry; omitted/empty means the matched
  *   design component simply has no props to compare (a legitimate state, not
  *   a caller error).
+ * @param {object[]} [diagnostics] where the check says what it could not
+ *   compare without that being drift, `prop-types-not-compared`; the caller
+ *   reports them beside its own (issue #341)
  * @returns {object[]} findings, in `core/findings.mjs`'s deterministic order
  */
 export function runComponentsCheck(
@@ -821,6 +825,7 @@ export function runComponentsCheck(
   config = {},
   usageCensus,
   designCensus,
+  diagnostics = [],
 ) {
   const { rules: rulesConfig } = resolveConfig(config)
   const findings = []
@@ -976,6 +981,8 @@ export function runComponentsCheck(
     }
 
     const codeProps = new Map(component.props.map(prop => [prop.name, prop]))
+    const uncomparable = new Set(component.uncomparableProps)
+    const notCompared = []
 
     for (const name of Object.keys(apiView).sort(compareEntities)) {
       const propSpec = apiView[name]
@@ -1017,7 +1024,13 @@ export function runComponentsCheck(
       // it would turn "we could not look" into "we looked and it is wrong",
       // which is exactly the false finding this engine exists to avoid; the
       // gap is reported at `review` instead, so it stays visible.
-      if (codeProp.type === "unknown") {
+      //
+      // A type that WAS read but has no word in the contract's vocabulary
+      // cannot be compared either, but nobody can act on that, so it is no
+      // finding: the run says it once below (issue #341).
+      if (uncomparable.has(name)) {
+        notCompared.push(name)
+      } else if (codeProp.type === "unknown") {
         emit("components/prop-type-unresolved", {
           side: "code",
           entity: id,
@@ -1095,6 +1108,13 @@ export function runComponentsCheck(
         })
       }
     }
+
+    if (notCompared.length > 0)
+      diagnostics.push({
+        code: "prop-types-not-compared",
+        file: codePath,
+        message: `the code type of prop(s) ${notCompared.map(name => `"${name}"`).join(", ")} was read, but a contract has no word for it, so contract "${id}" was not compared on it`,
+      })
 
     // A prop the contract accounts for in `codegen` rather than in `props` is
     // NOT unexpected. `codegen.className: true` is the contract saying, in the
