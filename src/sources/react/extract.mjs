@@ -948,13 +948,15 @@ function namesUnfoundType(ts, checker, typeNode, seen = new Set()) {
   if (seen.has(typeNode) || ts.isTypeLiteralNode(typeNode)) return false
   seen.add(typeNode)
   const unfound = node => namesUnfoundType(ts, checker, node, seen)
-  const isReference = ts.isTypeReferenceNode(typeNode)
-  const aliases = (
-    (isReference && firstPartyDeclarations(ts, checker, typeNode.typeName)) ||
-    []
-  ).filter(ts.isTypeAliasDeclaration)
+  const aliases = ts.isTypeReferenceNode(typeNode)
+    ? (firstPartyDeclarations(ts, checker, typeNode.typeName) ?? []).filter(
+        ts.isTypeAliasDeclaration,
+      )
+    : []
   const isName =
-    isReference || ts.isTypeQueryNode(typeNode) || ts.isImportTypeNode(typeNode)
+    ts.isTypeReferenceNode(typeNode) ||
+    ts.isTypeQueryNode(typeNode) ||
+    ts.isImportTypeNode(typeNode)
   if (
     isName &&
     aliases.length === 0 &&
@@ -980,7 +982,7 @@ function namesUnfoundType(ts, checker, typeNode, seen = new Set()) {
  * says so (`ReactNode` and its kin). A type this classifier does not know is
  * `unknown`, never `slot` (issue #131): calling `boolean | "indeterminate"`
  * a slot turned a type nobody classified into a confident
- * `prop-type-mismatch`. `uncomparable: true` beside it says the type WAS
+ * `prop-type-mismatch`. `uncomparable` beside it says the type WAS
  * read and the vocabulary has no word for it (a ref, a `Date`, an array, an
  * object); without it the type could not be found (issue #341).
  */
@@ -1032,9 +1034,11 @@ function classifyPropType(ts, checker, typeNode) {
   // all land here. Reported as "unknown" so the parity check declines the
   // comparison instead of inventing a finding, the same way the token and
   // style checks stay silent on what they could not resolve.
-  return isUndecided(ts, type) || namesUnfoundType(ts, checker, typeNode)
-    ? { type: "unknown" }
-    : { type: "unknown", uncomparable: true }
+  return {
+    type: "unknown",
+    uncomparable:
+      !isUndecided(ts, type) && !namesUnfoundType(ts, checker, typeNode),
+  }
 }
 
 /**
@@ -1058,9 +1062,10 @@ function classifyAlternatives(ts, checker, typeNodes) {
   const kinds = new Set(classified.map(c => c.type))
   if (kinds.size === 1 && !kinds.has("unknown"))
     return { type: classified[0].type }
-  return classified.every(c => c.type !== "unknown" || c.uncomparable)
-    ? { type: "unknown", uncomparable: true }
-    : { type: "unknown" }
+  return {
+    type: "unknown",
+    uncomparable: classified.every(c => c.type !== "unknown" || c.uncomparable),
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1287,9 +1292,8 @@ function readComponent({ ts, file, program, sourceFile }, title) {
       // unresolvable type, a mapped type — so a prop missing from `props`
       // may still exist (issue #131). Present only when true.
       ...(walk.partial ? { partialProps: true } : {}),
-      // The `unknown` props whose type was read but has no word in the
-      // vocabulary (issue #341). Beside `props` rather than in it: `props` is
-      // what `codeHash` hashes, and nothing about the code differs.
+      // Beside `props` rather than in it: `props` is what `codeHash` hashes,
+      // and nothing about the code differs (issue #341).
       ...(uncomparableProps.length > 0
         ? { uncomparableProps: uncomparableProps.sort(compareStrings) }
         : {}),

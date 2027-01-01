@@ -45,8 +45,7 @@
  *     `side: "design"` — not a special case here, a consequence of the input
  *     shape. Likewise `components/prop-type-unresolved` — a design provider's
  *     own type vocabulary always resolves to a known contract type or is
- *     skipped, never "unknown". On the code side it means the type could not
- *     be FOUND; one that was read but has no contract word is a diagnostic.
+ *     skipped, never "unknown".
  *
  * ENUM PARITY is EXACT and case-sensitive (ADR-001 D1's carried-forward
  * lesson: `Size`/`SM` vs `size`/`sm` is drift, never a near-match) — compared
@@ -777,6 +776,33 @@ function checkVariantCombinations(id, contract, apiView, designEntry, emit) {
 // ---------------------------------------------------------------------------
 
 /**
+ * What `runComponentsCheck` left uncompared without that being drift: each
+ * contract's props whose code type was read but is one a contract has no word
+ * for (issue #341), as one diagnostic per contract. A prop whose `code` marker
+ * says not to compare it is not named. Takes the same contracts and census.
+ *
+ * @param {Array<{id: string, contract: object}>} contracts
+ * @param {{components: Array<{file: string, title?: string, uncomparableProps?: string[]}>}} codeCensus
+ * @returns {Array<{code: string, file: string, message: string}>}
+ */
+export function uncomparedPropTypes(contracts, codeCensus) {
+  const componentFor = componentLookup(codeCensus.components)
+  return sortById(contracts).flatMap(({ id, contract }) => {
+    const component = componentFor(contract)
+    const apiView = contractApiView(contract)
+    const names = (component?.uncomparableProps ?? []).filter(
+      name => Object.hasOwn(apiView, name) && !apiView[name].code,
+    )
+    if (names.length === 0) return []
+    return {
+      code: "prop-types-not-compared",
+      file: component.file,
+      message: `contract "${id}" was not compared on the type of ${formatList(names.map(name => `"${name}"`))}: the code's type was read, but a contract has no word for it`,
+    }
+  })
+}
+
+/**
  * Compare every loaded contract's declared props against the code-side prop
  * census and emit D5 findings. Pure — never reads fs/network, never mutates
  * its arguments.
@@ -814,9 +840,6 @@ function checkVariantCombinations(id, contract, apiView, designEntry, emit) {
  *   `checkDesignProps` for a MATCHED entry; omitted/empty means the matched
  *   design component simply has no props to compare (a legitimate state, not
  *   a caller error).
- * @param {object[]} [diagnostics] where the check says what it could not
- *   compare without that being drift, `prop-types-not-compared`; the caller
- *   reports them beside its own (issue #341)
  * @returns {object[]} findings, in `core/findings.mjs`'s deterministic order
  */
 export function runComponentsCheck(
@@ -825,7 +848,6 @@ export function runComponentsCheck(
   config = {},
   usageCensus,
   designCensus,
-  diagnostics = [],
 ) {
   const { rules: rulesConfig } = resolveConfig(config)
   const findings = []
@@ -982,7 +1004,6 @@ export function runComponentsCheck(
 
     const codeProps = new Map(component.props.map(prop => [prop.name, prop]))
     const uncomparable = new Set(component.uncomparableProps)
-    const notCompared = []
 
     for (const name of Object.keys(apiView).sort(compareEntities)) {
       const propSpec = apiView[name]
@@ -1027,16 +1048,15 @@ export function runComponentsCheck(
       //
       // A type that WAS read but has no word in the contract's vocabulary
       // cannot be compared either, but nobody can act on that, so it is no
-      // finding: the run says it once below (issue #341).
-      if (uncomparable.has(name)) {
-        notCompared.push(name)
-      } else if (codeProp.type === "unknown") {
-        emit("components/prop-type-unresolved", {
-          side: "code",
-          entity: id,
-          message: `prop "${name}" could not have its type resolved in code — the contract's "${propSpec.type}" is neither confirmed nor contradicted`,
-          data: { prop: name, contractType: propSpec.type },
-        })
+      // finding: `uncomparedPropTypes` says it instead (issue #341).
+      if (codeProp.type === "unknown") {
+        if (!uncomparable.has(name))
+          emit("components/prop-type-unresolved", {
+            side: "code",
+            entity: id,
+            message: `prop "${name}" could not have its type resolved in code — the contract's "${propSpec.type}" is neither confirmed nor contradicted`,
+            data: { prop: name, contractType: propSpec.type },
+          })
       } else if (propSpec.type !== codeProp.type) {
         emit("components/prop-type-mismatch", {
           side: "code",
@@ -1108,13 +1128,6 @@ export function runComponentsCheck(
         })
       }
     }
-
-    if (notCompared.length > 0)
-      diagnostics.push({
-        code: "prop-types-not-compared",
-        file: codePath,
-        message: `the code type of prop(s) ${notCompared.map(name => `"${name}"`).join(", ")} was read, but a contract has no word for it, so contract "${id}" was not compared on it`,
-      })
 
     // A prop the contract accounts for in `codegen` rather than in `props` is
     // NOT unexpected. `codegen.className: true` is the contract saying, in the

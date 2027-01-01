@@ -6,14 +6,14 @@
  * `components/prop-type-unresolved` finding.
  */
 
-import { mkdirSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 
-import { runAudit } from "../src/cli/commands/audit.mjs"
 import { runComponentsCheck } from "../src/modules/components.mjs"
 import { extractComponent } from "../src/sources/react/extract.mjs"
-import { runCommand, withSyntheticProject } from "./helpers/cli-capture.mjs"
+import { audit, auditJson } from "./helpers/cli-audit.mjs"
+import { withSyntheticProject } from "./helpers/cli-capture.mjs"
 import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
+import { useTempRoot, writeUnder } from "./helpers/temp-dir.mjs"
 
 const RULE = "components/prop-type-unresolved"
 const CODE = "prop-types-not-compared"
@@ -23,12 +23,11 @@ const FILE = `${SYNTHETIC_PATHS.componentsDir}/timeline/timeline.tsx`
 const REACT_TYPES = `export interface RefObject<T> { current: T | null }
 export type RefCallback<T> = (instance: T | null) => void
 export type Ref<T> = RefCallback<T> | RefObject<T> | null
-export type ReactNode = string | number | boolean | null | undefined
 `
 
 // Runs `fn` in a project whose one component, Timeline, takes the props
 // `members` lists, each one contracted as a slot unless `specs` says more.
-function withTimeline({ members, prelude = "", specs = {}, config }, fn) {
+function withTimeline({ members, prelude = "", specs = {} }, fn) {
   const props = Object.fromEntries(
     Object.keys(members).map(name => [
       name,
@@ -60,12 +59,10 @@ export function Timeline(props: TimelineProps) {
   }
   return withSyntheticProject(
     project => {
-      const types = join(project.root, "node_modules/react/index.d.ts")
-      mkdirSync(dirname(types), { recursive: true })
-      writeFileSync(types, REACT_TYPES)
+      writeUnder(project.root, "node_modules/react/index.d.ts", REACT_TYPES)
       return fn(project)
     },
-    { components: [timeline], ...config },
+    { components: [timeline] },
   )
 }
 
@@ -73,13 +70,9 @@ export function Timeline(props: TimelineProps) {
 // unresolved, every type finding's rule, and the not-compared diagnostics.
 const auditTypes = options =>
   withTimeline(options, async project => {
-    const { code, stdout } = await runCommand(
-      runAudit,
-      ["--components", "--json"],
-      { config: project.configPath },
-    )
+    const { code, payload } = await auditJson(project, "--components", "--json")
     expect(code).toBe(0)
-    const { findings, diagnostics } = JSON.parse(stdout)
+    const { findings, diagnostics } = payload
     const unresolved = findings.filter(({ ruleId }) => ruleId === RULE)
     return {
       unresolved: unresolved.map(({ data }) => data.prop),
@@ -110,7 +103,7 @@ describe("issue #341 — a type that was read but has no contract word", () => {
         code: CODE,
         file: FILE,
         message: expect.stringContaining(
-          '"bubbleRef", "columns", "items", "startDate"',
+          '"bubbleRef", "columns", "items" and "startDate"',
         ),
       },
     ])
@@ -121,9 +114,7 @@ describe("issue #341 — a type that was read but has no contract word", () => {
     await withTimeline(
       { members: READ, prelude: READ_PRELUDE },
       async project => {
-        const { stdout } = await runCommand(runAudit, ["--components"], {
-          config: project.configPath,
-        })
+        const { stdout } = await audit(project, "--components")
         expect(stdout).toContain(`${FILE}: [${CODE}]`)
         expect(stdout).not.toContain(RULE)
       },
@@ -248,37 +239,38 @@ type Listed<T> = { items: T[] }`,
 })
 
 describe("issue #341 — a census of one component's own file", () => {
-  const uncomparable = (arms, generics = "") =>
-    withTimeline({ members: {} }, ({ root }) => {
-      const file = join(root, "Sample.tsx")
-      writeFileSync(
-        file,
-        `import type { Missing } from "@/not/there"
+  const temp = useTempRoot("dd-prop-type-")
+  const uncomparable = (arms, generics = "") => {
+    writeUnder(
+      temp.root,
+      "Sample.tsx",
+      `import type { Missing } from "@/not/there"
 export function Sample${generics}(props: ${arms}) { return null }`,
-      )
-      return extractComponent(file, { root }).component.uncomparableProps
-    })
+    )
+    const { component } = extractComponent(join(temp.root, "Sample.tsx"))
+    return component.uncomparableProps
+  }
 
-  it("counts a union's prop when every member's type was", async () => {
-    expect(await uncomparable('{ m: "a" } | { m: number }')).toEqual(["m"])
-    expect(await uncomparable("{ m: Date } | { m: string[] }")).toEqual(["m"])
+  it("counts a union's prop when every member's type was", () => {
+    expect(uncomparable('{ m: "a" } | { m: number }')).toEqual(["m"])
+    expect(uncomparable("{ m: Date } | { m: string[] }")).toEqual(["m"])
   })
 
-  it("does not when one member's type was not found", async () => {
-    expect(await uncomparable("{ m: Missing } | { m: Date }")).toBeUndefined()
+  it("does not when one member's type was not found", () => {
+    expect(uncomparable("{ m: Missing } | { m: Date }")).toBeUndefined()
   })
 
   // What a parameter stands for is the caller's to say, so nothing was read.
-  it("does not count a type its own parameter decides", async () => {
+  it("does not count a type its own parameter decides", () => {
     expect(
-      await uncomparable(
+      uncomparable(
         "{ a: T; b: T | boolean; c: keyof T; d: T[]; e: T['x'] }",
         "<T extends { x: unknown }>",
       ),
     ).toEqual(["d"])
   })
 
-  it("counts a length beside a number", async () => {
-    expect(await uncomparable("{ w: number | `${number}px` }")).toEqual(["w"])
+  it("counts a length beside a number", () => {
+    expect(uncomparable("{ w: number | `${number}px` }")).toEqual(["w"])
   })
 })

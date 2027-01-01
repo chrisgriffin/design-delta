@@ -94,6 +94,7 @@ export {
   RULES as componentsRules,
   registry as componentsRuleRegistry,
   runComponentsCheck,
+  uncomparedPropTypes,
 } from "./modules/components.mjs"
 
 export {

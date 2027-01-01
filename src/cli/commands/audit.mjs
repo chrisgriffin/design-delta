@@ -197,6 +197,7 @@ import {
   RULES as componentRules,
   registry as componentRegistry,
   runComponentsCheck,
+  uncomparedPropTypes,
   runBindingFilesCheck,
   runLeftoverBindingsCheck,
 } from "../../modules/components.mjs"
@@ -802,7 +803,6 @@ export async function runAudit(cmdArgv, ctx) {
     skipped: false,
   }
   let usageDiagnostics = []
-  const parityDiagnostics = []
   let componentFindings = []
   // Rules that need more than their own surface and did not get it, so an
   // exemption on one has no evidence either way.
@@ -830,7 +830,6 @@ export async function runAudit(cmdArgv, ctx) {
           config,
           usageCensus,
           designCensus,
-          parityDiagnostics,
         )
 
     if (census.skipped) {
@@ -1475,7 +1474,9 @@ export async function runAudit(cmdArgv, ctx) {
       ...(needsComponentFiles ? componentWalk.diagnostics : []),
       ...(scopes.components ? census.diagnostics : []),
       ...(scopes.components ? usageDiagnostics : []),
-      ...parityDiagnostics,
+      ...(scopes.components
+        ? uncomparedPropTypes(contractsResult.contracts, census)
+        : []),
       ...(scopes.tokens
         ? [...tokenCensus.diagnostics, ...cssVarCensus.diagnostics]
         : []),
