@@ -824,14 +824,26 @@ function referenceIsWalkable(ts, checker, nameNode) {
  * most likely to correspond to a design variant were the ones this census
  * could not see. The walk takes the UNION of the members' keys, the way the
  * type itself reads: a key present in every member is required as declared;
- * a key absent from some member, optional in some member, or typed `never`
- * in some member, is optional; a key whose members carry different types
+ * a key absent from some member, optional in some member, or typed `never`,
+ * `undefined` or `null` in some member, is optional; a key whose members carry different types
  * (`variant: "icon"` / `variant: "text"`) keeps every alternative, and the
  * classifier merges literals into one enum. Only when EVERY member is a
  * type literal or a walkable first-party reference — one member this walk
  * cannot see into means the key set is unknown, and the union is skipped
  * whole, as before.
  */
+// An arm that says a key carries nothing (`never`, `undefined`, `null`, or an
+// alias of one) makes the key optional there; it is no type of its own.
+function admitsNoValue(ts, checker, typeNode) {
+  if (!typeNode) return false
+  const { Never, Undefined, Null, Void } = ts.TypeFlags
+  const type = checker.getTypeFromTypeNode(typeNode)
+  const members = type.isUnion() ? type.types : [type]
+  return members.every(
+    member => member.flags & (Never | Undefined | Null | Void),
+  )
+}
+
 function collectPropsFromUnion(ts, checker, unionNode, propsMap, walk) {
   const memberMaps = []
   for (const member of unionNode.types) {
@@ -854,9 +866,9 @@ function collectPropsFromUnion(ts, checker, unionNode, propsMap, walk) {
   const names = new Set(memberMaps.flatMap(map => [...map.keys()]))
   for (const name of names) {
     const entries = memberMaps.map(map => map.get(name))
-    const isNever = entry =>
-      entry?.typeNode?.kind === ts.SyntaxKind.NeverKeyword
-    const present = entries.filter(entry => entry && !isNever(entry))
+    const present = entries.filter(
+      entry => entry && !admitsNoValue(ts, checker, entry.typeNode),
+    )
     const optional =
       present.length < memberMaps.length ||
       present.some(entry => entry.questionToken)

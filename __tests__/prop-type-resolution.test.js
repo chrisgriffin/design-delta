@@ -270,6 +270,29 @@ export function Sample${generics}(props: ${arms}) { return null }`,
     ).toEqual(["d"])
   })
 
+  // The arm a discriminated union gives a key it leaves out says no type.
+  it.each([
+    "href?: undefined",
+    "href: undefined",
+    "href?: null",
+    "href: undefined | null",
+    "href?: Nothing",
+    "href?: never",
+  ])("reads a prop beside an arm that says %s", arm => {
+    writeUnder(
+      temp.root,
+      "Link.tsx",
+      `type Nothing = undefined
+export function Link(props: { variant: "link"; href: string } | { variant: "button"; ${arm} }) { return null }`,
+    )
+    const { component } = extractComponent(join(temp.root, "Link.tsx"))
+    expect(component.uncomparableProps).toBeUndefined()
+    expect(component.props.find(prop => prop.name === "href")).toMatchObject({
+      type: "string",
+      required: false,
+    })
+  })
+
   it("counts a length beside a number", () => {
     expect(uncomparable("{ w: number | `${number}px` }")).toEqual(["w"])
   })
