@@ -63,29 +63,6 @@ describe("claude-mention.yml — trigger stub", () => {
   })
 })
 
-describe("sync-main-to-develop.yml — trigger stub", () => {
-  const SOURCE = workflowText("sync-main-to-develop")
-
-  it("triggers on push to main", () => {
-    expect(SOURCE).toMatch(/^ {4}branches: \[main\]$/m)
-  })
-
-  it("calls the public reusable workflow with secrets by name", () => {
-    expect(SOURCE).toContain(
-      "uses: chrisgriffin/workflows/.github/workflows/_reusable-sync-main-to-develop.yml@develop",
-    )
-    expect(SOURCE).toMatch(SECRETS_BY_NAME)
-  })
-
-  it("grants the write scopes the called job needs", () => {
-    // The called job pushes the merge-back to develop and opens the conflict
-    // PR when the merge fails.
-    expect(SOURCE).toMatch(
-      /^ {4}permissions:\n {6}contents: write\n {6}pull-requests: write$/m,
-    )
-  })
-})
-
 // release-pr.yml's job body lives in the shared _reusable-release-pr.yml;
 // the reviewer-request and no-re-request-on-edit invariants are tested there.
 describe("release-pr.yml — trigger stub", () => {

@@ -717,18 +717,32 @@ function resolveOpacityExtension(token, tokensSet, { key, scale }, mode) {
 
 // The same token with its extension's opacity multiplied into the color's
 // own alpha — a new object, never a mutation of Terrazzo's own token.
+// A gradient's opacity applies to every stop (#328).
 function withOpacity(token, alpha) {
+  const scale = color =>
+    isPlainObject(color) && Array.isArray(color.components)
+      ? { ...color, alpha: (color.alpha ?? 1) * alpha }
+      : null
   const value = token.$value
-  if (!isPlainObject(value) || !Array.isArray(value.components)) return null
+  let scaled
+  if (token.$type === "gradient" && Array.isArray(value)) {
+    const stops = value.map(stop => {
+      const color = scale(stop?.color)
+      return color && { ...stop, color }
+    })
+    if (stops.length > 0 && !stops.includes(null)) scaled = stops
+  } else scaled = scale(value)
+  if (!scaled) return null
   return {
     ...token,
-    $value: { ...value, alpha: (value.alpha ?? 1) * alpha },
+    $value: scaled,
     // `cssValue` resolves through `transformAlias` when a token aliases
-    // another, which would hand back the TARGET's value and lose the alpha
-    // applied here — this token's value is its own now, so the alias links
-    // are dropped for that one call (the census entry keeps them).
+    // another (or a stop does), which would hand back the TARGET's value and
+    // lose the alpha applied here — this token's value is its own now, so the
+    // alias links are dropped for that one call (the census entry keeps them).
     aliasOf: undefined,
     aliasChain: undefined,
+    partialAliasOf: undefined,
   }
 }
 
@@ -767,12 +781,26 @@ function readToken(authored, tokensSet, opacity, mode) {
 // link is read as it is censused and the alphas multiply.
 function censusedValue(token, tokensSet, opacity, mode) {
   const target = token.aliasChain?.[0] && tokensSet[token.aliasChain[0]]
-  if (!target) return token.$value
+  if (!target) return censusedStops(token, tokensSet, opacity, mode)
   const read = readToken(target, tokensSet, opacity, mode).token
   // An applied opacity drops the alias links; a link without one keeps them.
   return read.aliasChain?.length
     ? censusedValue(read, tokensSet, opacity, mode)
-    : read.$value
+    : censusedStops(read, tokensSet, opacity, mode)
+}
+
+// A gradient's stops with each aliased stop color read as it is censused, so
+// a stop's own opacity survives the gradient's alias links being dropped.
+function censusedStops(token, tokensSet, opacity, mode) {
+  const { $type, $value, partialAliasOf } = token
+  if ($type !== "gradient" || !Array.isArray($value)) return $value
+  if (!Array.isArray(partialAliasOf)) return $value
+  return $value.map((stop, i) => {
+    const ref = partialAliasOf[i]?.color
+    if (typeof ref !== "string" || !tokensSet[ref]) return stop
+    const link = { $value: stop.color, aliasChain: [ref] }
+    return { ...stop, color: censusedValue(link, tokensSet, opacity, mode) }
+  })
 }
 
 function isPlainObject(value) {

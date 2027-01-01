@@ -24,6 +24,16 @@ import {
 const RULE = "tokens/emitted-value-mismatch"
 const PREFIX = "--acme-"
 
+// The config the opacity-extension describes (#649, #328) share.
+const OPACITY_CONFIG = {
+  conventions: { cssVarPrefix: PREFIX, opacityExtension: "acme.opacity" },
+  paths: {
+    tokensFile: "tokens.json",
+    componentsDir: "ui",
+    styleRoots: ["theme"],
+  },
+}
+
 // ---------------------------------------------------------------------------
 // canonicalCssValue
 // ---------------------------------------------------------------------------
@@ -477,14 +487,7 @@ describe(`${RULE} — an opacity extension on a token with modes (#649)`, () => 
   })
   afterEach(() => rmSync(root, { recursive: true, force: true }))
 
-  const config = {
-    conventions: { cssVarPrefix: PREFIX, opacityExtension: "acme.opacity" },
-    paths: {
-      tokensFile: "tokens.json",
-      componentsDir: "ui",
-      styleRoots: ["theme"],
-    },
-  }
+  const config = OPACITY_CONFIG
 
   const findings = lightValue =>
     modeFindings(root, config, "border-alpha", ["#e7e1d51a", lightValue])
@@ -497,6 +500,129 @@ describe(`${RULE} — an opacity extension on a token with modes (#649)`, () => 
     const list = await findings("#0f0f0f")
     expect(list).toHaveLength(1)
     expect(list[0].data.expected).not.toContain("#0f0f0f")
+  })
+})
+
+describe(`${RULE} — a gradient inside its CSS function (#328)`, () => {
+  let root
+  const stops = [
+    { color: { colorSpace: "srgb", components: [1, 0, 0] }, position: 0 },
+    { color: { colorSpace: "srgb", components: [0, 0, 1] }, position: 1 },
+  ]
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "dd-emitted-gradient-"))
+    mkdirSync(join(root, "ui"))
+    mkdirSync(join(root, "theme"))
+    writeFileSync(
+      join(root, "tokens.json"),
+      JSON.stringify({
+        acme: {
+          opacity: { 50: { $type: "number", $value: 0.5 } },
+          glow: { $type: "gradient", $value: stops },
+          haze: {
+            $type: "gradient",
+            $value: stops,
+            $extensions: { "acme.opacity": "{acme.opacity.50}" },
+          },
+          red: {
+            $type: "color",
+            $value: { colorSpace: "srgb", components: [1, 0, 0] },
+            $extensions: { "acme.opacity": "{acme.opacity.50}" },
+          },
+          veil: {
+            $type: "gradient",
+            $value: [{ ...stops[0], color: "{acme.red}" }, stops[1]],
+            $extensions: { "acme.opacity": "{acme.opacity.50}" },
+          },
+        },
+      }),
+    )
+  })
+  afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+  const config = OPACITY_CONFIG
+
+  async function findings(glow, haze = "#ff000080 0%, #0000ff80 100%") {
+    writeFileSync(
+      join(root, "theme", "tokens.css"),
+      `:root { --acme-glow: ${glow}; --acme-haze: ${haze}; }\n`,
+    )
+    const tokenCensus = await censusTokens(config, { root })
+    return runTokensCheck(
+      tokenCensus,
+      censusCssVars(config, { root }),
+      config,
+    ).filter(f => f.ruleId === RULE)
+  }
+
+  it.each([
+    "linear-gradient(90deg, #ff0000 0%, #0000ff 100%)",
+    "linear-gradient(to right, rgb(100% 0% 0%) 0%, #00f 100%)",
+    "linear-gradient(#f00 0%, #00f 100%)",
+    "radial-gradient(circle at center, #f00 0%, #00f 100%)",
+    "conic-gradient(from 45deg, #f00 0%, #00f 100%)",
+    "linear-gradient(calc(45deg + 45deg), #f00 0%, #00f 100%)",
+    "#f00 0%, #00f 100%",
+  ])("raises nothing for the same stops emitted as %s", async css => {
+    expect(await findings(css)).toEqual([])
+  })
+
+  it.each([
+    "linear-gradient(90deg, #ff0000 0%, #00ff00 100%)",
+    "linear-gradient(90deg, #ff0000 0%, #0000ff 50%)",
+    "linear-gradient(#000 0%, #f00 0%, #00f 100%)",
+    "linear-gradient(90deg, #ff0000 0%, #0000ff 100%), #fff",
+    "linear-gradient(#f00 0%), linear-gradient(#00f 100%)",
+    "linear-gradient(currentcolor 0%, #f00 0%, #00f 100%)",
+    "radial-gradient(canvas, #f00 0%, #00f 100%)",
+  ])("still raises for another color or position: %s", async css => {
+    const list = await findings(css)
+    expect(list.map(f => f.entity)).toEqual(["--acme-glow"])
+  })
+
+  it("applies an opacity extension to every stop before comparing", async () => {
+    expect(
+      await findings(
+        "#f00 0%, #00f 100%",
+        "linear-gradient(90deg, rgb(100% 0% 0% / 0.5) 0%, #0000ff80 100%)",
+      ),
+    ).toEqual([])
+    const opaque = await findings(
+      "#f00 0%, #00f 100%",
+      "linear-gradient(90deg, #ff0000 0%, #0000ff 100%)",
+    )
+    expect(opaque.map(f => f.entity)).toEqual(["--acme-haze"])
+  })
+
+  it.each([[[]], [[{ position: 0 }]]])(
+    "keeps the not-a-color diagnostic for a gradient of %j",
+    async value => {
+      writeFileSync(
+        join(root, "tokens.json"),
+        JSON.stringify({
+          acme: {
+            opacity: { 50: { $type: "number", $value: 0.5 } },
+            glow: {
+              $type: "gradient",
+              $value: value,
+              $extensions: { "acme.opacity": "{acme.opacity.50}" },
+            },
+          },
+        }),
+      )
+      const { diagnostics } = await censusTokens(config, { root })
+      expect(diagnostics.map(d => d.message)).toContain(
+        '"acme.glow" carries a "acme.opacity" extension but its own value is not a color — no opacity applied',
+      )
+    },
+  )
+
+  it("multiplies a gradient's opacity into a stop that aliases a translucent color", async () => {
+    const { tokens } = await censusTokens(config, { root })
+    const veil = tokens.find(t => t.id === "acme.veil")
+    expect(canonicalCssValue(veil.cssValue)).toBe(
+      canonicalCssValue("rgb(100% 0% 0% / 0.25) 0%, #0000ff80 100%"),
+    )
   })
 })
 

@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url"
 
 import { runVerify } from "../src/cli/commands/verify.mjs"
 import { captureIo } from "./helpers/cli-capture.mjs"
+import { installEngine } from "./helpers/installed-engine.mjs"
 import {
   makeTempRoot,
   removeTempRoot,
@@ -84,6 +85,7 @@ beforeEach(() => {
     join(HERE, "../node_modules/typescript"),
     join(root, "node_modules/typescript"),
   )
+  installEngine(root)
   bin = join(root, ".bin")
   mkdirSync(bin)
   writeFileSync(

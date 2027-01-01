@@ -18,7 +18,7 @@
  *      `styles` naming an element `anatomy` never declared, a `children`
  *      entry with no node behind it, a cycle in the anatomy tree, a
  *      `{$prop: …}` binding or a `presentIf` naming a prop that isn't
- *      declared, an enum prop whose `default` isn't one of its own `values`,
+ *      declared or a value that prop does not take, an enum prop whose `default` isn't one of its own `values`,
  *      a style variant's `when` naming an undeclared prop or an out-of-set
  *      value, an `instanceOf: "#/subcomponents/X"` pointing at nothing, two
  *      `anatomy.$variants` entries claiming the same root element, and a
@@ -378,6 +378,7 @@ function checkAnatomyNodes(
     knownNodes,
     propNames,
     knownProps,
+    props,
     subcomponentNames,
     push,
   },
@@ -410,14 +411,19 @@ function checkAnatomyNodes(
       }
     }
 
-    if (typeof node.presentIf === "string" && !propNames.has(node.presentIf)) {
+    const gate = isPlainObject(node.presentIf) ? node.presentIf : null
+    const gateProp = gate ? gate.prop : node.presentIf
+    const gatePath = gate ? `${name}.presentIf.prop` : `${name}.presentIf`
+    if (typeof gateProp === "string" && !propNames.has(gateProp)) {
       push({
         code: "unknown-present-if-prop",
-        path: pathAt(`${name}.presentIf`),
-        message: `anatomy node "${name}" is conditional on prop "${node.presentIf}", which is not declared in props${
+        path: pathAt(gatePath),
+        message: `anatomy node "${name}" is conditional on prop "${gateProp}", which is not declared in props${
           knownProps ? ` (declared: ${knownProps})` : ""
         }`,
       })
+    } else if (gate && Array.isArray(gate.values)) {
+      checkPresentIfValues(name, gate, props[gateProp], { pathAt, push })
     }
 
     if (
@@ -437,6 +443,28 @@ function checkAnatomyNodes(
       }
     }
   }
+}
+
+// The values a `{prop, values}` gate names (issue #326): each one the prop
+// takes, an enum's own values or a boolean's two. A value no render can
+// give draws the node never, which is a contract contradicting itself.
+function checkPresentIfValues(name, gate, prop, { pathAt, push }) {
+  const takes =
+    prop?.type === "boolean"
+      ? [true, false]
+      : prop?.type === "enum" && Array.isArray(prop.values)
+        ? prop.values
+        : null
+  gate.values.forEach((value, index) => {
+    if (takes?.includes(value)) return
+    push({
+      code: "invalid-present-if-value",
+      path: pathAt(`${name}.presentIf.values[${index}]`),
+      message: takes
+        ? `anatomy node "${name}" is drawn when "${gate.prop}" is ${JSON.stringify(value)}, which is not one of that prop's values (${takes.map(v => JSON.stringify(v)).join(", ")})`
+        : `anatomy node "${name}" is drawn for values of "${gate.prop}", which is neither an enum nor a boolean prop, so it has no values to name`,
+    })
+  })
 }
 
 /** `"a" and "b"`, `"a", "b" and "c"` — a readable list of two or more names. */
@@ -510,6 +538,7 @@ function checkComponentBody(body, { prefix, subcomponentNames, push }) {
     knownNodes,
     propNames,
     knownProps,
+    props,
     subcomponentNames,
     push,
   }

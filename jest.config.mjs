@@ -58,6 +58,11 @@ export function configFor(argv) {
     // it never loads the modules the rest of the suite reaches (#179); an explicit
     // `--coverage` still overrides this.
     collectCoverage: !isPartialRun(argv),
+    // Heap builds up across the suites one worker loads under
+    // --experimental-vm-modules until it hits V8's ~2 GB default (#323). Jest
+    // restarts a worker over this limit between test files, and with a limit
+    // set it never runs in band, so a 1-worker (2-CPU) run is covered too.
+    workerIdleMemoryLimit: "1GB",
     coverageReporters: ["text-summary", "json-summary"],
     collectCoverageFrom: ["src/**/*.mjs", "scripts/**/*.mjs"],
     coverageThreshold: {

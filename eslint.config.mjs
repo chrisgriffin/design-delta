@@ -1,4 +1,4 @@
-import base from "@chrisgriffin/config/eslint"
+import base from "@chrisgriffinio/config/eslint"
 import globals from "globals"
 
 export default [

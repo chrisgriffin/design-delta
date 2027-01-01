@@ -61,3 +61,17 @@ describe("jest.config.mjs checks coverage only on the full run (#179)", () => {
     expect((await configForArgs(["sarif"])).collectCoverage).toBe(false)
   })
 })
+
+describe("jest.config.mjs recycles a worker before it runs out of heap (#323)", () => {
+  // Memory builds up across the suites one worker loads under
+  // --experimental-vm-modules until it hits V8's ~2 GB default heap (#323). A
+  // limit well under that restarts the worker between test files, and Jest
+  // also uses a worker instead of running in band once a limit is set, so a
+  // 2-CPU machine (one worker) gets the same protection.
+  test("sets workerIdleMemoryLimit under the default heap on every run", async () => {
+    for (const args of [[], ["sarif"], ["--maxWorkers", "1"]]) {
+      const { workerIdleMemoryLimit } = configFor(await buildArgv(args))
+      expect(workerIdleMemoryLimit).toBe("1GB")
+    }
+  })
+})

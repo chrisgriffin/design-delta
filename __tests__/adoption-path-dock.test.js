@@ -7,7 +7,8 @@
  * rule and entity, and never a silent pass when verify could not run.
  *
  * `npx` is a stub on `PATH` that runs this checkout's own CLI, so the hook
- * runs unchanged and reads what `verify --json` really writes.
+ * runs unchanged and reads what `verify --json` really writes; the project
+ * has this checkout installed, which the hook looks for first (#317).
  */
 
 import { spawnSync } from "node:child_process"
@@ -29,6 +30,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { renderHookTemplate } from "../src/cli/commands/dock.mjs"
+import { installEngine } from "./helpers/installed-engine.mjs"
 import { createSyntheticProject } from "./helpers/synthetic-project.mjs"
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "../src/cli/main.mjs")
@@ -64,6 +66,7 @@ function runHook({
   const hook = join(root, dir, "hooks/design-delta-verify.mjs")
   mkdirSync(dirname(hook), { recursive: true })
   writeFileSync(hook, renderHookTemplate(dir))
+  installEngine(root)
   const [file, argv, path] = command
     ? ["/bin/sh", ["-c", command], `${bin}:${dirname(process.execPath)}`]
     : [process.execPath, [hook, ...args], bin]

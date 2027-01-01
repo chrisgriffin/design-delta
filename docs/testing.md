@@ -45,7 +45,7 @@ What each step of the chain checks:
 - Prettier — formatting. `.prettierignore` carves out only generated files,
   `package.json`/`package-lock.json`, build/scratch output (`coverage/`,
   `tmp-*/`), and the laid `.agents/` and `.specify/` trees.
-- `npm run lint` — ESLint, from the shared `@chrisgriffin/config` base plus
+- `npm run lint` — ESLint, from the shared `@chrisgriffinio/config` base plus
   the overrides in `eslint.config.mjs`, each with its reason.
 - `check-action.sh` — `action.yml` is a valid composite action.
 - `check-package.sh` — the published surface: `files`, `bin`, `exports` and

@@ -847,23 +847,36 @@ export async function runAudit(cmdArgv, ctx) {
     // has to match it (issue #453). Found the way `runComponentsCheck` does.
     const componentFor = componentLookup(census.components)
     const bindingEntries = []
+    const bound = []
     for (const { id, contract } of contractsResult.contracts) {
       const bindingFile = designProvider.bindingPath(contract, config)
       if (!bindingFile) continue
+      const component = componentFor(contract)
+      bound.push({
+        id,
+        bindingFile,
+        contract,
+        apiView: contractApiView(contract),
+        namedExport: component?.namedExport === true,
+        exportName: component?.exportName,
+      })
+    }
+    for (const { id, bindingFile, contract, apiView, ...exported } of bound) {
       const committedPath = join(root, bindingFile)
       const committed = existsSync(committedPath)
         ? readFileSync(committedPath, "utf8")
         : null
-      const component = componentFor(contract)
+      // Every other contract this file binds is rendered into it too, so
+      // their findings agree on what the file holds (issue #315).
+      const shared = bound.filter(
+        other => other.bindingFile === bindingFile && other.id !== id,
+      )
       const status = designProvider.bindingStatus(
         contract,
         config,
-        contractApiView(contract),
+        apiView,
         committed,
-        {
-          namedExport: component?.namedExport === true,
-          exportName: component?.exportName,
-        },
+        { ...exported, shared },
       )
       if (status.applicable && status.status !== "match")
         bindingEntries.push({
@@ -969,6 +982,9 @@ export async function runAudit(cmdArgv, ctx) {
   // Contract bindings compared with a stylesheet: at zero, nothing was graded
   // however many declarations the stylesheets hold (#216).
   let styleBindingsCount = 0
+  // A class a contract leaves out on purpose (issue #326): not a finding,
+  // and listed with the exempted ones so it never reads as checked.
+  const declinedFindings = []
   const readsPages = Boolean(config.rendered) && scopes.styles
   let renderedSkipped =
     readsPages && stagedScope ? STAGED_RENDERED_REASON : null
@@ -1004,7 +1020,10 @@ export async function runAudit(cmdArgv, ctx) {
       contractsResult.contracts,
       styleCensus,
       config,
-      { onCompared: () => (styleBindingsCount += 1) },
+      {
+        onCompared: () => (styleBindingsCount += 1),
+        onDeclined: finding => declinedFindings.push(finding),
+      },
     )
     styleCensus = {
       ...styleCensus,
@@ -1249,8 +1268,8 @@ export async function runAudit(cmdArgv, ctx) {
 
   const {
     findings: afterExemptions,
-    exempted,
-    decided,
+    exempted: exemptedByConfig,
+    decided: decidedByConfig,
   } = applyExemptions(
     [
       ...componentFindings,
@@ -1279,6 +1298,11 @@ export async function runAudit(cmdArgv, ctx) {
         ),
     },
   )
+  const declined = declinedFindings.filter(
+    finding => !stagedSkipped.has(finding.ruleId),
+  )
+  const decided = [...decidedByConfig, ...declined]
+  const exempted = exemptedByConfig + declined.length
   const sortedFindings = sortFindings(afterExemptions)
 
   // `isNew` (issue #243) — read-only against `state.json` if present. An

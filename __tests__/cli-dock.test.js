@@ -22,7 +22,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import base from "@chrisgriffin/config/eslint"
+import base from "@chrisgriffinio/config/eslint"
 import { ESLint } from "eslint"
 import yaml from "js-yaml"
 
