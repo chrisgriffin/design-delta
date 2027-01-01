@@ -930,29 +930,39 @@ const isStringLike = (ts, type) =>
       ts.TypeFlags.TemplateLiteral),
   )
 
-// Whether a name the type is written with was not found: a type reference,
-// `typeof` query or `import()` type the checker can only call `any`. What it
-// then makes of the whole says nothing about the code: `keyof typeof missing`
-// reads as every possible key. Looks through the project's own aliases.
+// Whether the checker's answer depends on something nobody told it: an
+// import it could not follow, an `any`, or the component's own type parameter.
+function isUndecided(ts, type) {
+  const { Any, InstantiableNonPrimitive, Index } = ts.TypeFlags
+  const members = type.isUnion() ? type.types : [type]
+  return members.some(
+    member => member.flags & (Any | InstantiableNonPrimitive | Index),
+  )
+}
+
+// Whether a name the type is written with was not found. What the checker
+// makes of the whole then says nothing about the code: `keyof typeof missing`
+// reads as every possible key. Looks through the project's own aliases, but
+// not at an object's members: it is an object whatever they are.
 function namesUnfoundType(ts, checker, typeNode, seen = new Set()) {
-  if (seen.has(typeNode)) return false
+  if (seen.has(typeNode) || ts.isTypeLiteralNode(typeNode)) return false
   seen.add(typeNode)
+  const unfound = node => namesUnfoundType(ts, checker, node, seen)
   const isReference = ts.isTypeReferenceNode(typeNode)
+  const aliases = (
+    (isReference && firstPartyDeclarations(ts, checker, typeNode.typeName)) ||
+    []
+  ).filter(ts.isTypeAliasDeclaration)
+  const isName =
+    isReference || ts.isTypeQueryNode(typeNode) || ts.isImportTypeNode(typeNode)
   if (
-    (isReference ||
-      ts.isTypeQueryNode(typeNode) ||
-      ts.isImportTypeNode(typeNode)) &&
+    isName &&
+    aliases.length === 0 &&
     checker.getTypeFromTypeNode(typeNode).flags & ts.TypeFlags.Any
   )
     return true
-  const unfound = node => namesUnfoundType(ts, checker, node, seen)
-  const declarations = isReference
-    ? firstPartyDeclarations(ts, checker, typeNode.typeName)
-    : null
   return (
-    (declarations ?? [])
-      .filter(ts.isTypeAliasDeclaration)
-      .some(alias => unfound(alias.type)) ||
+    aliases.some(alias => unfound(alias.type)) ||
     Boolean(ts.forEachChild(typeNode, unfound))
   )
 }
@@ -1022,8 +1032,7 @@ function classifyPropType(ts, checker, typeNode) {
   // all land here. Reported as "unknown" so the parity check declines the
   // comparison instead of inventing a finding, the same way the token and
   // style checks stay silent on what they could not resolve.
-  return type.flags & ts.TypeFlags.Any ||
-    namesUnfoundType(ts, checker, typeNode)
+  return isUndecided(ts, type) || namesUnfoundType(ts, checker, typeNode)
     ? { type: "unknown" }
     : { type: "unknown", uncomparable: true }
 }

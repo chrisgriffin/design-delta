@@ -216,6 +216,27 @@ type SizeKey = keyof typeof sizes`,
     expect(result.notCompared).toEqual([])
   })
 
+  // An object or a list is one whatever it holds, so what the type was
+  // written with decides, in either spelling.
+  it.each([
+    ["an object with a member of it", "{ a: Missing }"],
+    ["a list of an aliased object with one", "AliasItem[]"],
+    ["a list of an interface with one", "InterfaceItem[]"],
+    ["a list of an alias of any", "Loose[]"],
+    ["a list of a type parameter", "Listed<string>['items']"],
+  ])("reads %s", async (_, type) => {
+    const result = await auditTypes({
+      members: { part: type },
+      prelude: `import type { Missing } from "@/not/there"
+type AliasItem = { a: Missing }
+interface InterfaceItem { a: Missing }
+type Loose = any
+type Listed<T> = { items: T[] }`,
+    })
+    expect(result.unresolved).toEqual([])
+    expect(result.notCompared).toHaveLength(1)
+  })
+
   it("reads an alias that names itself without looping", async () => {
     const result = await auditTypes({
       members: { tree: "Tree" },
@@ -226,24 +247,38 @@ type SizeKey = keyof typeof sizes`,
   })
 })
 
-describe("issue #341 — a prop typed differently across union members", () => {
-  const uncomparable = arms =>
+describe("issue #341 — a census of one component's own file", () => {
+  const uncomparable = (arms, generics = "") =>
     withTimeline({ members: {} }, ({ root }) => {
       const file = join(root, "Sample.tsx")
       writeFileSync(
         file,
         `import type { Missing } from "@/not/there"
-export function Sample(props: ${arms}) { return null }`,
+export function Sample${generics}(props: ${arms}) { return null }`,
       )
       return extractComponent(file, { root }).component.uncomparableProps
     })
 
-  it("was read when every member's type was", async () => {
+  it("counts a union's prop when every member's type was", async () => {
     expect(await uncomparable('{ m: "a" } | { m: number }')).toEqual(["m"])
     expect(await uncomparable("{ m: Date } | { m: string[] }")).toEqual(["m"])
   })
 
-  it("was not when one member's type was not found", async () => {
+  it("does not when one member's type was not found", async () => {
     expect(await uncomparable("{ m: Missing } | { m: Date }")).toBeUndefined()
+  })
+
+  // What a parameter stands for is the caller's to say, so nothing was read.
+  it("does not count a type its own parameter decides", async () => {
+    expect(
+      await uncomparable(
+        "{ a: T; b: T | boolean; c: keyof T; d: T[]; e: T['x'] }",
+        "<T extends { x: unknown }>",
+      ),
+    ).toEqual(["d"])
+  })
+
+  it("counts a length beside a number", async () => {
+    expect(await uncomparable("{ w: number | `${number}px` }")).toEqual(["w"])
   })
 })
