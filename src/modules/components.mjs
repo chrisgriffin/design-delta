@@ -198,7 +198,7 @@ export const RULES = [
     surface: "components",
     defaultSeverity: "review",
     description:
-      "A prop's type could not be resolved in code, so the contract's declared type was neither confirmed nor contradicted. Code-only: the design provider's own type vocabulary always resolves or is skipped, never \"unknown\".",
+      "A prop's type could not be resolved in code, so the contract's declared type was neither confirmed nor contradicted. A type that resolved but that a contract has no word for (an array, a date, an object) is not this finding: the run lists it under its diagnostics as `prop-types-not-compared`. Code-only: the design provider's own type vocabulary always resolves or is skipped, never \"unknown\".",
   },
   {
     id: "components/enum-values-mismatch",
@@ -776,6 +776,33 @@ function checkVariantCombinations(id, contract, apiView, designEntry, emit) {
 // ---------------------------------------------------------------------------
 
 /**
+ * What `runComponentsCheck` left uncompared without that being drift: each
+ * contract's props whose code type was read but is one a contract has no word
+ * for (issue #341), as one diagnostic per contract. A prop whose `code` marker
+ * says not to compare it is not named. Takes the same contracts and census.
+ *
+ * @param {Array<{id: string, contract: object}>} contracts
+ * @param {{components: Array<{file: string, title?: string, uncomparableProps?: string[]}>}} codeCensus
+ * @returns {Array<{code: string, file: string, message: string}>}
+ */
+export function uncomparedPropTypes(contracts, codeCensus) {
+  const componentFor = componentLookup(codeCensus.components)
+  return sortById(contracts).flatMap(({ id, contract }) => {
+    const component = componentFor(contract)
+    const apiView = contractApiView(contract)
+    const names = (component?.uncomparableProps ?? []).filter(
+      name => Object.hasOwn(apiView, name) && !apiView[name].code,
+    )
+    if (names.length === 0) return []
+    return {
+      code: "prop-types-not-compared",
+      file: component.file,
+      message: `contract "${id}" was not compared on the type of ${formatList(names.map(name => `"${name}"`))}: the code's type was read, but a contract has no word for it`,
+    }
+  })
+}
+
+/**
  * Compare every loaded contract's declared props against the code-side prop
  * census and emit D5 findings. Pure — never reads fs/network, never mutates
  * its arguments.
@@ -976,6 +1003,7 @@ export function runComponentsCheck(
     }
 
     const codeProps = new Map(component.props.map(prop => [prop.name, prop]))
+    const uncomparable = new Set(component.uncomparableProps)
 
     for (const name of Object.keys(apiView).sort(compareEntities)) {
       const propSpec = apiView[name]
@@ -1017,13 +1045,18 @@ export function runComponentsCheck(
       // it would turn "we could not look" into "we looked and it is wrong",
       // which is exactly the false finding this engine exists to avoid; the
       // gap is reported at `review` instead, so it stays visible.
+      //
+      // A type that WAS read but has no word in the contract's vocabulary
+      // cannot be compared either, but nobody can act on that, so it is no
+      // finding: `uncomparedPropTypes` says it instead (issue #341).
       if (codeProp.type === "unknown") {
-        emit("components/prop-type-unresolved", {
-          side: "code",
-          entity: id,
-          message: `prop "${name}" could not have its type resolved in code — the contract's "${propSpec.type}" is neither confirmed nor contradicted`,
-          data: { prop: name, contractType: propSpec.type },
-        })
+        if (!uncomparable.has(name))
+          emit("components/prop-type-unresolved", {
+            side: "code",
+            entity: id,
+            message: `prop "${name}" could not have its type resolved in code — the contract's "${propSpec.type}" is neither confirmed nor contradicted`,
+            data: { prop: name, contractType: propSpec.type },
+          })
       } else if (propSpec.type !== codeProp.type) {
         emit("components/prop-type-mismatch", {
           side: "code",

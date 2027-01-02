@@ -29,6 +29,8 @@ design-delta audit [--components] [--tokens] [--styles] [--anatomy] [--code-only
 
 Runs every implemented contract↔code surface. Four independent surfaces: `--components` (prop/API parity), `--tokens` (token↔CSS-var parity), `--styles` (contract style bindings vs the stylesheet), `--anatomy` (declared element tree vs what a component actually renders). Passing none of the four runs **all of them** — "everything implemented." Passing one or more selects only those. `--code-only` skips the design side entirely (Phase 5.1) — no provider load, no snapshot read, no `coverage/design-only`/`coverage/design- missing`/`side: "design"` finding of any kind, even where one would otherwise fire.
 
+A prop whose code type was read but has no contract word (a ref, a `Date`, an array, an object) is not compared on its type and is not a finding: `--components` names it in one `prop-types-not-compared` diagnostic per contract. A type that could not be found is the finding `components/prop-type-unresolved`.
+
 ### The design side (Phase 5.1 coverage + Phase 5.2 prop parity, `--components`; Phase 5.3 value coverage, `--tokens`)
 
 When `design.provider` is configured AND `design-components.json` (written by `ingest`) exists and validates, the `--components` surface also resolves every loaded contract's `sources.design` against it: `coverage/design-only` (a real design-tool component no contract addresses) and `coverage/design- missing` (a contract's `sources.design` doesn't resolve).
