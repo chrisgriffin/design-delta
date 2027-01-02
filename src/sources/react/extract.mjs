@@ -986,17 +986,16 @@ function namesUnfoundType(ts, checker, typeNode, seen = new Set()) {
 // base type was not found: those are only the keys the interface adds itself,
 // never every key it has (issue #343). Looks through unions, parentheses and
 // the project's own aliases, where the `keyof` is still the type or an arm.
-function keysOfUnfoundBase(ts, checker, typeNode, seen = new Set()) {
-  if (seen.has(typeNode)) return false
-  seen.add(typeNode)
-  const inner = node => keysOfUnfoundBase(ts, checker, node, seen)
+// Asked only of a type the checker read as literals, which no cycle gives.
+function keysOfUnfoundBase(ts, checker, typeNode) {
+  const inner = node => keysOfUnfoundBase(ts, checker, node)
   if (ts.isParenthesizedTypeNode(typeNode)) return inner(typeNode.type)
   if (ts.isUnionTypeNode(typeNode)) return typeNode.types.some(inner)
   if (
     ts.isTypeOperatorNode(typeNode) &&
     typeNode.operator === ts.SyntaxKind.KeyOfKeyword
   )
-    return extendsUnfoundType(ts, checker, typeNode.type, new Set())
+    return extendsUnfoundType(ts, checker, typeNode.type)
   if (!ts.isTypeReferenceNode(typeNode)) return false
   return (firstPartyDeclarations(ts, checker, typeNode.typeName) ?? []).some(
     declaration =>
@@ -1006,17 +1005,15 @@ function keysOfUnfoundBase(ts, checker, typeNode, seen = new Set()) {
 
 // Whether a project interface the type names extends, at any depth, a type
 // that was not found. An interface the project does not own is left as read.
-function extendsUnfoundType(ts, checker, typeNode, seen) {
+function extendsUnfoundType(ts, checker, typeNode, seen = new Set()) {
   if (ts.isParenthesizedTypeNode(typeNode))
     return extendsUnfoundType(ts, checker, typeNode.type, seen)
-  const nameNode = ts.isTypeReferenceNode(typeNode)
-    ? typeNode.typeName
-    : ts.isExpressionWithTypeArguments(typeNode)
-      ? typeNode.expression
-      : null
-  const declarations = nameNode
-    ? (firstPartyDeclarations(ts, checker, nameNode) ?? [])
-    : []
+  let nameNode
+  if (ts.isTypeReferenceNode(typeNode)) nameNode = typeNode.typeName
+  else if (ts.isExpressionWithTypeArguments(typeNode))
+    nameNode = typeNode.expression
+  else return false
+  const declarations = firstPartyDeclarations(ts, checker, nameNode) ?? []
   return declarations.some(declaration => {
     if (seen.has(declaration)) return false
     seen.add(declaration)
@@ -1032,6 +1029,12 @@ function extendsUnfoundType(ts, checker, typeNode, seen) {
     )
   })
 }
+
+// An enum of `values`, unless they are the keys of a type only partly found.
+const enumOf = (ts, checker, typeNode, values) =>
+  keysOfUnfoundBase(ts, checker, typeNode)
+    ? { type: "unknown" }
+    : { type: "enum", values }
 
 /**
  * Map one prop's type node to the contract's vocabulary
@@ -1053,7 +1056,6 @@ function extendsUnfoundType(ts, checker, typeNode, seen) {
 function classifyPropType(ts, checker, typeNode) {
   if (!typeNode) return { type: "unknown" }
   if (isSlotNode(ts, typeNode)) return { type: "slot" }
-  if (keysOfUnfoundBase(ts, checker, typeNode)) return { type: "unknown" }
 
   const type = checker.getTypeFromTypeNode(typeNode)
   const asString = checker.typeToString(type)
@@ -1066,7 +1068,7 @@ function classifyPropType(ts, checker, typeNode) {
   // One literal alone (`variant: "icon"` inside a union member, #381) is an
   // enum of one value — the classifier below merges the members' enums.
   if (type.isStringLiteral() || type.isNumberLiteral())
-    return { type: "enum", values: [type.value] }
+    return enumOf(ts, checker, typeNode, [type.value])
   // A template literal (`${number}px`) is a string by construction.
   if (type.flags & ts.TypeFlags.TemplateLiteral) return { type: "string" }
 
@@ -1080,7 +1082,12 @@ function classifyPropType(ts, checker, typeNode) {
         member => member.isStringLiteral() || member.isNumberLiteral(),
       )
     ) {
-      return { type: "enum", values: members.map(member => member.value) }
+      return enumOf(
+        ts,
+        checker,
+        typeNode,
+        members.map(member => member.value),
+      )
     }
     // Literals mixed with a template literal: every member is a string, but
     // not every one can be listed.

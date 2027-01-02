@@ -23,6 +23,11 @@ const auditKeys = ({ prelude, type }) =>
         "src/base.ts",
         "export interface Found { b: string; c: string }\n",
       )
+      writeUnder(
+        project.root,
+        "node_modules/keyed/index.d.ts",
+        "export interface Packaged { a: string; b: string; c: string }\nexport type PackagedKey = keyof Packaged\n",
+      )
       const { code, payload } = await auditJson(
         project,
         "--components",
@@ -92,11 +97,13 @@ describe("issue #343 — keyof an interface whose base type was not found", () =
       "a base in the project",
       `import type { Found } from "../../base"
 interface Ext extends Found { a: string }`,
+      "keyof Ext",
     ],
     [
       "a base in the same file",
       `interface Found { b: string; c: string }
 interface Ext extends Found { a: string }`,
+      "keyof Ext",
     ],
     [
       "one base by two paths",
@@ -104,10 +111,22 @@ interface Ext extends Found { a: string }`,
 interface Left extends Found { a: string }
 interface Right extends Found {}
 interface Ext extends Left, Right {}`,
+      "keyof Ext",
     ],
-    ["a class", 'class Ext { a = ""; b = ""; c = "" }'],
-  ])("still reads every key of %s", async (_, prelude) => {
-    const { code, findings } = await auditKeys({ prelude, type: "keyof Ext" })
+    [
+      "an interface from a package",
+      'import type { Packaged } from "keyed"',
+      "keyof Packaged",
+    ],
+    ["a class", 'class Ext { a = ""; b = ""; c = "" }', "keyof Ext"],
+    ["an object written out", "", "keyof { a: string; b: string; c: string }"],
+    [
+      "a package's own alias",
+      'import type { PackagedKey } from "keyed"',
+      "PackagedKey",
+    ],
+  ])("still reads every key of %s", async (_, prelude, type) => {
+    const { code, findings } = await auditKeys({ prelude, type })
     expect(code).toBe(0)
     expect(findings).toEqual([])
   })
