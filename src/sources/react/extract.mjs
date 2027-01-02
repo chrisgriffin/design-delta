@@ -812,6 +812,18 @@ function referenceIsWalkable(ts, checker, nameNode) {
   )
 }
 
+// An arm that says a key carries nothing (`never`, `undefined`, `null`, or an
+// alias of one) makes the key optional there; it is no type of its own. With
+// strict null checks off, no union keeps such a member, so one type says it.
+function admitsNoValue(ts, checker, typeNode) {
+  if (!typeNode) return false
+  const { Never, Undefined, Null, Void } = ts.TypeFlags
+  return Boolean(
+    checker.getTypeFromTypeNode(typeNode).flags &
+    (Never | Undefined | Null | Void),
+  )
+}
+
 /**
  * A discriminated union used as an intersection arm (issue #381):
  *
@@ -824,14 +836,15 @@ function referenceIsWalkable(ts, checker, nameNode) {
  * most likely to correspond to a design variant were the ones this census
  * could not see. The walk takes the UNION of the members' keys, the way the
  * type itself reads: a key present in every member is required as declared;
- * a key absent from some member, optional in some member, or typed `never`
- * in some member, is optional; a key whose members carry different types
+ * a key absent from some member, optional in some member, or typed `never`,
+ * `undefined` or `null` in some member, is optional; a key whose members carry different types
  * (`variant: "icon"` / `variant: "text"`) keeps every alternative, and the
  * classifier merges literals into one enum. Only when EVERY member is a
  * type literal or a walkable first-party reference — one member this walk
  * cannot see into means the key set is unknown, and the union is skipped
  * whole, as before.
  */
+
 function collectPropsFromUnion(ts, checker, unionNode, propsMap, walk) {
   const memberMaps = []
   for (const member of unionNode.types) {
@@ -854,9 +867,9 @@ function collectPropsFromUnion(ts, checker, unionNode, propsMap, walk) {
   const names = new Set(memberMaps.flatMap(map => [...map.keys()]))
   for (const name of names) {
     const entries = memberMaps.map(map => map.get(name))
-    const isNever = entry =>
-      entry?.typeNode?.kind === ts.SyntaxKind.NeverKeyword
-    const present = entries.filter(entry => entry && !isNever(entry))
+    const present = entries.filter(
+      entry => entry && !admitsNoValue(ts, checker, entry.typeNode),
+    )
     const optional =
       present.length < memberMaps.length ||
       present.some(entry => entry.questionToken)
@@ -930,6 +943,156 @@ const isStringLike = (ts, type) =>
       ts.TypeFlags.TemplateLiteral),
   )
 
+// Whether the checker's answer depends on something nobody told it: an
+// import it could not follow, an `any`, or the component's own type parameter.
+function isUndecided(ts, type) {
+  const { Any, InstantiableNonPrimitive, Index } = ts.TypeFlags
+  const members = type.isUnion() ? type.types : [type]
+  return members.some(
+    member => member.flags & (Any | InstantiableNonPrimitive | Index),
+  )
+}
+
+// Whether a name the type is written with was not found. What the checker
+// makes of the whole then says nothing about the code: `keyof typeof missing`
+// reads as every possible key. Looks through the project's own aliases, but
+// not at an object's members: it is an object whatever they are.
+function namesUnfoundType(ts, checker, typeNode, seen = new Set()) {
+  if (seen.has(typeNode) || ts.isTypeLiteralNode(typeNode)) return false
+  seen.add(typeNode)
+  const unfound = node => namesUnfoundType(ts, checker, node, seen)
+  const aliases = ts.isTypeReferenceNode(typeNode)
+    ? (firstPartyDeclarations(ts, checker, typeNode.typeName) ?? []).filter(
+        ts.isTypeAliasDeclaration,
+      )
+    : []
+  const isName =
+    ts.isTypeReferenceNode(typeNode) ||
+    ts.isTypeQueryNode(typeNode) ||
+    ts.isImportTypeNode(typeNode)
+  if (
+    isName &&
+    aliases.length === 0 &&
+    checker.getTypeFromTypeNode(typeNode).flags & ts.TypeFlags.Any
+  )
+    return true
+  return (
+    aliases.some(alias => unfound(alias.type)) ||
+    Boolean(ts.forEachChild(typeNode, unfound))
+  )
+}
+
+// Whether the type reads, by `keyof`, the keys of an interface or class whose
+// base type was not found: those are only the keys it adds itself, never
+// every key it has (issue #343). Follows every alias, a package's too, with
+// the arguments each use gives it; `env` maps a type parameter to its
+// argument. Asked only of a type the checker read as literals.
+function keysOfUnfoundBase(ts, checker, typeNode, env = new Map(), stack = []) {
+  const visit = (node, nodeEnv = env, nodeStack = stack) =>
+    keysOfUnfoundBase(ts, checker, node, nodeEnv, nodeStack)
+  if (
+    ts.isTypeOperatorNode(typeNode) &&
+    typeNode.operator === ts.SyntaxKind.KeyOfKeyword
+  )
+    return readsUnfoundBase(ts, checker, typeNode.type, env, stack)
+  const bound = boundArgument(ts, checker, typeNode, env)
+  if (bound) return visit(bound.node, bound.env)
+  return Boolean(
+    followAliases(ts, checker, typeNode, env, stack, visit) ||
+    ts.forEachChild(typeNode, child => visit(child)),
+  )
+}
+
+// Whether a `keyof`'s operand is built from a type that extends, at any depth,
+// one that was not found: `Ext`, `Required<Ext>`, `Fwd<Ext>`. An object
+// written out is its own keys, whatever its members' types.
+function readsUnfoundBase(ts, checker, typeNode, env, stack) {
+  const visit = (node, nodeEnv = env, nodeStack = stack) =>
+    readsUnfoundBase(ts, checker, node, nodeEnv, nodeStack)
+  if (ts.isTypeLiteralNode(typeNode)) return false
+  const bound = boundArgument(ts, checker, typeNode, env)
+  if (bound) return visit(bound.node, bound.env)
+  return Boolean(
+    extendsUnfoundType(ts, checker, checker.getTypeFromTypeNode(typeNode)) ||
+    followAliases(ts, checker, typeNode, env, stack, visit) ||
+    ts.forEachChild(typeNode, child => visit(child)),
+  )
+}
+
+const referencedDeclarations = (ts, checker, typeNode) =>
+  ts.isTypeReferenceNode(typeNode)
+    ? (resolveAliasedSymbol(
+        ts,
+        checker,
+        checker.getSymbolAtLocation(typeNode.typeName),
+      )?.declarations ?? [])
+    : []
+
+// The argument a reference to a bound type parameter stands for.
+function boundArgument(ts, checker, typeNode, env) {
+  const parameter = referencedDeclarations(ts, checker, typeNode).find(
+    ts.isTypeParameterDeclaration,
+  )
+  return parameter ? env.get(parameter) : undefined
+}
+
+// `visit` asked of the body of each alias the node names, its parameters
+// bound to the arguments given, else their defaults: one with neither is a
+// type error, which the checker reads as `any`, never literals. An alias
+// already being read is not read again.
+function followAliases(ts, checker, typeNode, env, stack, visit) {
+  return referencedDeclarations(ts, checker, typeNode)
+    .filter(ts.isTypeAliasDeclaration)
+    .some(alias => {
+      if (stack.includes(alias)) return false
+      const aliasEnv = new Map()
+      for (const [index, declared] of (alias.typeParameters ?? []).entries()) {
+        const given = typeNode.typeArguments?.[index]
+        aliasEnv.set(declared, {
+          node: given ?? declared.default,
+          env: given ? env : aliasEnv,
+        })
+      }
+      return visit(alias.type, aliasEnv, [...stack, alias])
+    })
+}
+
+// Whether a type is, or is made of, an interface or class that extends, at
+// any depth, a type that was not found, wherever it is declared.
+function extendsUnfoundType(ts, checker, type, seen = new Set()) {
+  const parts = type.isUnionOrIntersection() ? type.types : [type]
+  return parts.some(part => {
+    const symbol = part.getSymbol()
+    if (!symbol?.declarations || seen.has(symbol)) return false
+    seen.add(symbol)
+    return symbol.declarations.some(declaration =>
+      baseTypeNodes(ts, declaration).some(base => {
+        const baseType = checker.getTypeAtLocation(base)
+        return (
+          baseType.flags & ts.TypeFlags.Any ||
+          extendsUnfoundType(ts, checker, baseType, seen)
+        )
+      }),
+    )
+  })
+}
+
+// What an interface extends, or a class: a class's `implements` adds no keys.
+function baseTypeNodes(ts, declaration) {
+  const isClass =
+    ts.isClassDeclaration(declaration) || ts.isClassExpression(declaration)
+  if (!isClass && !ts.isInterfaceDeclaration(declaration)) return []
+  return (declaration.heritageClauses ?? [])
+    .filter(clause => !isClass || clause.token === ts.SyntaxKind.ExtendsKeyword)
+    .flatMap(clause => [...clause.types])
+}
+
+// An enum of `values`, unless they are the keys of a type only partly found.
+const enumOf = (ts, checker, typeNode, values) =>
+  keysOfUnfoundBase(ts, checker, typeNode)
+    ? { type: "unknown" }
+    : { type: "enum", values }
+
 /**
  * Map one prop's type node to the contract's vocabulary
  * (`boolean|string|number|enum|slot|function`), with `values` for a union of
@@ -943,7 +1106,9 @@ const isStringLike = (ts, type) =>
  * says so (`ReactNode` and its kin). A type this classifier does not know is
  * `unknown`, never `slot` (issue #131): calling `boolean | "indeterminate"`
  * a slot turned a type nobody classified into a confident
- * `prop-type-mismatch`.
+ * `prop-type-mismatch`. `uncomparable` beside it says the type WAS
+ * read and the vocabulary has no word for it (a ref, a `Date`, an array, an
+ * object); without it the type could not be found (issue #341).
  */
 function classifyPropType(ts, checker, typeNode) {
   if (!typeNode) return { type: "unknown" }
@@ -960,7 +1125,7 @@ function classifyPropType(ts, checker, typeNode) {
   // One literal alone (`variant: "icon"` inside a union member, #381) is an
   // enum of one value — the classifier below merges the members' enums.
   if (type.isStringLiteral() || type.isNumberLiteral())
-    return { type: "enum", values: [type.value] }
+    return enumOf(ts, checker, typeNode, [type.value])
   // A template literal (`${number}px`) is a string by construction.
   if (type.flags & ts.TypeFlags.TemplateLiteral) return { type: "string" }
 
@@ -974,7 +1139,12 @@ function classifyPropType(ts, checker, typeNode) {
         member => member.isStringLiteral() || member.isNumberLiteral(),
       )
     ) {
-      return { type: "enum", values: members.map(member => member.value) }
+      return enumOf(
+        ts,
+        checker,
+        typeNode,
+        members.map(member => member.value),
+      )
     }
     // Literals mixed with a template literal: every member is a string, but
     // not every one can be listed.
@@ -993,7 +1163,11 @@ function classifyPropType(ts, checker, typeNode) {
   // all land here. Reported as "unknown" so the parity check declines the
   // comparison instead of inventing a finding, the same way the token and
   // style checks stay silent on what they could not resolve.
-  return { type: "unknown" }
+  return {
+    type: "unknown",
+    uncomparable:
+      !isUndecided(ts, type) && !namesUnfoundType(ts, checker, typeNode),
+  }
 }
 
 /**
@@ -1003,6 +1177,7 @@ function classifyPropType(ts, checker, typeNode) {
  * deduplicated. All the same scalar → that scalar. Anything else is
  * `unknown` — two members disagreeing on a prop's kind is a shape this
  * vocabulary cannot express, and a parity check declines rather than picks.
+ * It is `uncomparable` only when every member's own type was read.
  */
 function classifyAlternatives(ts, checker, typeNodes) {
   const classified = typeNodes.map(node => classifyPropType(ts, checker, node))
@@ -1014,8 +1189,12 @@ function classifyAlternatives(ts, checker, typeNodes) {
     return { type: "enum", values }
   }
   const kinds = new Set(classified.map(c => c.type))
-  if (kinds.size === 1) return { type: classified[0].type }
-  return { type: "unknown" }
+  if (kinds.size === 1 && !kinds.has("unknown"))
+    return { type: classified[0].type }
+  return {
+    type: "unknown",
+    uncomparable: classified.every(c => c.type !== "unknown" || c.uncomparable),
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1045,10 +1224,13 @@ function classifyAlternatives(ts, checker, typeNodes) {
  * @param {string} [options.title] the PascalCase title of the contract that
  *   names this file: the export under that name is the component, never the
  *   first one in the file (issue #131, `find.mjs`)
- * @returns {{ok: boolean, componentConfirmed?: boolean, component: {file: string, props: object[], name?: string, namedExport: boolean, partialProps?: true}|null, diagnostics: object[]}}
+ * @returns {{ok: boolean, componentConfirmed?: boolean, component: {file: string, props: object[], name?: string, namedExport: boolean, partialProps?: true, uncomparableProps?: string[]}|null, diagnostics: object[]}}
  *   `partialProps` is set when some arm of the props type could not be read
  *   (a third-party or unresolvable type, a mapped type), so a prop absent
  *   from `props` may still exist (issue #131)
+ *   `uncomparableProps` names the `unknown` props whose type was read but is
+ *   one the vocabulary has no word for (issue #341); an `unknown` prop it
+ *   does not name has a type that could not be found
  *   `component.name` is the component's own exported identifier when a
  *   declaration could resolve one (issue #321) — absent when it could not,
  *   never a filename-derived guess
@@ -1212,6 +1394,7 @@ function readComponent({ ts, file, program, sourceFile }, title) {
   if (wrapper || !target.paramTypeNode) walk.partial = true
   const defaults = collectDefaults(ts, target.bindingPattern)
 
+  const uncomparableProps = []
   const props = [...propsMap.entries()]
     .map(([name, member]) => {
       const classified = member.fixed
@@ -1219,6 +1402,7 @@ function readComponent({ ts, file, program, sourceFile }, title) {
         : member.alternatives
           ? classifyAlternatives(ts, checker, member.alternatives)
           : classifyPropType(ts, checker, member.typeNode)
+      if (classified.uncomparable) uncomparableProps.push(name)
       const prop = { name, type: classified.type }
       if (classified.values) prop.values = classified.values
       if (defaults.has(name)) prop.default = defaults.get(name)
@@ -1237,6 +1421,11 @@ function readComponent({ ts, file, program, sourceFile }, title) {
       // unresolvable type, a mapped type — so a prop missing from `props`
       // may still exist (issue #131). Present only when true.
       ...(walk.partial ? { partialProps: true } : {}),
+      // Beside `props` rather than in it: `props` is what `codeHash` hashes,
+      // and nothing about the code differs (issue #341).
+      ...(uncomparableProps.length > 0
+        ? { uncomparableProps: uncomparableProps.sort(compareStrings) }
+        : {}),
     },
     diagnostics: [],
   }

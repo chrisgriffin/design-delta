@@ -4,6 +4,24 @@ design-delta was cut from its earlier, privately developed source at 0.26.0.
 Entries start with the first release from this repo; `release-pr.yml` writes
 each one from the Conventional Commits since the previous tag.
 
+## [0.36.1](https://github.com/chrisgriffin/design-delta/compare/v0.36.0...v0.36.1) (2027-01-01)
+
+### Bug Fixes
+
+* **components:** count a prop type as read only when nothing in it is open ([4cd6843](https://github.com/chrisgriffin/design-delta/commit/4cd6843fbbd0b54623ca1d9a5369802d09e4e68a))
+* **components:** follow keyof's operand through every alias, with its arguments ([82dad78](https://github.com/chrisgriffin/design-delta/commit/82dad78dbd9eba6224c38aeed26a7ad18b229a5b))
+* **components:** read a union prop beside an arm that gives it no type ([dc684eb](https://github.com/chrisgriffin/design-delta/commit/dc684eb593cf2c95600bc99df59357810c823d0a))
+* **components:** read keyof an interface with an unfound base as unresolved ([02b9757](https://github.com/chrisgriffin/design-delta/commit/02b9757ef610c45da7e4b6c8abe61e715fbe04f8))
+* **components:** read keyof's base through intersections, helpers and generic aliases ([1893bd0](https://github.com/chrisgriffin/design-delta/commit/1893bd0175f6eeb1afd2215efcb81431f49f8097))
+* **components:** stop reporting a prop type that was read as unresolved ([2336270](https://github.com/chrisgriffin/design-delta/commit/2336270b975b35a872b29c1fb3351e228d12cd86))
+* **components:** test the no-type arm beside a method, and read it off one type ([44c2365](https://github.com/chrisgriffin/design-delta/commit/44c2365850e0cc2eb7ac385db230a9df8e806527))
+
+### Code Refactoring
+
+* **components:** bind each alias parameter to its argument or default ([6b1bcf7](https://github.com/chrisgriffin/design-delta/commit/6b1bcf71e60e28cdee21caede320c276660677dc))
+* **components:** check keyof's base only where an enum is returned ([41a21fc](https://github.com/chrisgriffin/design-delta/commit/41a21fcf2a6756c90751cddce10bd63b9362880d))
+* **components:** say uncompared prop types from their own function ([6ee627a](https://github.com/chrisgriffin/design-delta/commit/6ee627a47c9949d510f9d0a49fa7ac6e7e06cc96))
+
 ## [0.36.0](https://github.com/chrisgriffin/design-delta/compare/v0.35.0...v0.36.0) (2026-12-31)
 
 ### Features

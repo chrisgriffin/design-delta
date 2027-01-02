@@ -197,6 +197,7 @@ import {
   RULES as componentRules,
   registry as componentRegistry,
   runComponentsCheck,
+  uncomparedPropTypes,
   runBindingFilesCheck,
   runLeftoverBindingsCheck,
 } from "../../modules/components.mjs"
@@ -1473,6 +1474,9 @@ export async function runAudit(cmdArgv, ctx) {
       ...(needsComponentFiles ? componentWalk.diagnostics : []),
       ...(scopes.components ? census.diagnostics : []),
       ...(scopes.components ? usageDiagnostics : []),
+      ...(scopes.components
+        ? uncomparedPropTypes(contractsResult.contracts, census)
+        : []),
       ...(scopes.tokens
         ? [...tokenCensus.diagnostics, ...cssVarCensus.diagnostics]
         : []),
