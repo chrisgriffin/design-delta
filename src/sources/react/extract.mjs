@@ -982,6 +982,117 @@ function namesUnfoundType(ts, checker, typeNode, seen = new Set()) {
   )
 }
 
+// Whether the type reads, by `keyof`, the keys of an interface or class whose
+// base type was not found: those are only the keys it adds itself, never
+// every key it has (issue #343). Follows every alias, a package's too, with
+// the arguments each use gives it; `env` maps a type parameter to its
+// argument. Asked only of a type the checker read as literals.
+function keysOfUnfoundBase(ts, checker, typeNode, env = new Map(), stack = []) {
+  const visit = (node, nodeEnv = env, nodeStack = stack) =>
+    keysOfUnfoundBase(ts, checker, node, nodeEnv, nodeStack)
+  if (
+    ts.isTypeOperatorNode(typeNode) &&
+    typeNode.operator === ts.SyntaxKind.KeyOfKeyword
+  )
+    return readsUnfoundBase(ts, checker, typeNode.type, env, stack)
+  const bound = boundArgument(ts, checker, typeNode, env)
+  if (bound) return visit(bound.node, bound.env)
+  return Boolean(
+    followAliases(ts, checker, typeNode, env, stack, visit) ||
+    ts.forEachChild(typeNode, child => visit(child)),
+  )
+}
+
+// Whether a `keyof`'s operand is built from a type that extends, at any depth,
+// one that was not found: `Ext`, `Required<Ext>`, `Fwd<Ext>`. An object
+// written out is its own keys, whatever its members' types.
+function readsUnfoundBase(ts, checker, typeNode, env, stack) {
+  const visit = (node, nodeEnv = env, nodeStack = stack) =>
+    readsUnfoundBase(ts, checker, node, nodeEnv, nodeStack)
+  if (ts.isTypeLiteralNode(typeNode)) return false
+  const bound = boundArgument(ts, checker, typeNode, env)
+  if (bound) return visit(bound.node, bound.env)
+  return Boolean(
+    extendsUnfoundType(ts, checker, checker.getTypeFromTypeNode(typeNode)) ||
+    followAliases(ts, checker, typeNode, env, stack, visit) ||
+    ts.forEachChild(typeNode, child => visit(child)),
+  )
+}
+
+const referencedDeclarations = (ts, checker, typeNode) =>
+  ts.isTypeReferenceNode(typeNode)
+    ? (resolveAliasedSymbol(
+        ts,
+        checker,
+        checker.getSymbolAtLocation(typeNode.typeName),
+      )?.declarations ?? [])
+    : []
+
+// The argument a reference to a bound type parameter stands for.
+function boundArgument(ts, checker, typeNode, env) {
+  const parameter = referencedDeclarations(ts, checker, typeNode).find(
+    ts.isTypeParameterDeclaration,
+  )
+  return parameter ? env.get(parameter) : undefined
+}
+
+// `visit` asked of the body of each alias the node names, its parameters
+// bound to the arguments given, else their defaults: one with neither is a
+// type error, which the checker reads as `any`, never literals. An alias
+// already being read is not read again.
+function followAliases(ts, checker, typeNode, env, stack, visit) {
+  return referencedDeclarations(ts, checker, typeNode)
+    .filter(ts.isTypeAliasDeclaration)
+    .some(alias => {
+      if (stack.includes(alias)) return false
+      const aliasEnv = new Map()
+      for (const [index, declared] of (alias.typeParameters ?? []).entries()) {
+        const given = typeNode.typeArguments?.[index]
+        aliasEnv.set(declared, {
+          node: given ?? declared.default,
+          env: given ? env : aliasEnv,
+        })
+      }
+      return visit(alias.type, aliasEnv, [...stack, alias])
+    })
+}
+
+// Whether a type is, or is made of, an interface or class that extends, at
+// any depth, a type that was not found, wherever it is declared.
+function extendsUnfoundType(ts, checker, type, seen = new Set()) {
+  const parts = type.isUnionOrIntersection() ? type.types : [type]
+  return parts.some(part => {
+    const symbol = part.getSymbol()
+    if (!symbol?.declarations || seen.has(symbol)) return false
+    seen.add(symbol)
+    return symbol.declarations.some(declaration =>
+      baseTypeNodes(ts, declaration).some(base => {
+        const baseType = checker.getTypeAtLocation(base)
+        return (
+          baseType.flags & ts.TypeFlags.Any ||
+          extendsUnfoundType(ts, checker, baseType, seen)
+        )
+      }),
+    )
+  })
+}
+
+// What an interface extends, or a class: a class's `implements` adds no keys.
+function baseTypeNodes(ts, declaration) {
+  const isClass =
+    ts.isClassDeclaration(declaration) || ts.isClassExpression(declaration)
+  if (!isClass && !ts.isInterfaceDeclaration(declaration)) return []
+  return (declaration.heritageClauses ?? [])
+    .filter(clause => !isClass || clause.token === ts.SyntaxKind.ExtendsKeyword)
+    .flatMap(clause => [...clause.types])
+}
+
+// An enum of `values`, unless they are the keys of a type only partly found.
+const enumOf = (ts, checker, typeNode, values) =>
+  keysOfUnfoundBase(ts, checker, typeNode)
+    ? { type: "unknown" }
+    : { type: "enum", values }
+
 /**
  * Map one prop's type node to the contract's vocabulary
  * (`boolean|string|number|enum|slot|function`), with `values` for a union of
@@ -1014,7 +1125,7 @@ function classifyPropType(ts, checker, typeNode) {
   // One literal alone (`variant: "icon"` inside a union member, #381) is an
   // enum of one value — the classifier below merges the members' enums.
   if (type.isStringLiteral() || type.isNumberLiteral())
-    return { type: "enum", values: [type.value] }
+    return enumOf(ts, checker, typeNode, [type.value])
   // A template literal (`${number}px`) is a string by construction.
   if (type.flags & ts.TypeFlags.TemplateLiteral) return { type: "string" }
 
@@ -1028,7 +1139,12 @@ function classifyPropType(ts, checker, typeNode) {
         member => member.isStringLiteral() || member.isNumberLiteral(),
       )
     ) {
-      return { type: "enum", values: members.map(member => member.value) }
+      return enumOf(
+        ts,
+        checker,
+        typeNode,
+        members.map(member => member.value),
+      )
     }
     // Literals mixed with a template literal: every member is a string, but
     // not every one can be listed.
