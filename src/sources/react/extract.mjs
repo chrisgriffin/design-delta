@@ -1037,8 +1037,9 @@ function boundArgument(ts, checker, typeNode, env) {
 }
 
 // `visit` asked of the body of each alias the node names, its parameters
-// bound to the arguments given, else their defaults. An alias already being
-// read is not read again.
+// bound to the arguments given, else their defaults: one with neither is a
+// type error, which the checker reads as `any`, never literals. An alias
+// already being read is not read again.
 function followAliases(ts, checker, typeNode, env, stack, visit) {
   return referencedDeclarations(ts, checker, typeNode)
     .filter(ts.isTypeAliasDeclaration)
@@ -1047,9 +1048,10 @@ function followAliases(ts, checker, typeNode, env, stack, visit) {
       const aliasEnv = new Map()
       for (const [index, declared] of (alias.typeParameters ?? []).entries()) {
         const given = typeNode.typeArguments?.[index]
-        if (given) aliasEnv.set(declared, { node: given, env })
-        else if (declared.default)
-          aliasEnv.set(declared, { node: declared.default, env: aliasEnv })
+        aliasEnv.set(declared, {
+          node: given ?? declared.default,
+          env: given ? env : aliasEnv,
+        })
       }
       return visit(alias.type, aliasEnv, [...stack, alias])
     })
