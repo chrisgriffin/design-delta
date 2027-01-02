@@ -182,6 +182,11 @@ interface Ext extends Found { a: string }`,
       "keyof PkgFound",
     ],
     [
+      "literals beside a name that was not found, with no keyof",
+      "",
+      'Extract<"a" | "b" | "c", Nowhere>',
+    ],
+    [
       "a package's generic alias given a found interface",
       'import type { Packaged, StrKey } from "keyed"',
       "StrKey<Packaged>",
