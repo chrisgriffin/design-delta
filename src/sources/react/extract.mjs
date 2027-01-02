@@ -982,51 +982,74 @@ function namesUnfoundType(ts, checker, typeNode, seen = new Set()) {
   )
 }
 
-// Whether the type lists, by `keyof`, the keys of a project interface whose
+// Whether the type reads, by `keyof`, the keys of a project interface whose
 // base type was not found: those are only the keys the interface adds itself,
-// never every key it has (issue #343). Looks through unions, parentheses and
-// the project's own aliases, where the `keyof` is still the type or an arm.
-// Asked only of a type the checker read as literals, which no cycle gives.
-function keysOfUnfoundBase(ts, checker, typeNode) {
-  const inner = node => keysOfUnfoundBase(ts, checker, node)
-  if (ts.isParenthesizedTypeNode(typeNode)) return inner(typeNode.type)
-  if (ts.isUnionTypeNode(typeNode)) return typeNode.types.some(inner)
+// never every key it has (issue #343). Looks anywhere in the type and through
+// the project's own aliases; a generic one is asked of its arguments. Asked
+// only of a type the checker read as literals, so no member is a function.
+function keysOfUnfoundBase(ts, checker, typeNode, seen = new Set()) {
+  const inner = node => keysOfUnfoundBase(ts, checker, node, seen)
   if (
     ts.isTypeOperatorNode(typeNode) &&
-    typeNode.operator === ts.SyntaxKind.KeyOfKeyword
+    typeNode.operator === ts.SyntaxKind.KeyOfKeyword &&
+    extendsUnfoundType(ts, checker, checker.getTypeFromTypeNode(typeNode.type))
   )
-    return extendsUnfoundType(ts, checker, typeNode.type)
-  if (!ts.isTypeReferenceNode(typeNode)) return false
-  return (firstPartyDeclarations(ts, checker, typeNode.typeName) ?? []).some(
-    declaration =>
-      ts.isTypeAliasDeclaration(declaration) && inner(declaration.type),
+    return true
+  const aliases = ts.isTypeReferenceNode(typeNode)
+    ? (firstPartyDeclarations(ts, checker, typeNode.typeName) ?? []).filter(
+        ts.isTypeAliasDeclaration,
+      )
+    : []
+  // A generic alias's argument, given or its default, is what it reads keys of.
+  const keyedArgument = alias =>
+    alias.typeParameters &&
+    hasKeyof(ts, alias.type) &&
+    alias.typeParameters.some((parameter, index) => {
+      const argument = typeNode.typeArguments?.[index] ?? parameter.default
+      return (
+        argument &&
+        extendsUnfoundType(ts, checker, checker.getTypeFromTypeNode(argument))
+      )
+    })
+  return (
+    aliases.some(alias => {
+      if (seen.has(alias)) return false
+      seen.add(alias)
+      return keyedArgument(alias) || inner(alias.type)
+    }) || Boolean(ts.forEachChild(typeNode, inner))
   )
 }
 
-// Whether a project interface the type names extends, at any depth, a type
-// that was not found. An interface the project does not own is left as read.
-function extendsUnfoundType(ts, checker, typeNode, seen = new Set()) {
-  if (ts.isParenthesizedTypeNode(typeNode))
-    return extendsUnfoundType(ts, checker, typeNode.type, seen)
-  let nameNode
-  if (ts.isTypeReferenceNode(typeNode)) nameNode = typeNode.typeName
-  else if (ts.isExpressionWithTypeArguments(typeNode))
-    nameNode = typeNode.expression
-  else return false
-  const declarations = firstPartyDeclarations(ts, checker, nameNode) ?? []
-  return declarations.some(declaration => {
-    if (seen.has(declaration)) return false
-    seen.add(declaration)
-    if (ts.isTypeAliasDeclaration(declaration))
-      return extendsUnfoundType(ts, checker, declaration.type, seen)
-    if (!ts.isInterfaceDeclaration(declaration)) return false
-    return (declaration.heritageClauses ?? []).some(heritage =>
-      heritage.types.some(
-        base =>
-          checker.getTypeFromTypeNode(base).flags & ts.TypeFlags.Any ||
-          extendsUnfoundType(ts, checker, base, seen),
-      ),
-    )
+const hasKeyof = (ts, node) =>
+  (ts.isTypeOperatorNode(node) &&
+    node.operator === ts.SyntaxKind.KeyOfKeyword) ||
+  Boolean(ts.forEachChild(node, child => hasKeyof(ts, child)))
+
+// Whether a type is, or is made of, a project interface that extends, at any
+// depth, a type that was not found. One the project does not own is as read.
+function extendsUnfoundType(ts, checker, type, seen = new Set()) {
+  const parts = type.isUnionOrIntersection() ? type.types : [type]
+  return parts.some(part => {
+    const symbol = part.getSymbol()
+    if (!symbol?.declarations || seen.has(symbol)) return false
+    seen.add(symbol)
+    return symbol.declarations
+      .filter(
+        declaration =>
+          ts.isInterfaceDeclaration(declaration) &&
+          !isNodeModulesPath(declaration.getSourceFile().fileName),
+      )
+      .some(declaration =>
+        (declaration.heritageClauses ?? []).some(heritage =>
+          heritage.types.some(base => {
+            const baseType = checker.getTypeFromTypeNode(base)
+            return (
+              baseType.flags & ts.TypeFlags.Any ||
+              extendsUnfoundType(ts, checker, baseType, seen)
+            )
+          }),
+        ),
+      )
   })
 }
 

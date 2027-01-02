@@ -69,6 +69,10 @@ interface Ext extends Missing { a: string }
 interface Outer extends Ext {}
 type ExtKey = keyof Ext
 type ExtAlias = Ext
+type WithExtra = Ext & { z: string }
+type KeyOf<T> = keyof T
+type KeyOfDefault<T = Ext> = keyof T
+const ext = {} as Ext
 type Loop = Loop`
 
 describe("issue #343 — keyof an interface whose base type was not found", () => {
@@ -79,6 +83,13 @@ describe("issue #343 — keyof an interface whose base type was not found", () =
     ["through the project's own alias", "ExtKey"],
     ["of an alias of the interface", "keyof ExtAlias"],
     ["through an interface that extends it", "keyof Outer"],
+    ["narrowed to strings", "keyof Ext & string"],
+    ["inside a helper", "Extract<keyof Ext, string>"],
+    ["through a generic alias of keyof", "KeyOf<Ext>"],
+    ["through a generic alias's default", "KeyOfDefault"],
+    ["of an intersection with it", "keyof (Ext & { z: string })"],
+    ["of an alias of an intersection with it", "keyof WithExtra"],
+    ["of a value of it", "keyof typeof ext"],
     ["when the type itself was not found", "keyof Missing"],
     ["through an alias that names itself, without looping", "Loop"],
   ])(
@@ -119,6 +130,18 @@ interface Ext extends Left, Right {}`,
       "keyof Packaged",
     ],
     ["a class", 'class Ext { a = ""; b = ""; c = "" }', "keyof Ext"],
+    [
+      "a list through a recursive alias",
+      "type Heads<T> = T extends [infer H, ...infer R] ? H | Heads<R> : never",
+      'Heads<["a", "b", "c"]>',
+    ],
+    [
+      "a generic alias given a found interface",
+      `interface Found { b: string; c: string }
+interface Ext extends Found { a: string }
+type KeyOf<T> = keyof T`,
+      "KeyOf<Ext>",
+    ],
     ["an object written out", "", "keyof { a: string; b: string; c: string }"],
     [
       "a package's own alias",
