@@ -26,7 +26,15 @@ const auditKeys = ({ prelude, type }) =>
       writeUnder(
         project.root,
         "node_modules/keyed/index.d.ts",
-        "export interface Packaged { a: string; b: string; c: string }\nexport type PackagedKey = keyof Packaged\n",
+        [
+          'import type { Gone } from "gone-peer"',
+          "export interface Packaged { a: string; b: string; c: string }",
+          "export type PackagedKey = keyof Packaged",
+          "export type StrKey<T> = keyof T & string",
+          "export interface PkgGone extends Gone { a: string }",
+          "export interface PkgFound extends Packaged {}",
+          "",
+        ].join("\n"),
       )
       const { code, payload } = await auditJson(
         project,
@@ -65,6 +73,12 @@ export function Keys(props: { k: ${type} }) {
   )
 
 const UNFOUND = `import type { Missing } from "@/not/there"
+import { Gone } from "@/not/there/either"
+import type { PkgGone, StrKey } from "keyed"
+interface Bc { b: string; c: string }
+class Cls extends Gone { a = "" }
+interface OverPkg extends PkgGone {}
+type Fwd<T> = KeyOf<T>
 interface Ext extends Missing { a: string }
 interface Outer extends Ext {}
 type ExtKey = keyof Ext
@@ -92,6 +106,14 @@ describe("issue #343 — keyof an interface whose base type was not found", () =
     ["of a value of it", "keyof typeof ext"],
     ["when the type itself was not found", "keyof Missing"],
     ["through an alias that names itself, without looping", "Loop"],
+    ["through a generic alias's second use", "KeyOf<Bc> | KeyOf<Ext>"],
+    ["through a generic alias that forwards to one", "Fwd<Ext>"],
+    ["of a class whose base was not found", "keyof Cls"],
+    ["of Required of it", "keyof Required<Ext>"],
+    ["of Partial of it", "keyof Partial<Ext>"],
+    ["through a package's generic alias", "StrKey<Ext>"],
+    ["of a package interface whose base was not found", "keyof PkgGone"],
+    ["of an interface that extends such a package interface", "keyof OverPkg"],
   ])(
     "reports prop-type-unresolved at review, no enum mismatch: %s",
     async (_, type) => {
@@ -143,6 +165,27 @@ type KeyOf<T> = keyof T`,
       "KeyOf<Ext>",
     ],
     ["an object written out", "", "keyof { a: string; b: string; c: string }"],
+    [
+      "a class with a found base",
+      'class Base { b = ""; c = "" }\nclass Ext extends Base { a = "" }',
+      "keyof Ext",
+    ],
+    [
+      "Required of an interface with a found base",
+      `interface Found { b: string; c: string }
+interface Ext extends Found { a: string }`,
+      "keyof Required<Ext>",
+    ],
+    [
+      "a package interface with a found base",
+      'import type { PkgFound } from "keyed"',
+      "keyof PkgFound",
+    ],
+    [
+      "a package's generic alias given a found interface",
+      'import type { Packaged, StrKey } from "keyed"',
+      "StrKey<Packaged>",
+    ],
     [
       "a package's own alias",
       'import type { PackagedKey } from "keyed"',

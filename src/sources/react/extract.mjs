@@ -982,75 +982,107 @@ function namesUnfoundType(ts, checker, typeNode, seen = new Set()) {
   )
 }
 
-// Whether the type reads, by `keyof`, the keys of a project interface whose
-// base type was not found: those are only the keys the interface adds itself,
-// never every key it has (issue #343). Looks anywhere in the type and through
-// the project's own aliases; a generic one is asked of its arguments. Asked
-// only of a type the checker read as literals, so no member is a function.
-function keysOfUnfoundBase(ts, checker, typeNode, seen = new Set()) {
-  const inner = node => keysOfUnfoundBase(ts, checker, node, seen)
+// Whether the type reads, by `keyof`, the keys of an interface or class whose
+// base type was not found: those are only the keys it adds itself, never
+// every key it has (issue #343). Follows every alias, a package's too, with
+// the arguments each use gives it; `env` maps a type parameter to its
+// argument. Asked only of a type the checker read as literals.
+function keysOfUnfoundBase(ts, checker, typeNode, env = new Map(), stack = []) {
+  const visit = (node, nodeEnv = env, nodeStack = stack) =>
+    keysOfUnfoundBase(ts, checker, node, nodeEnv, nodeStack)
   if (
     ts.isTypeOperatorNode(typeNode) &&
-    typeNode.operator === ts.SyntaxKind.KeyOfKeyword &&
-    extendsUnfoundType(ts, checker, checker.getTypeFromTypeNode(typeNode.type))
+    typeNode.operator === ts.SyntaxKind.KeyOfKeyword
   )
-    return true
-  const aliases = ts.isTypeReferenceNode(typeNode)
-    ? (firstPartyDeclarations(ts, checker, typeNode.typeName) ?? []).filter(
-        ts.isTypeAliasDeclaration,
-      )
-    : []
-  // A generic alias's argument, given or its default, is what it reads keys of.
-  const keyedArgument = alias =>
-    alias.typeParameters &&
-    hasKeyof(ts, alias.type) &&
-    alias.typeParameters.some((parameter, index) => {
-      const argument = typeNode.typeArguments?.[index] ?? parameter.default
-      return (
-        argument &&
-        extendsUnfoundType(ts, checker, checker.getTypeFromTypeNode(argument))
-      )
-    })
-  return (
-    aliases.some(alias => {
-      if (seen.has(alias)) return false
-      seen.add(alias)
-      return keyedArgument(alias) || inner(alias.type)
-    }) || Boolean(ts.forEachChild(typeNode, inner))
+    return readsUnfoundBase(ts, checker, typeNode.type, env, stack)
+  const bound = boundArgument(ts, checker, typeNode, env)
+  if (bound) return visit(bound.node, bound.env)
+  return Boolean(
+    followAliases(ts, checker, typeNode, env, stack, visit) ||
+    ts.forEachChild(typeNode, child => visit(child)),
   )
 }
 
-const hasKeyof = (ts, node) =>
-  (ts.isTypeOperatorNode(node) &&
-    node.operator === ts.SyntaxKind.KeyOfKeyword) ||
-  Boolean(ts.forEachChild(node, child => hasKeyof(ts, child)))
+// Whether a `keyof`'s operand is built from a type that extends, at any depth,
+// one that was not found: `Ext`, `Required<Ext>`, `Fwd<Ext>`. An object
+// written out is its own keys, whatever its members' types.
+function readsUnfoundBase(ts, checker, typeNode, env, stack) {
+  const visit = (node, nodeEnv = env, nodeStack = stack) =>
+    readsUnfoundBase(ts, checker, node, nodeEnv, nodeStack)
+  if (ts.isTypeLiteralNode(typeNode)) return false
+  const bound = boundArgument(ts, checker, typeNode, env)
+  if (bound) return visit(bound.node, bound.env)
+  return Boolean(
+    extendsUnfoundType(ts, checker, checker.getTypeFromTypeNode(typeNode)) ||
+    followAliases(ts, checker, typeNode, env, stack, visit) ||
+    ts.forEachChild(typeNode, child => visit(child)),
+  )
+}
 
-// Whether a type is, or is made of, a project interface that extends, at any
-// depth, a type that was not found. One the project does not own is as read.
+const referencedDeclarations = (ts, checker, typeNode) =>
+  ts.isTypeReferenceNode(typeNode)
+    ? (resolveAliasedSymbol(
+        ts,
+        checker,
+        checker.getSymbolAtLocation(typeNode.typeName),
+      )?.declarations ?? [])
+    : []
+
+// The argument a reference to a bound type parameter stands for.
+function boundArgument(ts, checker, typeNode, env) {
+  const parameter = referencedDeclarations(ts, checker, typeNode).find(
+    ts.isTypeParameterDeclaration,
+  )
+  return parameter ? env.get(parameter) : undefined
+}
+
+// `visit` asked of the body of each alias the node names, its parameters
+// bound to the arguments given, else their defaults. An alias already being
+// read is not read again.
+function followAliases(ts, checker, typeNode, env, stack, visit) {
+  return referencedDeclarations(ts, checker, typeNode)
+    .filter(ts.isTypeAliasDeclaration)
+    .some(alias => {
+      if (stack.includes(alias)) return false
+      const aliasEnv = new Map()
+      for (const [index, declared] of (alias.typeParameters ?? []).entries()) {
+        const given = typeNode.typeArguments?.[index]
+        if (given) aliasEnv.set(declared, { node: given, env })
+        else if (declared.default)
+          aliasEnv.set(declared, { node: declared.default, env: aliasEnv })
+      }
+      return visit(alias.type, aliasEnv, [...stack, alias])
+    })
+}
+
+// Whether a type is, or is made of, an interface or class that extends, at
+// any depth, a type that was not found, wherever it is declared.
 function extendsUnfoundType(ts, checker, type, seen = new Set()) {
   const parts = type.isUnionOrIntersection() ? type.types : [type]
   return parts.some(part => {
     const symbol = part.getSymbol()
     if (!symbol?.declarations || seen.has(symbol)) return false
     seen.add(symbol)
-    return symbol.declarations
-      .filter(
-        declaration =>
-          ts.isInterfaceDeclaration(declaration) &&
-          !isNodeModulesPath(declaration.getSourceFile().fileName),
-      )
-      .some(declaration =>
-        (declaration.heritageClauses ?? []).some(heritage =>
-          heritage.types.some(base => {
-            const baseType = checker.getTypeFromTypeNode(base)
-            return (
-              baseType.flags & ts.TypeFlags.Any ||
-              extendsUnfoundType(ts, checker, baseType, seen)
-            )
-          }),
-        ),
-      )
+    return symbol.declarations.some(declaration =>
+      baseTypeNodes(ts, declaration).some(base => {
+        const baseType = checker.getTypeAtLocation(base)
+        return (
+          baseType.flags & ts.TypeFlags.Any ||
+          extendsUnfoundType(ts, checker, baseType, seen)
+        )
+      }),
+    )
   })
+}
+
+// What an interface extends, or a class: a class's `implements` adds no keys.
+function baseTypeNodes(ts, declaration) {
+  const isClass =
+    ts.isClassDeclaration(declaration) || ts.isClassExpression(declaration)
+  if (!isClass && !ts.isInterfaceDeclaration(declaration)) return []
+  return (declaration.heritageClauses ?? [])
+    .filter(clause => !isClass || clause.token === ts.SyntaxKind.ExtendsKeyword)
+    .flatMap(clause => [...clause.types])
 }
 
 // An enum of `values`, unless they are the keys of a type only partly found.
