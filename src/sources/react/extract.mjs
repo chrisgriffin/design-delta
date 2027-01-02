@@ -982,6 +982,57 @@ function namesUnfoundType(ts, checker, typeNode, seen = new Set()) {
   )
 }
 
+// Whether the type lists, by `keyof`, the keys of a project interface whose
+// base type was not found: those are only the keys the interface adds itself,
+// never every key it has (issue #343). Looks through unions, parentheses and
+// the project's own aliases, where the `keyof` is still the type or an arm.
+function keysOfUnfoundBase(ts, checker, typeNode, seen = new Set()) {
+  if (seen.has(typeNode)) return false
+  seen.add(typeNode)
+  const inner = node => keysOfUnfoundBase(ts, checker, node, seen)
+  if (ts.isParenthesizedTypeNode(typeNode)) return inner(typeNode.type)
+  if (ts.isUnionTypeNode(typeNode)) return typeNode.types.some(inner)
+  if (
+    ts.isTypeOperatorNode(typeNode) &&
+    typeNode.operator === ts.SyntaxKind.KeyOfKeyword
+  )
+    return extendsUnfoundType(ts, checker, typeNode.type, new Set())
+  if (!ts.isTypeReferenceNode(typeNode)) return false
+  return (firstPartyDeclarations(ts, checker, typeNode.typeName) ?? []).some(
+    declaration =>
+      ts.isTypeAliasDeclaration(declaration) && inner(declaration.type),
+  )
+}
+
+// Whether a project interface the type names extends, at any depth, a type
+// that was not found. An interface the project does not own is left as read.
+function extendsUnfoundType(ts, checker, typeNode, seen) {
+  if (ts.isParenthesizedTypeNode(typeNode))
+    return extendsUnfoundType(ts, checker, typeNode.type, seen)
+  const nameNode = ts.isTypeReferenceNode(typeNode)
+    ? typeNode.typeName
+    : ts.isExpressionWithTypeArguments(typeNode)
+      ? typeNode.expression
+      : null
+  const declarations = nameNode
+    ? (firstPartyDeclarations(ts, checker, nameNode) ?? [])
+    : []
+  return declarations.some(declaration => {
+    if (seen.has(declaration)) return false
+    seen.add(declaration)
+    if (ts.isTypeAliasDeclaration(declaration))
+      return extendsUnfoundType(ts, checker, declaration.type, seen)
+    if (!ts.isInterfaceDeclaration(declaration)) return false
+    return (declaration.heritageClauses ?? []).some(heritage =>
+      heritage.types.some(
+        base =>
+          checker.getTypeFromTypeNode(base).flags & ts.TypeFlags.Any ||
+          extendsUnfoundType(ts, checker, base, seen),
+      ),
+    )
+  })
+}
+
 /**
  * Map one prop's type node to the contract's vocabulary
  * (`boolean|string|number|enum|slot|function`), with `values` for a union of
@@ -1002,6 +1053,7 @@ function namesUnfoundType(ts, checker, typeNode, seen = new Set()) {
 function classifyPropType(ts, checker, typeNode) {
   if (!typeNode) return { type: "unknown" }
   if (isSlotNode(ts, typeNode)) return { type: "slot" }
+  if (keysOfUnfoundBase(ts, checker, typeNode)) return { type: "unknown" }
 
   const type = checker.getTypeFromTypeNode(typeNode)
   const asString = checker.typeToString(type)

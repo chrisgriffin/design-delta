@@ -1,0 +1,114 @@
+/**
+ * keyof-unfound-base.test.js — issue #343: `keyof` an interface whose base
+ * type was not found lists only the keys the interface adds itself. Those are
+ * not every key it has, so the prop's type could not be read: it is
+ * `components/prop-type-unresolved` at review, never an enum a contract that
+ * lists every key disagrees with.
+ */
+
+import { auditJson } from "./helpers/cli-audit.mjs"
+import { withSyntheticProject } from "./helpers/cli-capture.mjs"
+import { SYNTHETIC_PATHS } from "./helpers/synthetic-project.mjs"
+import { writeUnder } from "./helpers/temp-dir.mjs"
+
+const FILE = `${SYNTHETIC_PATHS.componentsDir}/keys/keys.tsx`
+
+// The audit's findings on the prop `k` of a component whose one prop `k` is typed `type`,
+// contracted as an enum of `a`, `b` and `c`.
+const auditKeys = ({ prelude, type }) =>
+  withSyntheticProject(
+    async project => {
+      writeUnder(
+        project.root,
+        "src/base.ts",
+        "export interface Found { b: string; c: string }\n",
+      )
+      const { code, payload } = await auditJson(
+        project,
+        "--components",
+        "--json",
+      )
+      return {
+        code,
+        findings: payload.findings
+          .filter(({ data }) => data?.prop === "k")
+          .map(({ ruleId, severity }) => ({ ruleId, severity })),
+      }
+    },
+    {
+      components: [
+        {
+          name: "keys",
+          dir: "keys",
+          tsx: `${prelude}
+export function Keys(props: { k: ${type} }) {
+  return <div />
+}
+`,
+          contract: {
+            id: "keys",
+            title: "Keys",
+            status: "published",
+            sources: { code: { path: FILE } },
+            props: {
+              k: { type: "enum", values: ["a", "b", "c"], required: true },
+            },
+          },
+        },
+      ],
+    },
+  )
+
+const UNFOUND = `import type { Missing } from "@/not/there"
+interface Ext extends Missing { a: string }
+interface Outer extends Ext {}
+type ExtKey = keyof Ext
+type ExtAlias = Ext
+type Loop = Loop`
+
+describe("issue #343 — keyof an interface whose base type was not found", () => {
+  it.each([
+    ["the interface itself", "keyof Ext"],
+    ["in parentheses", "(keyof (Ext))"],
+    ["as one arm of a union", 'keyof Ext | "z"'],
+    ["through the project's own alias", "ExtKey"],
+    ["of an alias of the interface", "keyof ExtAlias"],
+    ["through an interface that extends it", "keyof Outer"],
+    ["when the type itself was not found", "keyof Missing"],
+    ["through an alias that names itself, without looping", "Loop"],
+  ])(
+    "reports prop-type-unresolved at review, no enum mismatch: %s",
+    async (_, type) => {
+      const { code, findings } = await auditKeys({ prelude: UNFOUND, type })
+      expect(code).toBe(0)
+      expect(findings).toEqual([
+        { ruleId: "components/prop-type-unresolved", severity: "review" },
+      ])
+    },
+  )
+
+  it.each([
+    [
+      "a base in the project",
+      `import type { Found } from "../../base"
+interface Ext extends Found { a: string }`,
+    ],
+    [
+      "a base in the same file",
+      `interface Found { b: string; c: string }
+interface Ext extends Found { a: string }`,
+    ],
+    [
+      "one base by two paths",
+      `import type { Found } from "../../base"
+interface Left extends Found { a: string }
+interface Right extends Found {}
+interface Ext extends Left, Right {}`,
+    ],
+    ["a class", 'class Ext { a = ""; b = ""; c = "" }'],
+  ])("still reads every key of %s", async (_, prelude) => {
+    const { code, findings } = await auditKeys({ prelude, type: "keyof Ext" })
+    expect(code).toBe(0)
+    expect(findings).toEqual([])
+  })
+})
